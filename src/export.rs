@@ -433,7 +433,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let slice = Slice { start: 10.0, end: 20.0, title: "T".into() };
         let r = a.rate as usize;
-        let removal = [Removal { start: 12 * r, end: 13 * r, xfade: 0 }];
+        let removal = [Removal { start: 12 * r, end: 13 * r, xfade: 0, power: false }];
         let with = dir.join("with.wav");
         let without = dir.join("without.wav");
         write_slice(&a, &slice, 1, 1, Format::Wav, 0.0, None, &with, &removal).unwrap();
@@ -442,7 +442,7 @@ mod tests {
         assert_eq!(frames(&without), 10 * r);
         assert_eq!(frames(&with), 9 * r, "one second left out");
         // Without a fault in the slice the file is the same as before faults existed.
-        let other = [Removal { start: 30 * r, end: 31 * r, xfade: 441 }];
+        let other = [Removal { start: 30 * r, end: 31 * r, xfade: 441, power: false }];
         let same = dir.join("same.wav");
         write_slice(&a, &slice, 1, 1, Format::Wav, 0.0, None, &same, &other).unwrap();
         assert_eq!(std::fs::read(&same).unwrap(), std::fs::read(&without).unwrap());

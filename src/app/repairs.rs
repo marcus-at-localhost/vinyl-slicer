@@ -32,6 +32,7 @@ pub(super) struct Audition {
 
 const CROSSFADE_TIP: &str = "Blends the end of the audio before and the start of the audio after the left-out part over this time. \
     A skip plays the same groove again, so both sides match and 5–20 ms hide the small step at the join without smearing anything. \
+    A part marked by hand (e.g. a jump forward, music missing) joins two unrelated places; it is blended at equal power, and 10–30 ms soften the jump. \
     0 ms is a hard, sample-exact cut: nothing but the left-out part changes.";
 
 impl SlicerApp {
@@ -459,7 +460,7 @@ impl SlicerApp {
                         let times = (f.len() / lag).round() as u32 + 1;
                         format!("Skip: {lag:.3} s of groove play {times} times ({:.0} % alike)", f.score * 100.0)
                     }
-                    Kind::Manual => "Marked by hand".into(),
+                    Kind::Manual => "Marked by hand. Joined with an equal-power crossfade, as the two sides need not match.".into(),
                 };
                 w::hint(ui, &what);
                 let tip = "Type m:ss.mmm or seconds. Enter applies, Esc cancels. For the exact millisecond, zoom in with the mouse wheel and drag the bracket.";
@@ -489,13 +490,20 @@ impl SlicerApp {
                 if let Kind::Repeat { lag } = f.kind {
                     let n = (f.len() / lag).round().max(1.0);
                     if (f.len() - n * lag).abs() > 0.0005 {
-                        w::note(ui, Tone::Warning, &format!("Not a whole repeat ({:.3} s) any more: the join may jump.", lag));
-                        if w::button(ui, icons::FIT, &format!("Make it {:.3} s", n * lag))
-                            .on_hover_text("Sets the end so exactly the repeated groove is left out; the start stays.")
+                        w::note(ui, Tone::Warning, &format!("Not whole turns ({:.3} s each) any more: the join may jump.", lag));
+                        if w::button(ui, icons::FIT, &format!("Fit to {} turns (about {:.3} s)", n, n * lag))
+                            .on_hover_text("Moves the end to where the groove at the start comes round again, exact to the sample; the start stays.")
                             .clicked()
                         {
-                            self.set_fault_edge(i, true, f.start + n * lag);
+                            let fit = self.audio.as_ref().and_then(|a| faults::fit_join(a, f.start, lag, n as usize));
+                            let end = fit.unwrap_or(f.start + n * lag);
+                            self.set_fault_edge(i, true, end);
+                            let fitted = self.faults[i].len();
+                            self.faults[i].kind = Kind::Repeat { lag: fitted / n };
                             self.record(format!("Fault {:02} fitted to the repeat", i + 1));
+                            if fit.is_none() {
+                                self.status = "The audio at this start does not repeat clearly; the end was set by the turn time only.".into();
+                            }
                         }
                     }
                 }

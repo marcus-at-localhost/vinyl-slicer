@@ -11,6 +11,21 @@ not for developers.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-20
+
+### Fixed
+
+- **Find skips** now finds the whole skip when the needle stayed in the same groove
+  for a long time (five plays or more). Before, it often marked only the last two or
+  three plays, because the turntable's speed wobbles slightly and the repeats are
+  never exactly 1.800 s apart.
+- A skip found is now cut to the sample at the point where the same groove comes round
+  again, so the music plays on seamlessly. **Fit to n turns** does the same after you
+  move the start by hand.
+- Parts marked by hand (for example where the needle jumped forward and a piece of
+  music is missing) now join with an equal-power crossfade, so the join has no
+  quieter dip.
+
 ## [0.5.0] - 2026-12-20
 
 ### Added
@@ -88,7 +103,8 @@ not for developers.
   (with ffmpeg), tagged with titles from Discogs.
 - Command line for the same steps without the window.
 
-[Unreleased]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.3.0...v0.4.0

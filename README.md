@@ -141,7 +141,7 @@ Every edit to boundaries, titles, Discogs assignments, or re-detection settings 
 
 ### Skips and other faults
 
-A skip happens when the stylus jumps back into the groove one turn earlier: a piece of 1.8 s (33⅓ rpm), 1.33 s (45 rpm) or 0.77 s (78 rpm) plays twice, sometimes three times. Open **Skips & faults** in the inspector:
+A skip happens when the stylus jumps back into the groove one turn earlier: a piece of 1.8 s (33⅓ rpm), 1.33 s (45 rpm) or 0.77 s (78 rpm) plays again – twice, or many times if the needle stays stuck. Open **Skips & faults** in the inspector:
 
 1. **Find skips** searches the side (a few seconds). Every skip found is marked as a fault region (rose, hatched) and set to be left out.
 2. Click a fault in the list or the waveform: the view shows it and the playhead waits 5 s before it. **From 5 s before** plays it as recorded; **Loop without it** plays 4 s before to 4 s after again and again with the fault left out. Drag the `[` and `]` brackets while the loop plays; it follows.
@@ -150,7 +150,9 @@ A skip happens when the stylus jumps back into the groove one turn earlier: a pi
 
 Faults never change the audio file, the tracks or the cut lists (CUE, RX markers, LosslessCut). With **Leave marked parts out while playing** on, playback jumps over them; FLAC and WAV exports leave them out (**Leave out the marked faults** in **Save & export**), losslessly apart from the crossfade. `Original` export cannot cut them out and keeps them.
 
-How skips are found: after a jump back, the same groove plays again, so the audio repeats almost sample for sample after exactly one or two turns of the record, including its crackle and hiss. Music that repeats itself never matches that closely, and even a sample-exact loop pressed on a record sits in a different stretch of groove with different surface noise. Vinyl Slicer compares every half second with the 4 s before it, accepts only lags of whole turns at 33⅓, 45 or 78 rpm (±1.5 %), checks each match at the full sample rate and on the treble (where the surface noise lives), and places the region over whole turns so the audio before and after it joins seamlessly. A forward jump (a piece missing) leaves no repetition and cannot be found this way; mark it by hand with `Shift` + drag.
+How skips are found: after a jump back, the same groove plays again, so the audio repeats almost sample for sample after exactly one or two turns of the record, including its crackle and hiss. Music that repeats itself never matches that closely, and even a sample-exact loop pressed on a record sits in a different stretch of groove with different surface noise. Vinyl Slicer compares every half second with the 4 s before it, accepts only lags of whole turns at 33⅓, 45 or 78 rpm (±1.5 %), checks each match at the full sample rate and on the treble (where the surface noise lives), then follows the repetition back to the first jump and on to where the needle finally went on. The turn is never exactly constant – wow and an off-centre hole stretch it by up to a millisecond – so the comparison follows that drift. The region covers whole turns, starts before the first jump and ends exactly where the same groove comes round again (found to the sample), so the audio before and after it joins seamlessly. If you move the start, **Fit to n turns** finds the matching end again.
+
+A forward jump (a piece missing) leaves no repetition and cannot be found this way: its short thump sounds just like a bass drum or a plosive to an algorithm (tested on a clean side, it found nearly a hundred). Mark it by hand with `Shift` + drag over the thump and the scrape before it. Since the two sides of such a cut are unrelated, it is joined with an equal-power crossfade (no dip in loudness); 10–30 ms usually makes the jump inaudible.
 
 ## Command-line reference
 

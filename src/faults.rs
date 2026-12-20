@@ -15,10 +15,18 @@
 //!    next half second is compared with everything 0.35–4 s before it (normalised
 //!    cross-correlation via FFT).
 //! 2. Every promising match is checked at the full sample rate (whitened, so crackle
-//!    and treble count as much as the bass), which also gives the lag to the sample.
-//! 3. Matches at the same lag are joined; the start of the repetition is found with
-//!    short windows, and the region to leave out is one or more whole lags long, so
-//!    the audio before and after it joins seamlessly.
+//!    and treble count as much as the bass) in 50 ms pieces, each allowed to drift a
+//!    little: wow makes a turn up to a millisecond longer or shorter, which would blur
+//!    one long comparison. The treble (surface noise) must repeat too.
+//! 3. From there the repetition is followed back to the first jump and on to where the
+//!    needle went on, again with the drifting lag, however many times the groove
+//!    played. The region to leave out covers whole turns, starts before the first
+//!    jump, and ends where the groove at its start comes round again (found to the
+//!    sample), so the audio before and after it joins seamlessly.
+//!
+//! A forward jump (music missing) repeats nothing and is not found: its thump looks
+//! like a bass drum to any level detector. It is marked by hand and joined with an
+//! equal-power crossfade.
 
 use std::path::{Path, PathBuf};
 
@@ -81,6 +89,22 @@ pub struct Removal {
     pub start: usize,
     pub end: usize,
     pub xfade: usize,
+    /// Equal-power crossfade: the two sides of the join are unrelated (a part marked by
+    /// hand, e.g. where the needle jumped forward and music is missing), so equal gain
+    /// would dip in the middle. A skip back joins the same groove: equal gain.
+    pub power: bool,
+}
+
+impl Removal {
+    /// Gains of the audio before and after the join at `g` (0..1) through the crossfade.
+    pub fn gains(&self, g: f32) -> (f32, f32) {
+        if self.power {
+            let a = g * std::f32::consts::FRAC_PI_2;
+            (a.cos(), a.sin())
+        } else {
+            (1.0 - g, g)
+        }
+    }
 }
 
 /// The faults to leave out as sorted, non-overlapping removals in frames.
@@ -91,7 +115,8 @@ pub fn removals(faults: &[Fault], rate: u32, frames: usize) -> Vec<Removal> {
         .map(|f| {
             let s = ((f.start * rate as f64).round().max(0.0) as usize).min(frames);
             let e = ((f.end * rate as f64).round().max(0.0) as usize).min(frames);
-            Removal { start: s, end: e, xfade: (f.xfade_ms.max(0.0) as f64 / 1000.0 * rate as f64) as usize }
+            let xfade = (f.xfade_ms.max(0.0) as f64 / 1000.0 * rate as f64) as usize;
+            Removal { start: s, end: e, xfade, power: f.kind == Kind::Manual }
         })
         .filter(|r| r.end > r.start)
         .collect();
@@ -103,6 +128,7 @@ pub fn removals(faults: &[Fault], rate: u32, frames: usize) -> Vec<Removal> {
             Some(l) if r.start <= l.end => {
                 l.end = l.end.max(r.end);
                 l.xfade = l.xfade.max(r.xfade);
+                l.power |= r.power;
             }
             _ => out.push(r),
         }
@@ -112,8 +138,8 @@ pub fn removals(faults: &[Fault], rate: u32, frames: usize) -> Vec<Removal> {
 
 /// The interleaved samples of frames `f0..f1` with the removals left out. At every
 /// join the end of the audio before and the start of the audio after are crossfaded
-/// (equal gain, centred on the join); with no crossfade the samples are copied
-/// unchanged, so FLAC or WAV stay bit-exact apart from the left-out part.
+/// (centred on the join, see [`Removal::gains`]); with no crossfade the samples are
+/// copied unchanged, so FLAC or WAV stay bit-exact apart from the left-out part.
 pub fn render(samples: &[f32], ch: usize, f0: usize, f1: usize, removals: &[Removal]) -> Vec<f32> {
     let frames = samples.len() / ch.max(1);
     let f1 = f1.min(frames);
@@ -137,9 +163,9 @@ pub fn render(samples: &[f32], ch: usize, f0: usize, f1: usize, removals: &[Remo
         }
         let n = 2 * half;
         for u in 0..n {
-            let g = (u as f32 + 0.5) / n as f32;
+            let (go, gi) = r.gains((u as f32 + 0.5) / n as f32);
             for c in 0..ch {
-                out.push(at(keep_to + u, c) * (1.0 - g) + at(r.end - half + u, c) * g);
+                out.push(at(keep_to + u, c) * go + at(r.end - half + u, c) * gi);
             }
         }
         f = r.end + half;
@@ -419,6 +445,26 @@ fn refine(a: &AudioData, at: usize, len: usize, lag_est: usize, radius: usize) -
     best
 }
 
+/// Like [`refine`], but in 50 ms pieces that may each shift a little: within 0.3 s the
+/// turn drifts by up to half a millisecond (wow), which blurs one long comparison of the
+/// treble. Returns the lag at the best piece, the mean similarity (whitened) and the
+/// mean similarity of the treble (each piece at its own lag).
+fn refine_drift(a: &AudioData, at: usize, len: usize, lag_est: usize, radius: usize) -> Option<(usize, f32, f32)> {
+    let rate = a.rate as f64;
+    let sub = (FOLLOW_WIN * rate) as usize;
+    let k = (len / sub).max(1);
+    let first: Vec<(usize, f32)> = (0..k).map(|j| refine(a, at + j * sub, sub, lag_est, radius)).collect::<Option<_>>()?;
+    let (jb, &(anchor, _)) = first.iter().enumerate().max_by(|x, y| x.1.1.total_cmp(&y.1.1))?;
+    let drift = ((0.0003 * rate) as usize).max(2);
+    let (mut s, mut tr) = (0f32, 0f32);
+    for j in 0..k {
+        let (l, sj) = if j == jb { first[j] } else { refine(a, at + j * sub, sub, anchor, drift * (j.abs_diff(jb) + 1))? };
+        s += sj;
+        tr += sim(a, at + j * sub, l, sub, 3);
+    }
+    Some((anchor, s / k as f32, tr / k as f32))
+}
+
 /// Finds the places where the audio repeats itself after a short lag (a skip back).
 /// `progress` gets 0..1. Takes a few seconds for a whole side.
 pub fn find_repeats(a: &AudioData, progress: &dyn Fn(f32)) -> Vec<Fault> {
@@ -432,23 +478,24 @@ pub fn find_repeats(a: &AudioData, progress: &dyn Fn(f32)) -> Vec<Fault> {
     let cands = coarse_search(&coarse, cr, &|p| progress(p * 0.8));
     drop(coarse);
 
-    // Check every candidate at the full rate; keep (time s, lag frames, similarity).
+    // Check every candidate at the full rate; keep (time s, lag frames, similarity,
+    // treble similarity).
     let win = (0.3 * rate) as usize;
-    let mut hits: Vec<(f64, usize, f32)> = Vec::new();
+    let mut hits: Vec<(f64, usize, f32, f32)> = Vec::new();
     for (k, c) in cands.iter().enumerate() {
         progress(0.8 + 0.15 * k as f32 / cands.len().max(1) as f32);
         let at = ((c.at as f64 / cr) * rate) as usize + (0.1 * rate) as usize;
         let lag_est = ((c.lag as f64 / cr) * rate).round() as usize;
-        if let Some((lag, s)) = refine(a, at, win, lag_est, (2.5 * d as f64) as usize + 2) {
+        if let Some((lag, s, treble)) = refine_drift(a, at, win, lag_est, (2.5 * d as f64) as usize + 2) {
             if s >= FINE_MIN && plausible_lag(lag as f64 / rate) {
-                hits.push((at as f64 / rate, lag, s));
+                hits.push((at as f64 / rate, lag, s, treble));
             }
         }
     }
 
     // Matches close in time with (almost) the same lag belong to one skip.
     hits.sort_by(|x, y| x.0.total_cmp(&y.0));
-    let mut groups: Vec<Vec<(f64, usize, f32)>> = Vec::new();
+    let mut groups: Vec<Vec<(f64, usize, f32, f32)>> = Vec::new();
     for h in hits {
         let joined = groups.last_mut().is_some_and(|g| {
             let l = g.last().unwrap();
@@ -465,60 +512,152 @@ pub fn find_repeats(a: &AudioData, progress: &dyn Fn(f32)) -> Vec<Fault> {
         }
     }
 
-    let short = (0.03 * rate) as usize;
-    let step = (0.01 * rate) as usize;
-    let frames = a.frames();
     let debug = std::env::var_os("VINYL_SLICER_DEBUG_SKIPS").is_some();
     let mut out: Vec<Fault> = Vec::new();
     for g in groups {
         let best = g.iter().copied().max_by(|a, b| a.2.total_cmp(&b.2)).unwrap();
         let score = best.2;
         let lag = best.1;
-        let treble = sim(a, (best.0 * rate) as usize, lag, win, 3);
+        let lag_s = lag as f64 / rate;
+        // Already inside the repetition found before (a groove that played many times).
+        if out.last().is_some_and(|p| g[0].0 < p.end + lag_s * 0.5) {
+            continue;
+        }
+        let treble = best.3;
         if debug {
-            eprintln!("debug skip at {:.2} s lag {:.4} s score {:.2} treble {:.2} probes {}", best.0, lag as f64 / rate, score, treble, g.len());
+            eprintln!("debug skip at {:.2} s lag {:.4} s score {:.2} treble {:.2} probes {}", best.0, lag_s, score, treble, g.len());
         }
         // One weak match is not enough; a strong one is. The noise must repeat too.
         if (g.len() < 2 && score < 0.75) || treble < TREBLE_MIN {
             continue;
         }
-        let smooth = |t: usize| (sim(a, t, lag, short, 1) + sim(a, t + step, lag, short, 1) + sim(a, t + 2 * step, lag, short, 1)) / 3.0;
-        // Where the repetition begins: walk back from the first match while it holds.
-        let mut t0 = (g[0].0 * rate) as usize;
-        while t0 > lag + step && smooth(t0 - step) > 0.45 {
-            t0 -= step;
+        // The whole repetition: from the first jump back to where the needle finally
+        // went on, however many times the groove played.
+        let r0 = follow(a, (g[0].0 * rate) as usize, g[0].1, false);
+        let r1 = follow(a, (g.last().unwrap().0 * rate) as usize, g.last().unwrap().1, true);
+        if debug {
+            eprintln!("debug   repeats from {:.3} s to {:.3} s", r0 as f64 / rate, r1 as f64 / rate);
         }
-        // Where it ends: walk on from the last match while it holds.
-        let mut t1 = (g.last().unwrap().0 * rate) as usize + win;
-        while t1 + 3 * step + short < frames && smooth(t1) > 0.45 {
-            t1 += step;
-        }        let lag_s = lag as f64 / rate;
-        let run = (t1.saturating_sub(t0)) as f64 / rate;
-        // Leave out whole lags, starting a little before the jump so its click goes too;
-        // any start up to one lag before the jump joins seamlessly.
-        let margin = (0.15f64).min(lag_s * 0.4);
-        let reps = (((run + margin) / lag_s) + 0.15).floor().max(1.0);
-        let start = (t0 as f64 / rate - margin).max(0.0);
-        let end = start + reps * lag_s;
-        // The needle jumped back again right after (a groove played three times): one
-        // fault, whole lags long.
-        if let Some(prev) = out.last_mut() {
-            let same_lag = prev.lag().is_some_and(|l| (l - lag_s).abs() <= 0.004);
-            if same_lag && start < prev.end + lag_s * 0.5 {
-                let l = prev.lag().unwrap();
-                let n = ((end - prev.start) / l).round().max(1.0);
-                prev.end = prev.start + n * l;
-                prev.score = prev.score.max(score);
-                continue;
-            }
-            if start < prev.end {
-                continue;
-            }
+        if let Some(f) = cut_repeat(a, r0, r1, lag, score) {
+            out.push(f);
         }
-        out.push(Fault { start, end, kind: Kind::Repeat { lag: lag_s }, remove: true, xfade_ms: DEFAULT_XFADE_MS, score });
     }
     progress(1.0);
     out
+}
+
+/// A window of the follow walk and its step (seconds).
+const FOLLOW_WIN: f64 = 0.05;
+const FOLLOW_STEP: f64 = 0.025;
+/// Similarity a follow window needs, and how long it may stay below (seconds), e.g.
+/// over a quiet bit.
+const FOLLOW_MIN: f32 = 0.45;
+const FOLLOW_GAP: f64 = 0.15;
+
+/// Walks from `from` (frames) backwards or forwards as long as the audio is a copy of
+/// the audio one turn before. The turn is not quite constant – wow and an off-centre
+/// hole stretch and squeeze it by a few tenths of a millisecond – so the lag is
+/// followed window by window. Returns the earliest (or the end of the latest) window
+/// that still matched.
+fn follow(a: &AudioData, from: usize, lag: usize, forward: bool) -> usize {
+    let rate = a.rate as f64;
+    let len = (FOLLOW_WIN * rate) as usize;
+    let step = (FOLLOW_STEP * rate) as usize;
+    let radius = ((0.0003 * rate) as usize).max(2);
+    let max_miss = (FOLLOW_GAP / FOLLOW_STEP).round() as usize;
+    let frames = a.frames();
+    let (mut t, mut cur, mut last, mut misses) = (from, lag, from, 0);
+    loop {
+        if forward {
+            if t + step + len >= frames {
+                break;
+            }
+            t += step;
+        } else {
+            if t < cur + radius + step {
+                break;
+            }
+            t -= step;
+        }
+        match refine(a, t, len, cur, radius) {
+            Some((l, s)) if s >= FOLLOW_MIN => {
+                cur = l;
+                last = t;
+                misses = 0;
+            }
+            _ => {
+                misses += 1;
+                if misses > max_miss {
+                    break;
+                }
+            }
+        }
+    }
+    if forward { last + len } else { last }
+}
+
+/// The fault for a repetition from `r0` to `r1` (frames; the audio there repeats the
+/// audio one `lag` before). It leaves out whole turns and joins two points that carry
+/// the same groove, found to the sample, so the side plays on as if the needle had
+/// never jumped. It starts before the first jump, so the clicks of the jumps go too.
+fn cut_repeat(a: &AudioData, r0: usize, r1: usize, lag: usize, score: f32) -> Option<Fault> {
+    let rate = a.rate as f64;
+    let span = (r1 - r0) as f64 / lag as f64;
+    // The groove played `n` extra times; the measured span is a little fuzzy at its ends.
+    let mut n = (span - 0.25).ceil().max(1.0) as usize;
+    while n > 1 && r1 < (n - 1) * lag + r0 + (0.1 * rate) as usize {
+        n -= 1;
+    }
+    // A join point `p` works when p + n turns still lies in the repetition, and p lies
+    // at most one turn before it.
+    let lo = r0.saturating_sub(lag);
+    let hi = (r1.saturating_sub(n * lag)).min(r0).saturating_sub((0.02 * rate) as usize).max(lo);
+    let step = (0.05 * rate) as usize;
+    let mut tries: Vec<(usize, usize, f32)> = Vec::new();
+    let mut p = hi;
+    loop {
+        if let Some((d, s)) = fit_join_frames(a, p, n * lag, n) {
+            tries.push((p, d, s));
+        }
+        if p < lo + step {
+            break;
+        }
+        p -= step;
+    }
+    let best = tries.iter().map(|t| t.2).fold(f32::MIN, f32::max);
+    // The latest good point: just before the jump, so the least of the turn is joined.
+    let (p, d, s) = *tries.iter().find(|t| t.2 >= best - 0.05)?;
+    if std::env::var_os("VINYL_SLICER_DEBUG_SKIPS").is_some() {
+        eprintln!("debug   {n} turns, join {:.4} s -> {:.4} s, alike {s:.2} (best {best:.2}, {} tried)", p as f64 / rate, (p + d) as f64 / rate, tries.len());
+    }
+    if s < 0.5 {
+        return None;
+    }
+    let start = p as f64 / rate;
+    let len = d as f64 / rate;
+    Some(Fault { start, end: start + len, kind: Kind::Repeat { lag: len / n as f64 }, remove: true, xfade_ms: DEFAULT_XFADE_MS, score })
+}
+
+/// The exact distance (frames) from `p` to the same groove `n` turns later, near
+/// `approx`, and how alike the two are.
+fn fit_join_frames(a: &AudioData, p: usize, approx: usize, n: usize) -> Option<(usize, f32)> {
+    let rate = a.rate as f64;
+    let len = (FOLLOW_WIN * rate) as usize;
+    // Up to 2 ms of drift per turn.
+    let radius = ((0.002 * rate) as usize * n.max(1)).min(approx / 4);
+    // Compare windows centred on the join.
+    let at = (p + approx).checked_sub(len / 2)?;
+    refine(a, at, len, approx, radius)
+}
+
+/// For a skip whose start was moved by hand: the end (seconds) that joins the same
+/// groove again `n` turns of `lag` later, exact to the sample, or `None` when the
+/// audio there does not match.
+pub fn fit_join(a: &AudioData, start: f64, lag: f64, n: usize) -> Option<f64> {
+    let rate = a.rate as f64;
+    let p = (start * rate).round() as usize;
+    let (d, s) = fit_join_frames(a, p, (n as f64 * lag * rate).round() as usize, n)?;
+    (s >= 0.5).then(|| start + d as f64 / rate)
 }
 
 #[cfg(test)]
@@ -581,6 +720,72 @@ mod tests {
         assert!(diff < 1e-6, "max difference {diff}");
     }
 
+    /// A groove that plays five times on a turntable with a little wow (the turn is not
+    /// quite constant), like the skip in the person's test side: one fault, four whole
+    /// turns long, starting before the first jump and joining the same groove again.
+    #[test]
+    fn a_groove_that_plays_many_times_with_wow_is_one_fault_of_whole_turns() {
+        let (src, _) = music(None);
+        let rate = src.rate as f64;
+        let ch = 2;
+        let frames = src.frames();
+        let (lag, jump, extra) = (1.8 * rate, 20.0 * rate, 4);
+        let mut out = Vec::with_capacity(src.samples.len() + 2 * (extra * lag as usize));
+        let (mut g, mut jumps, mut t) = (0f64, 0, 0f64);
+        let mut jump_times = Vec::new();
+        // Windowed-sinc reading (Lanczos, 16 taps), like a real capture of the groove.
+        const TAPS: i64 = 8;
+        let lanczos = |x: f64| {
+            if x.abs() < 1e-9 {
+                1.0
+            } else {
+                let px = std::f64::consts::PI * x;
+                TAPS as f64 * px.sin() * (px / TAPS as f64).sin() / (px * px)
+            }
+        };
+        while (g as usize) + (TAPS as usize) < frames {
+            let i = g.floor() as i64;
+            let k = g - i as f64;
+            let mut acc = [0f64; 2];
+            for j in (1 - TAPS)..=TAPS {
+                let w = lanczos(j as f64 - k);
+                let f = (i + j).max(0) as usize;
+                for (c, v) in acc.iter_mut().enumerate() {
+                    *v += src.samples[f * ch + c] as f64 * w;
+                }
+            }
+            out.extend(acc.iter().map(|v| *v as f32));
+            // Belt wow: ±0.05 % at 1.8 Hz, unrelated to the turn.
+            g += 1.0 + 0.0005 * (t / rate * 1.8 * std::f64::consts::TAU).sin();
+            t += 1.0;
+            if jumps < extra && g >= jump {
+                g -= lag;
+                jumps += 1;
+                jump_times.push(t / rate);
+            }
+        }
+        let a = AudioData { rate: src.rate, channels: 2, bits: 16, samples: std::sync::Arc::new(out), name: "wow".into(), path: None };
+        let found = find_repeats(&a, &|_| {});
+        assert_eq!(found.len(), 1, "{found:?}");
+        let f = &found[0];
+        let turn = f.lag().unwrap();
+        assert!((turn - 1.8).abs() < 0.003, "turn {turn}");
+        assert!(((f.len() / turn) - 4.0).abs() < 1e-6, "four whole turns: {f:?}");
+        assert!((f.len() - 7.2).abs() < 0.01, "{f:?}");
+        assert!(f.start <= jump_times[0] && f.start >= jump_times[0] - 1.8, "starts before the first jump: {f:?} {jump_times:?}");
+        assert!(f.end >= *jump_times.last().unwrap(), "ends after the last jump: {f:?} {jump_times:?}");
+        // The two sides of the join carry the same groove.
+        let end = fit_join(&a, f.start, turn, 4).expect("the join matches");
+        assert!((end - f.end).abs() < 0.0002, "{end} vs {}", f.end);
+    }
+
+    /// The demo side repeats its music sample-exact (a loop, not a skip): no fault.
+    #[test]
+    fn the_looped_demo_music_is_no_skip() {
+        let found = find_repeats(&crate::audio::demo(), &|_| {});
+        assert!(found.is_empty(), "{found:?}");
+    }
+
     #[test]
     fn a_skip_at_45_rpm_is_found_too_and_clean_music_has_none() {
         let (a, _) = music(Some((30.0, 60.0 / 45.0)));
@@ -589,6 +794,78 @@ mod tests {
         assert!((found[0].lag().unwrap() - 1.3333).abs() < 0.001);
         let (clean, _) = music(None);
         assert!(find_repeats(&clean, &|_| {}).is_empty());
+    }
+
+    /// Diagnostic: VINYL_SLICER_PROBE=<file>;<from s>;<to s>;<lag s>[;<window s>] prints
+    /// the similarity with the audio about one lag before (lag followed to ±4 ms).
+    #[test]
+    #[ignore]
+    fn probe_profile() {
+        let Some(spec) = std::env::var_os("VINYL_SLICER_PROBE") else { return };
+        let spec = spec.to_string_lossy().into_owned();
+        let p: Vec<&str> = spec.split(';').collect();
+        let a = crate::audio::load(std::path::Path::new(p[0])).unwrap();
+        let rate = a.rate as f64;
+        let (from, to, lag) = (p[1].parse::<f64>().unwrap(), p[2].parse::<f64>().unwrap(), p[3].parse::<f64>().unwrap());
+        let lagf = (lag * rate).round() as usize;
+        let stepw = p.get(4).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.05);
+        let len = (stepw * rate) as usize;
+        let mut t = from;
+        while t < to {
+            let at = (t * rate) as usize;
+            let (bl, w) = refine(&a, at, len, lagf, (0.004 * rate) as usize).unwrap_or((lagf, 0.0));
+            let tr = sim(&a, at, bl, len, 3);
+            print!("lag {:.5} ", bl as f64 / rate);
+            let x = seg(&a, at, len, 0);
+            let rms = (x.iter().map(|v| v * v).sum::<f32>() / len as f32).sqrt();
+            let d = seg(&a, at, len, 1);
+            let peak = d.iter().fold(0f32, |m, v| m.max(v.abs()));
+            println!("{:>8.3} wh {:>5.2} tr {:>5.2} rms {:.4} dpk {:.4}", t, w, tr, rms, peak);
+            t += stepw;
+        }
+    }
+
+    /// Diagnostic: VINYL_SLICER_SCAN=<file>;<from s>;<to s> prints, every 100 ms, the
+    /// best lag (0.3–12 s) and its similarity on a whitened 2 kHz copy.
+    #[test]
+    #[ignore]
+    fn scan_lags() {
+        let Some(spec) = std::env::var_os("VINYL_SLICER_SCAN") else { return };
+        let spec = spec.to_string_lossy().into_owned();
+        let p: Vec<&str> = spec.split(';').collect();
+        let a = crate::audio::load(std::path::Path::new(p[0])).unwrap();
+        let (from, to) = (p[1].parse::<f64>().unwrap(), p[2].parse::<f64>().unwrap());
+        let ch = a.channels;
+        let d = (a.rate as usize / 2000).max(1);
+        let cr = a.rate as f64 / d as f64;
+        let s0 = ((from - 13.0).max(0.0) * a.rate as f64) as usize;
+        let s1 = ((to + 1.0) * a.rate as f64) as usize;
+        let x: Vec<f32> = a.samples[s0 * ch..(s1 * ch).min(a.samples.len())].chunks(d * ch).map(|b| b.iter().sum::<f32>() / b.len() as f32).collect();
+        let x = whiten(&x);
+        let w = (0.25 * cr) as usize;
+        let base = s0 as f64 / a.rate as f64;
+        let mut t = from;
+        while t < to {
+            let i = ((t - base) * cr) as usize;
+            let mut best = (0usize, -1f32);
+            let mut second = (0usize, -1f32);
+            for l in (0.3 * cr) as usize..(12.0 * cr) as usize {
+                if l > i {
+                    break;
+                }
+                let s = ncc(&x[i..i + w], &x[i - l..i - l + w]);
+                if s > best.1 {
+                    if (l as i64 - best.0 as i64).abs() > (0.05 * cr) as i64 {
+                        second = best;
+                    }
+                    best = (l, s);
+                } else if s > second.1 && (l as i64 - best.0 as i64).abs() > (0.05 * cr) as i64 {
+                    second = (l, s);
+                }
+            }
+            println!("{:>8.2} lag {:>7.3} sim {:>5.2} | 2nd {:>7.3} {:>5.2}", t, best.0 as f64 / cr, best.1, second.0 as f64 / cr, second.1);
+            t += 0.1;
+        }
     }
 
     #[test]
@@ -603,18 +880,18 @@ mod tests {
     #[test]
     fn render_crossfades_and_keeps_the_rest_unchanged() {
         let s: Vec<f32> = (0..1000).map(|i| i as f32).collect();
-        let r = [Removal { start: 400, end: 600, xfade: 0 }];
+        let r = [Removal { start: 400, end: 600, xfade: 0, power: false }];
         let out = render(&s, 1, 0, 1000, &r);
         assert_eq!(out.len(), 800);
         assert_eq!(out[399], 399.0);
         assert_eq!(out[400], 600.0);
-        let r = [Removal { start: 400, end: 600, xfade: 20 }];
+        let r = [Removal { start: 400, end: 600, xfade: 20, power: false }];
         let out = render(&s, 1, 0, 1000, &r);
         assert_eq!(out.len(), 800);
         assert_eq!(out[389], 389.0);
         assert_eq!(out[410], 610.0);
         // A slice that begins inside a removed part starts after it.
-        let out = render(&s, 1, 500, 700, &[Removal { start: 400, end: 600, xfade: 0 }]);
+        let out = render(&s, 1, 500, 700, &[Removal { start: 400, end: 600, xfade: 0, power: false }]);
         assert_eq!(out[0], 600.0);
         assert_eq!(out.len(), 100);
     }

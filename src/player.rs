@@ -154,14 +154,16 @@ impl Player {
 }
 
 /// Where playback goes from `p` (source frames): past a skipped part, and for a part
-/// whose crossfade has begun, the offset to the audio after it and its fade-in gain.
-fn route(skips: &[Removal], mut p: f64) -> (f64, Option<(f64, f32)>) {
+/// whose crossfade has begun, the offset to the audio after it and the gains of the
+/// audio before and after the join.
+fn route(skips: &[Removal], mut p: f64) -> (f64, Option<(f64, f32, f32)>) {
     for _ in 0..4 {
         let mut moved = false;
         for r in skips {
             let (ks, ke, h) = (r.start as f64, r.end as f64, (r.xfade / 2) as f64);
             if h > 0.0 && p >= ks - h && p < ks + h {
-                return (p, Some((ke - ks, ((p - (ks - h)) / (2.0 * h)) as f32)));
+                let (go, gi) = r.gains(((p - (ks - h)) / (2.0 * h)) as f32);
+                return (p, Some((ke - ks, go, gi)));
             }
             if p >= ks + h && p < ke + h {
                 // Coming out of the crossfade: continue at the same point after the part.
@@ -236,9 +238,9 @@ where
                             };
                             l = at(p, 0);
                             r = at(p, 1);
-                            if let Some((off, g)) = fade {
-                                l = l * (1.0 - g) + at(p + off, 0) * g;
-                                r = r * (1.0 - g) + at(p + off, 1) * g;
+                            if let Some((off, go, gi)) = fade {
+                                l = l * go + at(p + off, 0) * gi;
+                                r = r * go + at(p + off, 1) * gi;
                             }
                             s.pos += step;
                         }
@@ -265,18 +267,22 @@ mod tests {
 
     #[test]
     fn playback_jumps_over_a_part_like_the_export_cuts_it() {
-        let skips = [Removal { start: 1000, end: 3000, xfade: 0 }];
+        let skips = [Removal { start: 1000, end: 3000, xfade: 0, power: false }];
         assert_eq!(route(&skips, 999.0).0, 999.0);
         assert_eq!(route(&skips, 1000.0).0, 3000.0);
         assert_eq!(route(&skips, 1000.5).0, 3000.5);
         assert_eq!(route(&skips, 2500.0).0, 3000.0, "a seek into the part lands after it");
         // With a crossfade both sides sound together around the join.
-        let skips = [Removal { start: 1000, end: 3000, xfade: 100 }];
+        let skips = [Removal { start: 1000, end: 3000, xfade: 100, power: false }];
         let (p, f) = route(&skips, 975.0);
         assert_eq!(p, 975.0);
-        let (off, g) = f.unwrap();
+        let (off, go, gi) = f.unwrap();
         assert_eq!(off, 2000.0);
-        assert!((g - 0.25).abs() < 1e-6);
+        assert!((gi - 0.25).abs() < 1e-6 && (go - 0.75).abs() < 1e-6);
         assert_eq!(route(&skips, 1050.0).0, 3050.0);
+        // Unrelated sides (marked by hand): equal power, no dip in the middle.
+        let skips = [Removal { start: 1000, end: 3000, xfade: 100, power: true }];
+        let (_, go, gi) = route(&skips, 1000.0).1.unwrap();
+        assert!((go * go + gi * gi - 1.0).abs() < 1e-5);
     }
 }
