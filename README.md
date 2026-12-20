@@ -116,7 +116,7 @@ vinyl-slicer "Artist - Album - Side B.flac" --discogs 25004809 --split tracks
 - **Toolbar.** Open file, load demo side, transport controls (jump to music start, play/pause, position), zoom controls (in, out, fit), **View** menu (waveform, spectrogram, or blended view, plus detection level curve toggle), **Undo** / **Redo**, inspector toggle, and **Save & export**.
 - **Waveform and spectrogram.** Top overview bar for the full side, time ruler, flag strip, and main audio lane. Each track has a right-pointing teal start flag and a left-pointing orange end flag; pauses between tracks are shaded. By default, the waveform is blended with an iZotope RX-style spectrogram (blue = quiet, red = loud) and overlaid with the click-proof level curve, groove-noise floor, and detection threshold.
 - **Track table.** Displays track number, editable title, start time, end time (`m:ss.cc`, `h:mm:ss`, or seconds), length, detection confidence, and row actions (play track, play transition, join with previous).
-- **Inspector (right panel).** Edits the selected track and groups five collapsible panels: **Detection**, **Skips & faults**, **Titles & Discogs**, **Save & export**, and **Updates**.
+- **Inspector (right panel).** Edits the selected track and groups five collapsible panels: **Track splitting**, **Skip repair**, **Titles & Discogs**, **Save & export**, and **Updates**.
 
 ### Keyboard and mouse shortcuts
 
@@ -134,18 +134,19 @@ Keyboard shortcuts apply whenever no text input field is focused:
 | Audition transition | Click the headphones button (plays from 4 s before to 4 s after track start) |
 | Zoom / pan timeline | Mouse wheel to zoom; `Shift` + wheel, horizontal scroll, or overview bar to pan |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`) |
-| Mark a fault | `Shift` + drag across the waveform, or **Mark at playhead** in **Skips & faults** |
+| Mark a fault | `Shift` + drag across the waveform, or **Mark at playhead** in **Skip repair** |
 | Adjust a fault | Drag its rose `[` start or `]` end bracket (zoom in for single milliseconds), or type the time |
+| Remove a fault mark | Select the fault, then `Delete` or **Remove mark** |
 
-Every edit to boundaries, titles, Discogs assignments, or re-detection settings is recorded in an in-memory 200-step undo history per open file, so running **Detect again** never permanently discards manual adjustments.
+Every edit to boundaries, titles, Discogs assignments, or re-detection settings is recorded in an in-memory 200-step undo history per open file, so running **Split again** never permanently discards manual adjustments.
 
 ### Skips and other faults
 
-A skip happens when the stylus jumps back into the groove one turn earlier: a piece of 1.8 s (33⅓ rpm), 1.33 s (45 rpm) or 0.77 s (78 rpm) plays again – twice, or many times if the needle stays stuck. Open **Skips & faults** in the inspector:
+A skip happens when the stylus jumps back into the groove one turn earlier: a piece of 1.8 s (33⅓ rpm), 1.33 s (45 rpm) or 0.77 s (78 rpm) plays again – twice, or many times if the needle stays stuck. Open **Skip repair** in the inspector:
 
 1. **Find skips** searches the side (a few seconds). Every skip found is marked as a fault region (rose, hatched) and set to be left out.
 2. Click a fault in the list or the waveform: the view shows it and the playhead waits 5 s before it. **From 5 s before** plays it as recorded; **Loop without it** plays 4 s before to 4 s after again and again with the fault left out. Drag the `[` and `]` brackets while the loop plays; it follows.
-3. **Leave this part out** switches a fault on or off; the trash icon deletes the mark. **Crossfade** blends the audio before and after the left-out part (10 ms by default, 0 ms = a hard, sample-exact cut).
+3. **Leave this part out** switches a fault on or off; **Remove mark** (or `Delete`) forgets the mark; the audio is not touched. **Crossfade** blends the audio before and after the left-out part (10 ms by default, 0 ms = a hard, sample-exact cut).
 4. **Save fault list** writes `<name>-faults.txt` beside the side. It is read again whenever the side is opened. **Load list ...** reads such a list, or any iZotope RX marker list (its regions become faults).
 
 Faults never change the audio file, the tracks or the cut lists (CUE, RX markers, LosslessCut). With **Leave marked parts out while playing** on, playback jumps over them; FLAC and WAV exports leave them out (**Leave out the marked faults** in **Save & export**), losslessly apart from the crossfade. `Original` export cannot cut them out and keeps them.

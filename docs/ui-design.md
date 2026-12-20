@@ -43,7 +43,7 @@ Preserve the CLI as an independent, supported way to use the same engine.
   person's choice of 2026-12-07; "Wave", "Spectrum" and switching the overlay off
   stay in the View menu.
 - **Inspector** (right, resizable 290-520 px, default 340): the selected track, then
-  the groups "Detection", "Skips & faults", "Titles & Discogs", "Save & export" and, last and closed by
+  the groups "Track splitting", "Skip repair", "Titles & Discogs", "Save & export" and, last and closed by
   default, "Updates" (this version, "Check for updates", the daily automatic check,
   and when a newer version exists: Download, Skip this version and its release notes).
 - **Status bar**: on the left what the program is doing or found (errors in red with
@@ -110,7 +110,8 @@ Preserve the CLI as an independent, supported way to use the same engine.
 
 - Shortcuts stay as before and are listed in the table's "Shortcuts" tooltip: Space,
   Home, M, Delete, Up / Down, Esc, and since 2026-12-08 Ctrl+Z (undo) and Ctrl+Y /
-  Ctrl+Shift+Z (redo). `handle_input` ignores them while a text field has the focus.
+  Ctrl+Shift+Z (redo). With a fault selected, Delete removes that fault's mark (like
+  Esc, the fault selection comes first). `handle_input` ignores them while a text field has the focus.
   Keyboard focus is drawn with the accent outline on text fields and the pressed /
   focused widget stroke on buttons and headers.
 - Every change to the cut list is one step of the edit history (`src/history.rs`):
@@ -157,7 +158,7 @@ Preserve the CLI as an independent, supported way to use the same engine.
   export) and the layout skeleton (panels). `src/app/panels.rs` draws toolbar, status
   bar, empty state, inspector and track table; `src/app/wave.rs` the waveform workspace;
   `src/app/updates.rs` the Updates group, the status bar note and the link routing;
-  `src/app/repairs.rs` the Skips & faults group, listening and the fault list file.
+  `src/app/repairs.rs` the Skip repair group, listening and the fault list file.
 - `src/faults.rs` holds the fault regions, the skip search, the list format and the
   rendering with parts left out (shared by export and tests); `src/player.rs` jumps over
   the same removals with the same crossfade and can loop a range.
@@ -186,7 +187,7 @@ these environment variables select other states, without which nothing changes:
   "Undone: …"),
   `focus` (title field focused; egui paints keyboard focus only in a window that has
   the system focus, which a check window never has, so this state pretends it has),
-  `faults` (a skip left out and selected, a part only marked; the Skips & faults group
+  `faults` (a skip left out and selected, a part only marked; the Skip repair group
   open with the fault's editor),
   `update` (a made-up newer version: the status bar note and the open Updates group
   with example release notes; no network).

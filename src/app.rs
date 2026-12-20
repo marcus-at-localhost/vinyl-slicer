@@ -220,7 +220,7 @@ struct Cut {
 
 /// Label of the history step made when the detection runs on its own because a
 /// setting changed; such steps are coalesced, so one slider drag is one step.
-const AUTO_DETECT: &str = "Detection settings changed";
+const AUTO_DETECT: &str = "Track splitting settings changed";
 
 /// Everything Undo restores: the cut list with its titles, whether it was edited
 /// by hand, and the detection settings and threshold that produced it.
@@ -351,7 +351,7 @@ pub struct SlicerApp {
     scroll_to_save: bool,
     /// Scroll the track table to this row once (selection made in the waveform).
     scroll_table_to: Option<usize>,
-    /// Settings were changed after hand edits; detection waits for "Detect again".
+    /// Settings were changed after hand edits; detection waits for "Split again".
     settings_pending: bool,
     /// Why the last file could not be opened.
     load_error: Option<String>,
@@ -563,7 +563,7 @@ impl SlicerApp {
             self.emulate_focus = true;
         }
         if has("faults") {
-            // Skips & faults: a skip (left out, selected) and a part only marked.
+            // Skip repair: a skip (left out, selected) and a part only marked.
             self.faults = vec![
                 Fault { start: 52.304, end: 54.104, kind: faults::Kind::Repeat { lag: 1.8 }, remove: true, xfade_ms: 10.0, score: 0.86 },
                 Fault { start: 60.95, end: 61.32, kind: faults::Kind::Manual, remove: false, xfade_ms: 10.0, score: 0.0 },
@@ -714,7 +714,7 @@ impl SlicerApp {
     }
 
     /// Detects again when a detection setting changed, unless that would replace
-    /// hand edits; then "Detect again" is offered instead. (Undo brings replaced
+    /// hand edits; then "Split again" is offered instead. (Undo brings replaced
     /// edits back, but they should not vanish behind a slider.)
     fn sync_detection(&mut self) {
         let mut want = self.settings.clone();
@@ -1335,7 +1335,10 @@ impl SlicerApp {
             self.player.toggle();
         }
         if del {
-            if let Some(i) = self.selected {
+            // A selected fault comes first (like Esc): Delete removes its mark.
+            if let Some(i) = self.selected_fault.filter(|i| *i < self.faults.len()) {
+                self.delete_fault(i);
+            } else if let Some(i) = self.selected {
                 self.join_with_previous(i);
             }
         }

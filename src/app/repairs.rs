@@ -1,4 +1,4 @@
-//! Faults (skips) in the window: "Find skips", the "Skips & faults" group of the
+//! Faults (skips) in the window: "Find skips", the "Skip repair" group of the
 //! inspector with the list and the selected fault, listening (from 5 s before, or
 //! looped with the fault left out) and the fault list beside the side. The regions
 //! themselves, the search and the file format are in `crate::faults`; the brackets in
@@ -306,7 +306,7 @@ impl SlicerApp {
     pub(super) fn faults_section(&mut self, ui: &mut Ui) {
         w::hint(
             ui,
-            "A skip: the needle jumped back and a piece of the groove plays again. Marked parts are left out while playing and in FLAC / WAV files – the audio file itself is never changed.",
+            "Finds and removes skips: the needle jumped back and a piece of the groove plays again, or jumped forward (mark that by hand). Marked parts are left out while playing and in FLAC / WAV files – the audio file itself is never changed.",
         );
         ui.add_space(space::XS);
         let has = self.audio.is_some();
@@ -394,12 +394,10 @@ impl SlicerApp {
             if resp.on_hover_text(tip).clicked() {
                 select = Some(i);
             }
-            let buttons = egui::Rect::from_min_max(egui::pos2(row.right() - 3.0 * 30.0, row.top()), row.max);
+            // The row only listens; removing the mark lives in the editor below.
+            let buttons = egui::Rect::from_min_max(egui::pos2(row.right() - 2.0 * 30.0, row.top()), row.max);
             let mut child = ui.new_child(UiBuilder::new().id_salt(("fault_row", i)).max_rect(buttons).layout(egui::Layout::right_to_left(egui::Align::Center)));
             child.spacing_mut().item_spacing.x = 2.0;
-            if w::row_icon_button(&mut child, icons::DELETE, "Delete this mark (the audio stays)").clicked() {
-                action = Some((i, 2));
-            }
             let looping = self.looping(i);
             let loop_icon = if looping { icons::PAUSE } else { icons::LISTEN };
             if w::row_icon_button(&mut child, loop_icon, if looping { "Stop the loop" } else { "Loop 4 s before to 4 s after, with this part left out" }).clicked() {
@@ -421,8 +419,7 @@ impl SlicerApp {
                 self.select_fault(Some(i), false);
                 self.toggle_loop(i);
             }
-            Some((i, _)) => self.delete_fault(i),
-            None => {}
+            _ => {}
         }
 
         if let Some(i) = self.selected_fault {
@@ -536,7 +533,10 @@ impl SlicerApp {
                         self.toggle_loop(i);
                     }
                 });
-                if w::button(ui, icons::DELETE, "Delete mark").on_hover_text("Forgets this mark; the audio is played and exported again").clicked() {
+                if w::button(ui, icons::CLOSE, "Remove mark")
+                    .on_hover_text("Forgets this mark (Delete key). The audio is not touched: this part is played and exported again. Ctrl+Z brings the mark back.")
+                    .clicked()
+                {
                     self.delete_fault(i);
                 }
             });

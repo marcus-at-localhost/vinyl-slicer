@@ -11,6 +11,20 @@ not for developers.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-20
+
+### Fixed
+
+- Clearer group names in the inspector: **Detection** is now **Track splitting** (it
+  splits the side into tracks at the pauses) and **Skips & faults** is now **Skip
+  repair**. The button **Detect again** is now **Split again**. A side with one
+  track no longer says "1 tracks".
+- **Skip repair**: the trash icon in every row of the list is gone; it was not
+  clear whether it deleted audio, and it repeated the button below. A mark is now
+  removed in one place, with **Remove mark** in the fault's editor (or the Delete
+  key while the fault is selected). The audio is never touched; Ctrl+Z brings the
+  mark back. The rows keep play and loop.
+
 ## [0.5.1] - 2026-12-20
 
 ### Fixed
@@ -103,7 +117,8 @@ not for developers.
   (with ffmpeg), tagged with titles from Discogs.
 - Command line for the same steps without the window.
 
-[Unreleased]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.4.0...v0.4.1

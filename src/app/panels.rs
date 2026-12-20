@@ -32,6 +32,7 @@ const SHORTCUTS: &str = "Waveform\n\
     Keys (when no text field is active)\n\
     • Space: play / pause · Home: to the music start\n\
     • M: split at the playhead · Delete: join the selected track with the one before\n\
+    • Delete with a fault selected: remove its mark (the audio is not touched)\n\
     • Ctrl+Z: undo · Ctrl+Y or Ctrl+Shift+Z: redo\n\
     • Esc while dragging a flag: put it back · Up / Down: select the previous / next track\n\
     • Esc: clear the selection";
@@ -173,11 +174,11 @@ impl SlicerApp {
                 });
             }
             ui.add_space(space::XS);
-            w::subheading(ui, "Detection overlay");
+            w::subheading(ui, "Track splitting");
             ui.checkbox(&mut self.show_level, "Level curve, threshold and pauses")
                 .on_hover_text("The click-proof level curve the pauses are found with, the groove noise, the threshold and the detected pauses coloured by how sure they are.");
         });
-        r.on_hover_text("Waveform, spectrogram and detection overlay");
+        r.on_hover_text("Waveform, spectrogram and the level curve the tracks are split with");
     }
 
     // ------------------------------------------------------------------ status bar
@@ -275,12 +276,13 @@ impl SlicerApp {
             let summary = if self.audio.is_some() {
                 let (_, unsure, _) = self.track_counts();
                 let n = self.cuts.len() + 1;
-                let t = if unsure > 0 { format!("{n} tracks · {unsure} to check") } else { format!("{n} tracks") };
+                let tracks = if n == 1 { "1 track".to_string() } else { format!("{n} tracks") };
+                let t = if unsure > 0 { format!("{tracks} · {unsure} to check") } else { tracks };
                 Some(RichText::new(t).color(if unsure > 0 { color::WARNING } else { color::TEXT_SECONDARY }))
             } else {
                 None
             };
-            w::section_header(ui, &mut self.open_detect, icons::SETTINGS, "Detection", summary);
+            w::section_header(ui, &mut self.open_detect, icons::SETTINGS, "Track splitting", summary);
             if self.open_detect {
                 self.detection_section(ui);
                 ui.add_space(space::M);
@@ -289,7 +291,7 @@ impl SlicerApp {
 
             // Skips and other faults: a second kind of region, never a cut.
             let summary = self.faults_summary();
-            let r = w::section_header(ui, &mut self.open_faults, icons::WARNING, "Skips & faults", summary);
+            let r = w::section_header(ui, &mut self.open_faults, icons::WARNING, "Skip repair", summary);
             if std::mem::take(&mut self.scroll_to_faults) && self.open_faults {
                 r.scroll_to_me(Some(Align::Min));
             }
@@ -424,7 +426,7 @@ impl SlicerApp {
     }
 
     fn detection_section(&mut self, ui: &mut Ui) {
-        w::hint(ui, "Pauses are found with a click-proof level curve – clicks and crackle in the pauses do not disturb it.");
+        w::hint(ui, "Splits the side into tracks at the pauses. The pauses are found with a click-proof level curve – clicks and crackle in them do not disturb it.");
         ui.add_space(space::XS);
         let slider_w = |ui: &mut Ui| ui.spacing_mut().slider_width = (ui.available_width() - 72.0).max(80.0);
         w::property(
@@ -470,16 +472,16 @@ impl SlicerApp {
             });
         });
         if self.settings_pending {
-            w::note(ui, Tone::Warning, "Settings changed – Detect again replaces the cuts; Undo (Ctrl+Z) brings your hand edits back.");
+            w::note(ui, Tone::Warning, "Settings changed – Split again replaces the cuts; Undo (Ctrl+Z) brings your hand edits back.");
         }
         ui.horizontal_wrapped(|ui| {
             let r = ui
-                .add_enabled_ui(self.audio.is_some(), |ui| w::button(ui, icons::REDO, "Detect again"))
+                .add_enabled_ui(self.audio.is_some(), |ui| w::button(ui, icons::REDO, "Split again"))
                 .inner
                 .on_hover_text("Find the pauses again with these settings. Undo (Ctrl+Z) brings the cuts before it back.")
                 .on_disabled_hover_text("Open a side first");
             if r.clicked() {
-                self.redetect("Detected again");
+                self.redetect("Split again");
             }
             if w::button(ui, icons::RESET, "Defaults").on_hover_text("Reset the settings above (the track count stays)").clicked() {
                 let count = self.settings.track_count;
@@ -752,7 +754,7 @@ impl SlicerApp {
                 let out = self.faults.iter().filter(|f| f.remove).count();
                 if out > 0 {
                     ui.checkbox(&mut self.export_without_faults, format!("Leave out the marked faults ({out})"))
-                        .on_hover_text("Skips marked in Skips & faults are cut out of the track files, with their crossfade. The audio file of the side stays as it is.");
+                        .on_hover_text("Skips marked in Skip repair are cut out of the track files, with their crossfade. The audio file of the side stays as it is.");
                 }
             }
         }
