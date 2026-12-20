@@ -64,7 +64,7 @@ Requires [Rust](https://www.rust-lang.org/) 1.95 or newer.
 cargo build --release
 ```
 
-The compiled binary is written to `target/release/vinyl-slicer.exe` (or run `build-release.cmd` on Windows).
+The compiled binary is written to `target/release/vinyl-slicer.exe`. On Windows, `build-release.cmd` also copies the finished program to `dist/vinyl-slicer.exe`.
 
 ## Quick start
 
