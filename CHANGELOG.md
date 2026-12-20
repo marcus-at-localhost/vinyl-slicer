@@ -11,6 +11,18 @@ not for developers.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
+### Added
+
+- **Find skips** now also finds **thumps**: the needle knocking as it lands after a
+  jump forward (where a piece of music is missing) or on a deep scratch. A thump is a
+  single hard knock in the low end, far louder than the music and over within about
+  25 ms; bass drums and plosives ring longer or are much weaker against the music
+  around them. Thumps are only marked, not left out – listen, and switch on **Leave
+  this part out** if music is missing.
+- The command line (`--skips`) lists thumps too.
+
 ## [0.5.2] - 2026-12-20
 
 ### Fixed
@@ -117,7 +129,8 @@ not for developers.
   (with ffmpeg), tagged with titles from Discogs.
 - Command line for the same steps without the window.
 
-[Unreleased]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.4.1...v0.5.0

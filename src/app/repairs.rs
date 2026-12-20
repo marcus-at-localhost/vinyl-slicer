@@ -44,7 +44,7 @@ impl SlicerApp {
         let out = slot.clone();
         std::thread::spawn(move || {
             let p = out.clone();
-            let found = faults::find_repeats(&a, &move |x| p.lock().unwrap().0 = x);
+            let found = faults::find_faults(&a, &move |x| p.lock().unwrap().0 = x);
             out.lock().unwrap().1 = Some(found);
         });
         self.fault_job = Some(slot);
@@ -60,24 +60,38 @@ impl SlicerApp {
             self.fault_job = None;
             let before = self.faults.len();
             let mut added = 0;
+            let mut new_thumps = 0;
             for f in found {
                 // A part already marked (by hand or an earlier search) stays as it is.
                 if self.faults.iter().any(|g| f.start < g.end && f.end > g.start) {
                     continue;
                 }
+                if matches!(f.kind, Kind::Thump { .. }) {
+                    new_thumps += 1;
+                }
                 self.insert_fault(f);
                 added += 1;
             }
+            let thumps = new_thumps;
+            let skips = added - thumps;
             let msg = match (added, before) {
-                (0, 0) => "No skips found. A forward jump (a piece missing) cannot be found by repetition – mark it by hand (Shift+drag).".to_string(),
-                (0, _) => "No new skips found; the marked parts stay as they are.".to_string(),
-                (1, _) => "1 skip found and marked for leaving out. Listen to it before exporting.".to_string(),
-                (n, _) => format!("{n} skips found and marked for leaving out. Listen to each before exporting."),
+                (0, 0) => "No skips or thumps found. A jump forward without a knock leaves no trace – mark it by hand (Shift+drag).".to_string(),
+                (0, _) => "Nothing new found; the marked parts stay as they are.".to_string(),
+                _ => {
+                    let mut parts = Vec::new();
+                    if skips > 0 {
+                        parts.push(format!("{skips} skip{} marked for leaving out", if skips == 1 { "" } else { "s" }));
+                    }
+                    if thumps > 0 {
+                        parts.push(format!("{thumps} thump{} only marked (listen whether music is missing)", if thumps == 1 { "" } else { "s" }));
+                    }
+                    format!("{}. Listen to each before exporting.", parts.join(", "))
+                }
             };
             self.status = msg.clone();
             self.faults_msg = Some(Ok(msg));
             if added > 0 {
-                self.record(format!("Skips found ({added})"));
+                self.record(format!("Skips and thumps found ({added})"));
                 if self.selected_fault.is_none() {
                     self.select_fault(Some(0), true);
                 }
@@ -306,7 +320,7 @@ impl SlicerApp {
     pub(super) fn faults_section(&mut self, ui: &mut Ui) {
         w::hint(
             ui,
-            "Finds and removes skips: the needle jumped back and a piece of the groove plays again, or jumped forward (mark that by hand). Marked parts are left out while playing and in FLAC / WAV files – the audio file itself is never changed.",
+            "Finds skips (a piece of groove plays again) and thumps (the needle knocked, e.g. jumping forward – only marked). Marked parts are left out while playing and in FLAC / WAV files; the audio file never changes.",
         );
         ui.add_space(space::XS);
         let has = self.audio.is_some();
@@ -322,7 +336,7 @@ impl SlicerApp {
             let r = ui
                 .add_enabled_ui(has, |ui| w::button_wide(ui, icons::DETECT, "Find skips"))
                 .inner
-                .on_hover_text("Compares every half second with the 4 seconds before it: a skip repeats the groove almost sample for sample, music never does. Takes a few seconds for a whole side.")
+                .on_hover_text("Compares every half second with the 4 seconds before it: a skip repeats the groove almost sample for sample, music never does. Also looks for thumps: a single hard knock in the low end, far louder than the music and over within about 25 ms. Takes a few seconds for a whole side.")
                 .on_disabled_hover_text("Open a side first");
             if r.clicked() {
                 self.start_find_skips();
@@ -457,6 +471,10 @@ impl SlicerApp {
                         let times = (f.len() / lag).round() as u32 + 1;
                         format!("Skip: {lag:.3} s of groove play {times} times ({:.0} % alike)", f.score * 100.0)
                     }
+                    Kind::Thump { db } => format!(
+                        "Thump: a short knock {db:.0} dB above the music – the needle landing after a jump, or a deep scratch. \
+                         Listen: if music is missing (a jump forward), leave it out; if the music is all there, keep it and remove the knock in a restoration tool."
+                    ),
                     Kind::Manual => "Marked by hand. Joined with an equal-power crossfade, as the two sides need not match.".into(),
                 };
                 w::hint(ui, &what);

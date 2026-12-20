@@ -51,7 +51,8 @@ Detection:
 
 Skips:
   --skips              also look for skips (the needle jumped back and a piece
-                       plays twice) and list them as warnings; nothing is changed
+                       plays again) and thumps (the needle knocked, e.g. jumping
+                       forward) and list them as warnings; nothing is changed
                        or written for them - open the side in the window to mark
                        and remove them
 
@@ -453,24 +454,34 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
 
 /// Lists suspected skips; the cut list and the files stay as they are.
 fn skip_warnings(a: &audio::AudioData) {
-    let found = crate::faults::find_repeats(a, &|_| {});
+    let found = crate::faults::find_faults(a, &|_| {});
     if found.is_empty() {
         println!("  Skips: none found");
         return;
     }
     println!("  WARNING: {} possible skip{} - check by ear (open the side in the window):", found.len(), if found.len() == 1 { "" } else { "s" });
     for f in &found {
-        let lag = f.lag().unwrap_or(0.0);
-        let times = (f.len() / lag.max(1e-9)).round() as u32 + 1;
-        println!(
-            "    {}  a piece of {:.3} s plays {} times ({:.0} % alike) - leave out {} to {}",
-            fmt_time(f.start),
-            lag,
-            times,
-            f.score * 100.0,
-            fmt_time(f.start),
-            fmt_time(f.end)
-        );
+        match f.kind {
+            crate::faults::Kind::Repeat { lag } => {
+                let times = (f.len() / lag.max(1e-9)).round() as u32 + 1;
+                println!(
+                    "    {}  a piece of {:.3} s plays {} times ({:.0} % alike) - leave out {} to {}",
+                    fmt_time(f.start),
+                    lag,
+                    times,
+                    f.score * 100.0,
+                    fmt_time(f.start),
+                    fmt_time(f.end)
+                );
+            }
+            crate::faults::Kind::Thump { db } => println!(
+                "    {}  a thump {:.0} dB above the music ({:.0} ms): the needle knocked, e.g. a jump forward - listen whether music is missing",
+                fmt_time(f.start),
+                db,
+                f.len() * 1000.0
+            ),
+            crate::faults::Kind::Manual => {}
+        }
     }
 }
 

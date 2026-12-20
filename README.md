@@ -153,7 +153,7 @@ Faults never change the audio file, the tracks or the cut lists (CUE, RX markers
 
 How skips are found: after a jump back, the same groove plays again, so the audio repeats almost sample for sample after exactly one or two turns of the record, including its crackle and hiss. Music that repeats itself never matches that closely, and even a sample-exact loop pressed on a record sits in a different stretch of groove with different surface noise. Vinyl Slicer compares every half second with the 4 s before it, accepts only lags of whole turns at 33⅓, 45 or 78 rpm (±1.5 %), checks each match at the full sample rate and on the treble (where the surface noise lives), then follows the repetition back to the first jump and on to where the needle finally went on. The turn is never exactly constant – wow and an off-centre hole stretch it by up to a millisecond – so the comparison follows that drift. The region covers whole turns, starts before the first jump and ends exactly where the same groove comes round again (found to the sample), so the audio before and after it joins seamlessly. If you move the start, **Fit to n turns** finds the matching end again.
 
-A forward jump (a piece missing) leaves no repetition and cannot be found this way: its short thump sounds just like a bass drum or a plosive to an algorithm (tested on a clean side, it found nearly a hundred). Mark it by hand with `Shift` + drag over the thump and the scrape before it. Since the two sides of such a cut are unrelated, it is joined with an equal-power crossfade (no dip in loudness); 10–30 ms usually makes the jump inaudible.
+A forward jump (a piece missing) leaves no repetition. When the needle knocks as it lands, **Find skips** marks a **thump** instead: a single hard stroke in the low end, 20 dB and more above the music, over within about 25 ms, almost only in the mid (lateral) channel, while the music goes on at its level. Measured on real sides, bass drums and plosives are weaker against their surroundings, ring much longer or spread into the side channel; on a clean 37-minute side nothing was marked, and on a worn album the known needle jump was found with a few more knocks to check. A thump is only marked, not left out: listen – if music is missing, switch on **Leave this part out**; if the music is all there, keep it and remove the knock in a restoration tool. A jump forward without a knock leaves no trace; mark it by hand with `Shift` + drag. Parts that join unrelated audio (thumps, hand marks) use an equal-power crossfade; 10–30 ms usually makes the jump inaudible.
 
 ## Command-line reference
 
@@ -182,7 +182,7 @@ Folder arguments scan `.wav`, `.flac`, `.aif`, `.aiff`, `.mp3`, `.ogg`, `.m4a`, 
 | `--side X` | Select vinyl side (`A`, `B`, ...) for `--discogs`; inferred from filename if omitted |
 | `--print`, `--dry-run` | Print analysis and detected tracks without writing files |
 | `--force` | Overwrite existing cut lists and exported track files |
-| `--skips` | Also look for skips and list them as warnings with their times; nothing is written or changed for them |
+| `--skips` | Also look for skips and thumps and list them as warnings with their times; nothing is written or changed for them |
 | `--gui` | Open the input file in the desktop editor instead of running headless |
 | `--screenshot FILE.png` | Render the demo side to `FILE.png` and exit (used for automated UI checks) |
 

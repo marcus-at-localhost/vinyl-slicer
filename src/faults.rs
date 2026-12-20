@@ -37,6 +37,10 @@ use crate::audio::AudioData;
 pub enum Kind {
     /// The needle jumped back: the audio repeats after `lag` seconds.
     Repeat { lag: f64 },
+    /// A short, loud knock in the low end, mostly in the lateral (mono) direction: the
+    /// needle landing after a jump (forward: music missing) or a deep scratch. `db` is
+    /// how far it rises above the music around it.
+    Thump { db: f32 },
     /// Marked by hand.
     Manual,
 }
@@ -70,7 +74,7 @@ impl Fault {
     pub fn lag(&self) -> Option<f64> {
         match self.kind {
             Kind::Repeat { lag } => Some(lag),
-            Kind::Manual => None,
+            Kind::Thump { .. } | Kind::Manual => None,
         }
     }
 
@@ -78,6 +82,7 @@ impl Fault {
     pub fn describe(&self) -> String {
         match self.kind {
             Kind::Repeat { lag } => format!("Repeat {lag:.3} s ({:.0} %)", self.score * 100.0),
+            Kind::Thump { db } => format!("Thump +{db:.0} dB"),
             Kind::Manual => "By hand".into(),
         }
     }
@@ -116,7 +121,7 @@ pub fn removals(faults: &[Fault], rate: u32, frames: usize) -> Vec<Removal> {
             let s = ((f.start * rate as f64).round().max(0.0) as usize).min(frames);
             let e = ((f.end * rate as f64).round().max(0.0) as usize).min(frames);
             let xfade = (f.xfade_ms.max(0.0) as f64 / 1000.0 * rate as f64) as usize;
-            Removal { start: s, end: e, xfade, power: f.kind == Kind::Manual }
+            Removal { start: s, end: e, xfade, power: f.lag().is_none() }
         })
         .filter(|r| r.end > r.start)
         .collect();
@@ -198,8 +203,10 @@ pub fn list_text(faults: &[Fault]) -> String {
     let mut s = String::from("Marker file version: 1\r\nTime format: Time\r\n");
     for (i, f) in faults.iter().enumerate() {
         let mut name = format!("Fault {:02} [{}]", i + 1, if f.remove { "remove" } else { "keep" });
-        if let Kind::Repeat { lag } = f.kind {
-            name.push_str(&format!(" [repeat {lag:.5} s] [score {:.0}]", f.score * 100.0));
+        match f.kind {
+            Kind::Repeat { lag } => name.push_str(&format!(" [repeat {lag:.5} s] [score {:.0}]", f.score * 100.0)),
+            Kind::Thump { db } => name.push_str(&format!(" [thump {db:.1} dB]")),
+            Kind::Manual => {}
         }
         name.push_str(&format!(" [xfade {} ms]", f.xfade_ms.round() as i64));
         s.push_str(&format!("{name}\t{}\t{}\t\r\n", rx_time(f.start), rx_time(f.end)));
@@ -256,7 +263,11 @@ pub fn parse_list(text: &str) -> Result<Vec<Fault>, String> {
         out.push(Fault {
             start: a,
             end: b,
-            kind: lag.map_or(Kind::Manual, |lag| Kind::Repeat { lag }),
+            kind: match (lag, tag(name, "thump").and_then(|v| v.trim_end_matches("dB").trim().parse::<f32>().ok())) {
+                (Some(lag), _) => Kind::Repeat { lag },
+                (None, Some(db)) => Kind::Thump { db },
+                _ => Kind::Manual,
+            },
             remove: !name.contains("[keep]"),
             xfade_ms: tag(name, "xfade").and_then(|v| v.trim_end_matches("ms").trim().parse().ok()).unwrap_or(DEFAULT_XFADE_MS),
             score: tag(name, "score").and_then(|v| v.parse::<f32>().ok()).map_or(0.0, |s| s / 100.0),
@@ -463,6 +474,113 @@ fn refine_drift(a: &AudioData, at: usize, len: usize, lag_est: usize, radius: us
         tr += sim(a, at + j * sub, l, sub, 3);
     }
     Some((anchor, s / k as f32, tr / k as f32))
+}
+
+/// Everything "Find skips" looks for: skips back (repeats) and thumps, in time order.
+/// A thump inside a repeat is the needle landing after that jump and is left to it.
+pub fn find_faults(a: &AudioData, progress: &dyn Fn(f32)) -> Vec<Fault> {
+    let mut out = find_repeats(a, &|p| progress(p * 0.9));
+    let thumps = find_thumps(a);
+    for t in thumps {
+        if !out.iter().any(|f| t.start < f.end && t.end > f.start) {
+            out.push(t);
+        }
+    }
+    out.sort_by(|x, y| x.start.total_cmp(&y.start));
+    progress(1.0);
+    out
+}
+
+/// Block length of the thump search (seconds) and the cut-off of its low-pass (Hz).
+const THUMP_BLOCK: f64 = 0.005;
+const THUMP_LOWPASS: f64 = 150.0;
+/// A thump rises at least this far above the music before it (low end, dB) …
+const THUMP_MIN_DB: f32 = 19.0;
+/// … lasts no longer than this (seconds; a bass drum rings far longer) …
+const THUMP_MAX_LEN: f64 = 0.04;
+/// … and is at least this much stronger in the mid (lateral) than in the side
+/// (vertical) channel, compared with the music around it (dB).
+const THUMP_MONO_DB: f32 = 10.0;
+
+/// Finds thumps: the needle knocked sideways – landing after a jump or hitting a deep
+/// scratch. In a recording it is a single hard stroke in the low end, 20 dB and more
+/// above the music, that rings out within about 25 ms while the music goes on at the
+/// level it had. Measured on real sides, a bass drum or a plosive is either far
+/// weaker than that against its surroundings, rings much longer, or spreads into the
+/// side channel; a needle knock is lateral, so it shows almost only in the mid.
+pub fn find_thumps(a: &AudioData) -> Vec<Fault> {
+    let rate = a.rate as f64;
+    let ch = a.channels.max(1);
+    let b = ((THUMP_BLOCK * rate).round() as usize).max(1);
+    let n = a.frames() / b;
+    if n < 300 {
+        return Vec::new();
+    }
+    // Low end of mid and side, as RMS per block (two one-pole low-passes).
+    let k = (-std::f64::consts::TAU * THUMP_LOWPASS / rate).exp() as f32;
+    let (mut m1, mut m2, mut s1, mut s2) = (0f32, 0f32, 0f32, 0f32);
+    let (mut mid, mut side) = (vec![0f32; n], vec![0f32; n]);
+    for blk in 0..n {
+        let (mut em, mut es) = (0f64, 0f64);
+        for f in blk * b..(blk + 1) * b {
+            let s = &a.samples[f * ch..f * ch + ch];
+            let (m, d) = if ch >= 2 { ((s[0] + s[1]) * 0.5, (s[0] - s[1]) * 0.5) } else { (s[0], 0.0) };
+            m1 = k * m1 + (1.0 - k) * m;
+            m2 = k * m2 + (1.0 - k) * m1;
+            s1 = k * s1 + (1.0 - k) * d;
+            s2 = k * s2 + (1.0 - k) * s1;
+            em += (m2 * m2) as f64;
+            es += (s2 * s2) as f64;
+        }
+        mid[blk] = (em / b as f64).sqrt() as f32;
+        side[blk] = (es / b as f64).sqrt() as f32;
+    }
+    // The level around a block: the median over half a second, every 50 ms.
+    let (win, every) = (100usize, 10usize);
+    let medians = |v: &[f32]| -> Vec<f32> {
+        (0..n.div_ceil(every))
+            .map(|c| {
+                let from = (c * every).saturating_sub(win);
+                let mut w: Vec<f32> = v[from..(c * every).max(from + 1).min(n)].to_vec();
+                w.sort_by(|x, y| x.total_cmp(y));
+                w[w.len() / 2].max(1e-7)
+            })
+            .collect()
+    };
+    let (mid_med, side_med) = (medians(&mid), medians(&side));
+    // The level before block `i` (ending 100 ms before it) and after block `e`.
+    let before = |m: &[f32], i: usize| m[(i.saturating_sub(20)) / every];
+    let after = |m: &[f32], e: usize| m[((e + 20 + win) / every).min(m.len() - 1)];
+    let db = |x: f32| 20.0 * x.max(1e-9).log10();
+    let max_len = (THUMP_MAX_LEN / THUMP_BLOCK).round() as usize;
+    let mut out = Vec::new();
+    // Not in the first and last 2 s: the needle set down and lifted off.
+    let edge = (2.0 / THUMP_BLOCK) as usize;
+    let mut i = (win + 20).max(edge);
+    while i + (win + 40).max(edge) < n {
+        let base = before(&mid_med, i);
+        if mid[i] <= 4.0 * base {
+            i += 1;
+            continue;
+        }
+        let mut e = i;
+        while e < n && mid[e] > 2.0 * base {
+            e += 1;
+        }
+        let pk = (i..e).max_by(|x, y| mid[*x].total_cmp(&mid[*y])).unwrap_or(i);
+        let rise = db(mid[pk]) - db(base);
+        let side_rise = db(side[pk]) - db(before(&side_med, i));
+        // The music goes on at the level it had (no new, louder passage starts here).
+        let steady = after(&mid_med, e) <= 3.0 * base;
+        let mono = ch < 2 || rise - side_rise >= THUMP_MONO_DB;
+        if e - i <= max_len && rise >= THUMP_MIN_DB && steady && mono {
+            let start = ((i * b) as f64 / rate - 0.005).max(0.0);
+            let end = (e * b) as f64 / rate + 0.005;
+            out.push(Fault { start, end, kind: Kind::Thump { db: rise }, remove: false, xfade_ms: DEFAULT_XFADE_MS, score: 0.0 });
+        }
+        i = e + 1;
+    }
+    out
 }
 
 /// Finds the places where the audio repeats itself after a short lag (a skip back).
@@ -782,8 +900,51 @@ mod tests {
     /// The demo side repeats its music sample-exact (a loop, not a skip): no fault.
     #[test]
     fn the_looped_demo_music_is_no_skip() {
-        let found = find_repeats(&crate::audio::demo(), &|_| {});
+        let found = find_faults(&crate::audio::demo(), &|_| {});
         assert!(found.is_empty(), "{found:?}");
+    }
+
+    /// Adds a decaying low tone to both channels at `at` seconds: a hard first stroke
+    /// down, then ringing at `hz`, dying away with time constant `decay` seconds.
+    fn add_knock(a: &mut AudioData, at: f64, hz: f64, decay: f64, amp: f32) {
+        let rate = a.rate as f64;
+        let s = std::sync::Arc::make_mut(&mut a.samples);
+        let i0 = (at * rate) as usize;
+        for k in 0..(decay * 8.0 * rate) as usize {
+            let t = k as f64 / rate;
+            let v = -amp * ((-t / decay).exp() * (std::f64::consts::TAU * hz * t + std::f64::consts::FRAC_PI_2).sin()) as f32;
+            s[(i0 + k) * 2] += v;
+            s[(i0 + k) * 2 + 1] += v;
+        }
+    }
+
+    #[test]
+    fn a_needle_knock_is_found_as_a_thump_but_a_bass_drum_is_not() {
+        let (clean, _) = music(None);
+        assert!(find_thumps(&clean).is_empty());
+        // The needle lands: 95 Hz, gone within about 25 ms.
+        let mut knocked = music(None).0;
+        add_knock(&mut knocked, 30.0, 95.0, 0.006, 3.0);
+        let t = find_thumps(&knocked);
+        assert_eq!(t.len(), 1, "{t:?}");
+        assert!(t[0].start <= 30.0 && t[0].end >= 30.02 && t[0].len() < 0.06, "{t:?}");
+        assert!(matches!(t[0].kind, Kind::Thump { db } if db >= THUMP_MIN_DB));
+        assert!(!t[0].remove, "a thump is only marked; the person decides");
+        // A bass drum of the same strength rings for a tenth of a second and more.
+        let mut drum = music(None).0;
+        add_knock(&mut drum, 30.0, 55.0, 0.06, 3.0);
+        assert!(find_thumps(&drum).is_empty(), "{:?}", find_thumps(&drum));
+        // A knock that sounds in one channel only (vertical) is no lateral needle knock.
+        let mut one = music(None).0;
+        {
+            let s = std::sync::Arc::make_mut(&mut one.samples);
+            let i0 = 30 * 44_100;
+            for k in 0..2000 {
+                let t = k as f64 / 44_100.0;
+                s[(i0 + k) * 2] -= 3.0 * ((-t / 0.006).exp() * (std::f64::consts::TAU * 95.0 * t + 1.5708).sin()) as f32;
+            }
+        }
+        assert!(find_thumps(&one).is_empty());
     }
 
     #[test]
@@ -822,6 +983,111 @@ mod tests {
             let peak = d.iter().fold(0f32, |m, v| m.max(v.abs()));
             println!("{:>8.3} wh {:>5.2} tr {:>5.2} rms {:.4} dpk {:.4}", t, w, tr, rms, peak);
             t += stepw;
+        }
+    }
+
+    /// Diagnostic: VINYL_SLICER_SHAPE=<file>;<at s> prints the mid channel around `at`
+    /// in 1 ms averages, and its spectrum split into bands, for 40 ms before to 120 ms after.
+    #[test]
+    #[ignore]
+    fn print_shape() {
+        let Some(spec) = std::env::var_os("VINYL_SLICER_SHAPE") else { return };
+        let spec = spec.to_string_lossy().into_owned();
+        let p: Vec<&str> = spec.split(';').collect();
+        let a = crate::audio::load(std::path::Path::new(p[0])).unwrap();
+        let rate = a.rate as f64;
+        let at = (p[1].parse::<f64>().unwrap() * rate) as usize;
+        let ch = a.channels;
+        let ms = (rate / 1000.0) as usize;
+        let mid = |f: usize| a.samples[f * ch..f * ch + ch].iter().sum::<f32>() / ch as f32;
+        let mut line = String::new();
+        for k in 0..160 {
+            let f0 = at - 40 * ms + k * ms;
+            let v: f32 = (f0..f0 + ms).map(mid).sum::<f32>() / ms as f32;
+            line.push_str(&format!("{:+.2} ", v));
+            if k % 20 == 19 {
+                println!("{:>5} ms: {line}", k as i64 - 59);
+                line.clear();
+            }
+        }
+    }
+
+    /// Diagnostic: VINYL_SLICER_BURSTS=<file>[;<file>…] lists short low-frequency bursts
+    /// with their level in the mid (L+R) and side (L−R) channel.
+    #[test]
+    #[ignore]
+    fn scan_bursts() {
+        let Some(spec) = std::env::var_os("VINYL_SLICER_BURSTS") else { return };
+        for path in spec.to_string_lossy().split(';') {
+            let a = crate::audio::load(std::path::Path::new(path)).unwrap();
+            if a.channels < 2 {
+                continue;
+            }
+            let rate = a.rate as f64;
+            let b = (0.005 * rate) as usize;
+            let n = a.frames() / b;
+            let k = (-std::f64::consts::TAU * 150.0 / rate).exp() as f32;
+            let (mut m1, mut m2, mut s1, mut s2) = (0f32, 0f32, 0f32, 0f32);
+            let (mut lm, mut ls, mut hs) = (vec![0f32; n], vec![0f32; n], vec![0f32; n]);
+            let mut prev_s = 0f32;
+            for blk in 0..n {
+                let (mut em, mut es, mut eh) = (0f64, 0f64, 0f64);
+                for f in blk * b..(blk + 1) * b {
+                    let (l, r) = (a.samples[f * 2], a.samples[f * 2 + 1]);
+                    let (m, s) = ((l + r) * 0.5, (l - r) * 0.5);
+                    m1 = k * m1 + (1.0 - k) * m;
+                    m2 = k * m2 + (1.0 - k) * m1;
+                    s1 = k * s1 + (1.0 - k) * s;
+                    s2 = k * s2 + (1.0 - k) * s1;
+                    em += (m2 * m2) as f64;
+                    es += (s2 * s2) as f64;
+                    eh += ((s - prev_s) * (s - prev_s)) as f64;
+                    prev_s = s;
+                }
+                lm[blk] = (em / b as f64).sqrt() as f32;
+                ls[blk] = (es / b as f64).sqrt() as f32;
+                hs[blk] = (eh / b as f64).sqrt() as f32;
+            }
+            let med = |v: &[f32], from: usize, to: usize| {
+                let mut w: Vec<f32> = v[from..to].to_vec();
+                w.sort_by(|x, y| x.total_cmp(y));
+                w[w.len() / 2].max(1e-7)
+            };
+            let db = |x: f32| 20.0 * x.max(1e-9).log10();
+            let mut rows = Vec::new();
+            let mut i = 120;
+            while i + 40 < n {
+                let tot = |j: usize| lm[j] + ls[j];
+                let base: Vec<f32> = (i - 120..i - 20).map(tot).collect();
+                let mut bs = base.clone();
+                bs.sort_by(|x, y| x.total_cmp(y));
+                let bt = bs[bs.len() / 2].max(1e-7);
+                if tot(i) > 4.0 * bt {
+                    let mut e = i;
+                    while e < n && tot(e) > 2.0 * bt {
+                        e += 1;
+                    }
+                    let pk = (i..e).max_by(|x, y| tot(*x).total_cmp(&tot(*y))).unwrap();
+                    let side_rise = db(ls[pk]) - db(med(&ls, i - 120, i - 20));
+                    let mid_rise = db(lm[pk]) - db(med(&lm, i - 120, i - 20));
+                    let side_vs_mid = db(ls[pk]) - db(lm[pk]);
+                    let base_svm = db(med(&ls, i - 120, i - 20)) - db(med(&lm, i - 120, i - 20));
+                    let hf = (pk.saturating_sub(20)..pk + 2).map(|j| hs[j]).fold(0f32, f32::max) / med(&hs, i - 120, i - 20);
+                    rows.push((side_vs_mid - base_svm, pk as f64 * b as f64 / rate, (e - i) as f64 * b as f64 / rate, mid_rise, side_rise, side_vs_mid, base_svm, hf));
+                    i = e + 1;
+                } else {
+                    i += 1;
+                }
+            }
+            if std::env::var_os("VINYL_SLICER_BY_MID").is_some() { rows.sort_by(|x, y| y.3.total_cmp(&x.3)); } else { rows.sort_by(|x, y| y.0.total_cmp(&x.0)); }
+            println!("== {} bursts in {path}", rows.len());
+            let near: Option<f64> = std::env::var("VINYL_SLICER_NEAR").ok().and_then(|v| v.parse().ok());
+            for r in rows.iter().filter(|r| near.is_none_or(|t| (r.1 - t).abs() < 1.0)).take(std::env::var("VINYL_SLICER_TAKE").ok().and_then(|v| v.parse().ok()).unwrap_or(8)) {
+                println!(
+                    "  {:>9.3} s {:>3.0} ms  mid +{:>4.1} dB side +{:>4.1} dB  side-mid {:>5.1} dB (base {:>5.1})  side-HF {:>5.1}x  => {:>5.1}",
+                    r.1, r.2 * 1000.0, r.3, r.4, r.5, r.6, r.7, r.0
+                );
+            }
         }
     }
 
@@ -901,9 +1167,11 @@ mod tests {
         let f = vec![
             Fault { start: 83.4567, end: 85.2597, kind: Kind::Repeat { lag: 1.80300 }, remove: true, xfade_ms: 10.0, score: 0.94 },
             Fault { start: 120.0, end: 120.25, kind: Kind::Manual, remove: false, xfade_ms: 0.0, score: 0.0 },
+            Fault { start: 130.0, end: 130.04, kind: Kind::Thump { db: 24.5 }, remove: false, xfade_ms: 10.0, score: 0.0 },
         ];
         let back = parse_list(&list_text(&f)).unwrap();
-        assert_eq!(back.len(), 2);
+        assert_eq!(back.len(), 3);
+        assert_eq!(back[2].kind, Kind::Thump { db: 24.5 });
         assert!((back[0].start - 83.4567).abs() < 1e-6 && (back[0].end - 85.2597).abs() < 1e-6);
         assert_eq!(back[0].kind, Kind::Repeat { lag: 1.803 });
         assert!((back[0].score - 0.94).abs() < 1e-6);
