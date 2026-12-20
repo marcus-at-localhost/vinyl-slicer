@@ -4,6 +4,7 @@
 //! components of `crate::ui`.
 
 mod panels;
+mod repairs;
 mod updates;
 mod wave;
 
@@ -17,6 +18,7 @@ use crate::audio::{self, AudioData};
 use crate::detect::{self, Analysis, Settings};
 use crate::discogs;
 use crate::export::{self, Format, Slice};
+use crate::faults::{self, Fault};
 use crate::history::History;
 use crate::player::Player;
 use crate::ui::widgets::Tone;
@@ -55,7 +57,7 @@ struct Loaded {
 }
 
 /// In-place radix-2 fast Fourier transform (length must be a power of two).
-fn fft_in_place(re: &mut [f32], im: &mut [f32]) {
+pub(crate) fn fft_in_place(re: &mut [f32], im: &mut [f32]) {
     let n = re.len();
     if n <= 1 || !n.is_power_of_two() {
         return;
@@ -236,6 +238,8 @@ struct Doc {
     applied: Settings,
     threshold_db: f32,
     detect_note: String,
+    /// The marked faults (skips) with their brackets and settings.
+    faults: Vec<Fault>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -250,6 +254,10 @@ enum Handle {
 enum Drag {
     Handle(Handle),
     Pan { view_start: f64, x: f32 },
+    /// A bracket of fault `i`: its start, or its end when `end`.
+    Bracket { i: usize, end: bool },
+    /// Shift+drag in the waveform marks a new fault from `anchor` to `to`.
+    NewFault { anchor: f64, to: f64 },
 }
 
 #[derive(Default)]
@@ -357,6 +365,25 @@ pub struct SlicerApp {
     emulate_focus: bool,
     /// The Updates group is open.
     open_updates: bool,
+
+    /// Faults (skips) of this side: left out while playing (if wanted) and when exporting.
+    faults: Vec<Fault>,
+    /// The fault selected in the waveform or the list.
+    selected_fault: Option<usize>,
+    /// "Find skips" running: progress 0..1 and the result.
+    fault_job: Option<repairs::FaultSlot>,
+    /// Leave the parts marked for removal out while playing.
+    skip_playback: bool,
+    /// A fault being listened to (from 5 s before, or looped without it).
+    audition: Option<repairs::Audition>,
+    open_faults: bool,
+    scroll_to_faults: bool,
+    /// What the last search, load or save of the fault list did.
+    faults_msg: Option<Result<String, String>>,
+    /// The list as last loaded or saved (to show "not saved").
+    faults_saved: Vec<Fault>,
+    /// Leave the marked faults out of FLAC / WAV exports.
+    export_without_faults: bool,
     /// Check for updates: settings, the last answer and the running check.
     updates: updates::Updates,
 }
@@ -443,6 +470,16 @@ impl SlicerApp {
             focus_title_once: false,
             emulate_focus: false,
             open_updates: false,
+            faults: Vec::new(),
+            selected_fault: None,
+            fault_job: None,
+            skip_playback: true,
+            audition: None,
+            open_faults: false,
+            scroll_to_faults: false,
+            faults_msg: None,
+            faults_saved: Vec::new(),
+            export_without_faults: true,
             updates: updates::Updates::new(offline),
         }
     }
@@ -524,6 +561,16 @@ impl SlicerApp {
         if has("focus") {
             self.focus_title_once = true;
             self.emulate_focus = true;
+        }
+        if has("faults") {
+            // Skips & faults: a skip (left out, selected) and a part only marked.
+            self.faults = vec![
+                Fault { start: 52.304, end: 54.104, kind: faults::Kind::Repeat { lag: 1.8 }, remove: true, xfade_ms: 10.0, score: 0.86 },
+                Fault { start: 60.95, end: 61.32, kind: faults::Kind::Manual, remove: false, xfade_ms: 10.0, score: 0.0 },
+            ];
+            self.history.reset(self.doc());
+            self.open_save = false;
+            self.select_fault(Some(0), true);
         }
         if has("update") {
             // A newer version was found by the background check: the note in the status
@@ -622,6 +669,8 @@ impl SlicerApp {
                 }
             }
         }
+        // Faults marked earlier for this side ("<name>-faults.txt").
+        self.load_faults_beside();
         // The history belongs to this side: the state as loaded is the first one.
         self.history.reset(self.doc());
     }
@@ -853,6 +902,7 @@ impl SlicerApp {
             applied: self.applied.clone(),
             threshold_db: self.threshold_db,
             detect_note: self.detect_note.clone(),
+            faults: self.faults.clone(),
         }
     }
 
@@ -869,7 +919,9 @@ impl SlicerApp {
         self.applied = d.applied.clone();
         self.threshold_db = d.threshold_db;
         self.detect_note = d.detect_note.clone();
+        self.faults = d.faults.clone();
         self.selected = self.selected.filter(|i| *i <= self.cuts.len());
+        self.selected_fault = self.selected_fault.filter(|i| *i < self.faults.len());
     }
 
     /// Records the cut list as a new step (nothing happens when it did not change).
@@ -1094,6 +1146,8 @@ impl SlicerApp {
         let job = Arc::new(Mutex::new(ExportStatus { total: slices_len, folder: folder.clone(), ..Default::default() }));
         let status = job.clone();
         let fade = if self.fades { 0.01 } else { 0.0 };
+        // Marked faults are left out of FLAC / WAV ("Original" cannot cut them out).
+        let removals = if self.export_without_faults && format != Format::Copy { faults::removals(&self.faults, a.rate, a.frames()) } else { Vec::new() };
         std::thread::spawn(move || {
             let fail = |e: String| {
                 let mut s = status.lock().unwrap();
@@ -1106,7 +1160,7 @@ impl SlicerApp {
             let total = slices.len();
             for (i, s) in slices.iter().enumerate() {
                 let path = folder.join(&names[i]);
-                if let Err(e) = export::write_slice(&a, s, i + 1, total, format, fade, tags[i].as_ref(), &path) {
+                if let Err(e) = export::write_slice(&a, s, i + 1, total, format, fade, tags[i].as_ref(), &path, &removals) {
                     return fail(format!("{}: {e}", path.display()));
                 }
                 status.lock().unwrap().done = i + 1;
@@ -1310,6 +1364,8 @@ impl SlicerApp {
                 if let Some(d) = back {
                     self.restore(&d);
                 }
+            } else if self.selected_fault.is_some() {
+                self.selected_fault = None;
             } else {
                 self.selected = None;
             }
@@ -1345,6 +1401,7 @@ impl eframe::App for SlicerApp {
         }
         self.poll_jobs();
         self.poll_updates(&ctx);
+        self.poll_faults();
         self.sync_detection();
         self.handle_input(&ctx);
 
@@ -1380,7 +1437,7 @@ impl eframe::App for SlicerApp {
         self.drop_overlay(&ctx);
         self.route_links(&ctx);
 
-        if self.player.is_playing() || self.loading.is_some() || self.export_job.is_some() || self.discogs_job.is_some() || self.updates.job.is_some() {
+        if self.player.is_playing() || self.loading.is_some() || self.export_job.is_some() || self.discogs_job.is_some() || self.updates.job.is_some() || self.fault_job.is_some() {
             ctx.request_repaint();
         }
         self.screenshot_step(&ctx);
@@ -1425,6 +1482,13 @@ pub fn fmt_time(t: f64) -> String {
     }
 }
 
+/// A time with milliseconds, for fault brackets: "1:12.040".
+pub fn fmt_ms(t: f64) -> String {
+    let ms = (t.max(0.0) * 1000.0).round() as u64;
+    let (m, s, f) = (ms / 60_000, (ms / 1000) % 60, ms % 1000);
+    if m >= 60 { format!("{}:{:02}:{:02}.{:03}", m / 60, m % 60, s, f) } else { format!("{m}:{s:02}.{f:03}") }
+}
+
 fn fmt_time_short(t: f64, step: f64) -> String {
     if step < 1.0 {
         fmt_time(t)
@@ -1466,6 +1530,28 @@ mod tests {
         app.redetect("Detected");
         app.history.reset(app.doc());
         app
+    }
+
+    #[test]
+    fn faults_stay_between_their_neighbours_and_belong_to_the_edit_history() {
+        let mut app = demo_app();
+        let cuts_before = app.slices();
+        app.add_fault(50.0, 51.0);
+        // A second mark overlapping the first is trimmed to where the first ends.
+        app.add_fault(50.5, 52.0);
+        assert_eq!(app.faults.len(), 2);
+        assert!((app.faults[1].start - 51.0).abs() < 1e-9);
+        // A bracket never crosses the next fault, nor its own other bracket.
+        app.set_fault_edge(0, true, 60.0);
+        assert!((app.faults[0].end - 51.0).abs() < 1e-9);
+        app.set_fault_edge(1, false, 53.0);
+        assert!(app.faults[1].start < app.faults[1].end);
+        app.delete_fault(0);
+        assert_eq!(app.faults.len(), 1);
+        app.undo();
+        assert_eq!(app.faults.len(), 2, "Undo brings the deleted mark back");
+        // Faults never change the tracks.
+        assert_eq!(app.slices(), cuts_before);
     }
 
     /// A time inside the second track, far from its boundaries.

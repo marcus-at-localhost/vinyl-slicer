@@ -27,7 +27,8 @@ const SHORTCUTS: &str = "Waveform\n\
     • Click: select the track and move the playhead\n\
     • Double-click inside a track: split it there\n\
     • Right-click a start flag: join the track with the one before\n\
-    • Mouse wheel: zoom · Shift/side wheel or drag: scroll\n\n\
+    • Mouse wheel: zoom · Shift/side wheel or drag: scroll\n\
+    • Shift+drag: mark a fault (skip) · drag its brackets [ ] to the exact millisecond\n\n\
     Keys (when no text field is active)\n\
     • Space: play / pause · Home: to the music start\n\
     • M: split at the playhead · Delete: join the selected track with the one before\n\
@@ -282,6 +283,18 @@ impl SlicerApp {
             w::section_header(ui, &mut self.open_detect, icons::SETTINGS, "Detection", summary);
             if self.open_detect {
                 self.detection_section(ui);
+                ui.add_space(space::M);
+            }
+            ui.separator();
+
+            // Skips and other faults: a second kind of region, never a cut.
+            let summary = self.faults_summary();
+            let r = w::section_header(ui, &mut self.open_faults, icons::WARNING, "Skips & faults", summary);
+            if std::mem::take(&mut self.scroll_to_faults) && self.open_faults {
+                r.scroll_to_me(Some(Align::Min));
+            }
+            if self.open_faults {
+                self.faults_section(ui);
                 ui.add_space(space::M);
             }
             ui.separator();
@@ -722,6 +735,10 @@ impl SlicerApp {
                 if has_audio && !has_file {
                     w::note(ui, Tone::Warning, "The demo side has no file to cut.");
                 }
+                let out = self.faults.iter().filter(|f| f.remove).count();
+                if out > 0 {
+                    w::note(ui, Tone::Warning, &format!("Original cannot leave out the {out} marked faults. Choose FLAC (lossless) or WAV to cut them out."));
+                }
             }
             _ => {
                 if let Some(a) = &self.audio {
@@ -732,6 +749,11 @@ impl SlicerApp {
                     w::note(ui, Tone::Warning, "The source is lossy: FLAC/WAV keep its sound exactly but make much bigger files. \"Original\" cuts it without re-encoding.");
                 }
                 ui.checkbox(&mut self.fades, "Mini fade at the cuts (10 ms)").on_hover_text("Prevents audible clicks right at the cut.");
+                let out = self.faults.iter().filter(|f| f.remove).count();
+                if out > 0 {
+                    ui.checkbox(&mut self.export_without_faults, format!("Leave out the marked faults ({out})"))
+                        .on_hover_text("Skips marked in Skips & faults are cut out of the track files, with their crossfade. The audio file of the side stays as it is.");
+                }
             }
         }
         w::property(ui, "Target folder", None, |ui| {

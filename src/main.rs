@@ -4,6 +4,7 @@ mod cli;
 mod detect;
 mod discogs;
 mod export;
+mod faults;
 mod ffmpeg;
 mod history;
 mod player;

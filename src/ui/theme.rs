@@ -50,6 +50,9 @@ pub mod color {
     /// End boundary of a track (pennant pointing left).
     pub const TRACK_END: Color32 = Color32::from_rgb(236, 148, 94);
 
+    /// A fault (skip) region and its bracket handles: rose, apart from the track
+    /// flags (teal / orange) and the error red, and drawn as brackets, not pennants.
+    pub const FAULT: Color32 = Color32::from_rgb(232, 98, 158);
     pub const WAVE: Color32 = Color32::from_rgb(122, 170, 198);
     pub const WAVE_DIM: Color32 = Color32::from_rgb(68, 94, 112);
     pub const LEVEL_CURVE: Color32 = Color32::from_rgb(196, 210, 222);

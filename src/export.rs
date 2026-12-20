@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use crate::audio::AudioData;
+use crate::faults::Removal;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -59,11 +60,19 @@ pub fn named_slice(i: usize, slice: &Slice, tags: Option<&crate::discogs::Tags>,
     }
 }
 
-fn to_ints(a: &AudioData, start: f64, end: f64, bits: u32, fade_s: f64) -> Vec<i32> {
+/// The slice as integer samples, with the faults in `removals` left out and short
+/// fades at both ends. Without removals the samples are the source's own.
+fn to_ints(a: &AudioData, start: f64, end: f64, bits: u32, fade_s: f64, removals: &[Removal]) -> Vec<i32> {
     let ch = a.channels;
     let f0 = ((start * a.rate as f64).round() as usize).min(a.frames());
     let f1 = ((end * a.rate as f64).round() as usize).clamp(f0, a.frames());
-    let n = f1 - f0;
+    let kept;
+    let (src, f0, n) = if removals.iter().any(|r| r.end > f0 && r.start < f1) {
+        kept = crate::faults::render(&a.samples, ch, f0, f1, removals);
+        (kept.as_slice(), 0, kept.len() / ch)
+    } else {
+        (&a.samples[..], f0, f1 - f0)
+    };
     let fade = ((fade_s * a.rate as f64) as usize).min(n / 2);
     let scale = (1i64 << (bits - 1)) as f32;
     let max = (1i64 << (bits - 1)) as f32 - 1.0;
@@ -77,7 +86,7 @@ fn to_ints(a: &AudioData, start: f64, end: f64, bits: u32, fade_s: f64) -> Vec<i
             1.0
         };
         for c in 0..ch {
-            let v = a.samples[(f0 + i) * ch + c] * g * scale;
+            let v = src[(f0 + i) * ch + c] * g * scale;
             out.push(v.round().clamp(-scale, max) as i32);
         }
     }
@@ -108,6 +117,7 @@ pub fn write_slice(
     fade_s: f64,
     tags: Option<&crate::discogs::Tags>,
     path: &Path,
+    removals: &[Removal],
 ) -> Result<(), String> {
     if fmt == Format::Copy {
         let src = a.path.as_deref().ok_or("Cutting without re-encoding needs an audio file (not the demo side)")?;
@@ -115,7 +125,7 @@ pub fn write_slice(
         return crate::ffmpeg::copy_slice(&exe, src, slice.start, slice.end, &slice.title, tags, path);
     }
     let bits = a.export_bits();
-    let ints = to_ints(a, slice.start, slice.end, bits, fade_s);
+    let ints = to_ints(a, slice.start, slice.end, bits, fade_s, removals);
     match fmt {
         Format::Copy => unreachable!(),
         Format::Wav => {
@@ -416,6 +426,27 @@ pub fn write_track_names(path: &Path, titles: &[String]) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_track_file_leaves_out_the_marked_faults_and_nothing_else() {
+        let a = crate::audio::demo();
+        let dir = std::env::temp_dir().join("vinyl-slicer-faults-export");
+        std::fs::create_dir_all(&dir).unwrap();
+        let slice = Slice { start: 10.0, end: 20.0, title: "T".into() };
+        let r = a.rate as usize;
+        let removal = [Removal { start: 12 * r, end: 13 * r, xfade: 0 }];
+        let with = dir.join("with.wav");
+        let without = dir.join("without.wav");
+        write_slice(&a, &slice, 1, 1, Format::Wav, 0.0, None, &with, &removal).unwrap();
+        write_slice(&a, &slice, 1, 1, Format::Wav, 0.0, None, &without, &[]).unwrap();
+        let frames = |p: &Path| hound::WavReader::open(p).unwrap().duration() as usize;
+        assert_eq!(frames(&without), 10 * r);
+        assert_eq!(frames(&with), 9 * r, "one second left out");
+        // Without a fault in the slice the file is the same as before faults existed.
+        let other = [Removal { start: 30 * r, end: 31 * r, xfade: 441 }];
+        let same = dir.join("same.wav");
+        write_slice(&a, &slice, 1, 1, Format::Wav, 0.0, None, &same, &other).unwrap();
+        assert_eq!(std::fs::read(&same).unwrap(), std::fs::read(&without).unwrap());
+    }
     #[test]
     fn track_names_from_text() {
         let text = "\u{feff}01. First Song\t0:02.23\n- Second Song\n3) Third, Song\n\nJust A Title\n00 Intro\n";

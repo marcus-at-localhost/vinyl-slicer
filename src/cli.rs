@@ -49,6 +49,12 @@ Detection:
   --keep-gaps          cut gapless: the pause stays on the track before
                        (default: pauses left out, like hand-made RX regions)
 
+Skips:
+  --skips              also look for skips (the needle jumped back and a piece
+                       plays twice) and list them as warnings; nothing is changed
+                       or written for them - open the side in the window to mark
+                       and remove them
+
 If an RX marker list (<name>.txt) lies beside the side, every detected track start and
 end is compared with it (columns \"Start/End vs RX\").
 ";
@@ -71,6 +77,8 @@ pub struct Options {
     pub side: Option<String>,
     /// Undocumented: print the analysis level curve between two times (seconds).
     pub debug_levels: Option<(f64, f64)>,
+    /// Also look for skips and warn about them (nothing is written for them).
+    pub skips: bool,
 }
 
 /// What `main` should do with the command line.
@@ -93,6 +101,7 @@ pub fn parse(args: Vec<String>) -> Result<Mode, String> {
         discogs: None,
         side: None,
         debug_levels: None,
+        skips: false,
     };
     let mut gui = false;
     let mut screenshot = None;
@@ -140,6 +149,7 @@ pub fn parse(args: Vec<String>) -> Result<Mode, String> {
                 let to = num(&mut it, "--debug-levels")? as f64;
                 o.debug_levels = Some((from, to));
             }
+            "--skips" => o.skips = true,
             "--drop-gaps" => o.settings.gapless = false,
             "--keep-gaps" | "--gapless" => o.settings.gapless = true,
             s if s.starts_with("--") => return Err(format!("Unknown option {s} (help: --help)")),
@@ -397,6 +407,9 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
         );
     }
 
+    if o.skips {
+        skip_warnings(&a);
+    }
     if o.print_only {
         return Ok(());
     }
@@ -431,11 +444,34 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
                 println!("  skipped, exists already: {}", out.display());
                 continue;
             }
-            export::write_slice(&a, s, i + 1, slices.len(), o.format, 0.01, tags, &out)?;
+            export::write_slice(&a, s, i + 1, slices.len(), o.format, 0.01, tags, &out, &[])?;
             println!("  written: {}", out.display());
         }
     }
     Ok(())
+}
+
+/// Lists suspected skips; the cut list and the files stay as they are.
+fn skip_warnings(a: &audio::AudioData) {
+    let found = crate::faults::find_repeats(a, &|_| {});
+    if found.is_empty() {
+        println!("  Skips: none found");
+        return;
+    }
+    println!("  WARNING: {} possible skip{} - check by ear (open the side in the window):", found.len(), if found.len() == 1 { "" } else { "s" });
+    for f in &found {
+        let lag = f.lag().unwrap_or(0.0);
+        let times = (f.len() / lag.max(1e-9)).round() as u32 + 1;
+        println!(
+            "    {}  a piece of {:.3} s plays {} times ({:.0} % alike) - leave out {} to {}",
+            fmt_time(f.start),
+            lag,
+            times,
+            f.score * 100.0,
+            fmt_time(f.start),
+            fmt_time(f.end)
+        );
+    }
 }
 
 #[cfg(test)]

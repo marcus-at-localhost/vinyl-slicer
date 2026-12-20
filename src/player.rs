@@ -1,9 +1,15 @@
 //! Simple preview playback through the default output device.
+//!
+//! Besides plain playback it can leave parts out (the faults marked for removal, with
+//! the same crossfade the export uses) and loop a range, so a repair can be heard and
+//! adjusted while it plays. Positions stay in source time throughout.
 
 use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
+
+use crate::faults::Removal;
 
 struct Shared {
     samples: Arc<Vec<f32>>,
@@ -13,6 +19,10 @@ struct Shared {
     pos: f64,
     playing: bool,
     stop_at: Option<f64>,
+    /// Parts jumped over while playing (source frames, sorted, not overlapping).
+    skips: Vec<Removal>,
+    /// Play this range (source frames) again and again.
+    looped: Option<(f64, f64)>,
 }
 
 pub struct Player {
@@ -31,6 +41,8 @@ impl Player {
                 pos: 0.0,
                 playing: false,
                 stop_at: None,
+                skips: Vec::new(),
+                looped: None,
             })),
             stream: None,
             error: None,
@@ -45,6 +57,8 @@ impl Player {
         s.pos = 0.0;
         s.playing = false;
         s.stop_at = None;
+        s.skips.clear();
+        s.looped = None;
     }
 
     fn ensure_stream(&mut self) -> bool {
@@ -87,19 +101,81 @@ impl Player {
         let mut s = self.shared.lock().unwrap();
         s.pos = from.max(0.0) * s.rate as f64;
         s.stop_at = to.map(|t| t * s.rate as f64);
+        s.looped = None;
         s.playing = true;
+    }
+
+    /// Plays `from..to` (seconds) in a loop until stopped or another play starts.
+    pub fn play_loop(&mut self, from: f64, to: f64) {
+        if !self.ensure_stream() {
+            return;
+        }
+        let mut s = self.shared.lock().unwrap();
+        let r = s.rate as f64;
+        s.pos = from.max(0.0) * r;
+        s.stop_at = None;
+        s.looped = Some((from.max(0.0) * r, to * r));
+        s.playing = true;
+    }
+
+    /// Moves the loop range while it plays (the person drags a bracket).
+    pub fn set_loop_range(&mut self, from: f64, to: f64) {
+        let mut s = self.shared.lock().unwrap();
+        let r = s.rate as f64;
+        if s.looped.is_some() {
+            s.looped = Some((from.max(0.0) * r, to * r));
+        }
+    }
+
+    /// The parts to jump over from now on (sorted removals in source frames).
+    pub fn set_skips(&mut self, skips: Vec<Removal>) {
+        let mut s = self.shared.lock().unwrap();
+        if s.skips != skips {
+            s.skips = skips;
+        }
+    }
+
+    pub fn stop(&mut self) {
+        let mut s = self.shared.lock().unwrap();
+        s.playing = false;
+        s.looped = None;
     }
 
     pub fn toggle(&mut self) {
         if self.is_playing() {
-            self.shared.lock().unwrap().playing = false;
+            self.stop();
         } else if self.ensure_stream() {
             let mut s = self.shared.lock().unwrap();
             s.stop_at = None;
+            s.looped = None;
             s.playing = true;
         }
     }
+}
 
+/// Where playback goes from `p` (source frames): past a skipped part, and for a part
+/// whose crossfade has begun, the offset to the audio after it and its fade-in gain.
+fn route(skips: &[Removal], mut p: f64) -> (f64, Option<(f64, f32)>) {
+    for _ in 0..4 {
+        let mut moved = false;
+        for r in skips {
+            let (ks, ke, h) = (r.start as f64, r.end as f64, (r.xfade / 2) as f64);
+            if h > 0.0 && p >= ks - h && p < ks + h {
+                return (p, Some((ke - ks, ((p - (ks - h)) / (2.0 * h)) as f32)));
+            }
+            if p >= ks + h && p < ke + h {
+                // Coming out of the crossfade: continue at the same point after the part.
+                // Landing inside it (a seek): continue right after it.
+                p = if p - (ks + h) < 4.0 { p + (ke - ks) } else { ke + h };
+                moved = true;
+                break;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+    (p, None)
 }
 
 fn open_stream(shared: Arc<Mutex<Shared>>) -> Result<cpal::Stream, String> {
@@ -137,15 +213,33 @@ where
                 for frame in data.chunks_mut(out_ch) {
                     let (mut l, mut r) = (0f32, 0f32);
                     if s.playing {
-                        let p = s.pos;
+                        if let Some((a, b)) = s.looped {
+                            if s.pos >= b || s.pos < a - 1.0 {
+                                s.pos = a;
+                            }
+                        }
+                        let (p, fade) = route(&s.skips, s.pos);
+                        s.pos = p;
                         let i = p as usize;
                         if i + 1 >= frames || s.stop_at.is_some_and(|e| p >= e) {
                             s.playing = false;
+                            s.looped = None;
                         } else {
-                            let k = (p - i as f64) as f32;
-                            let at = |f: usize, c: usize| s.samples[f * ch + c.min(ch - 1)];
-                            l = at(i, 0) * (1.0 - k) + at(i + 1, 0) * k;
-                            r = at(i, 1) * (1.0 - k) + at(i + 1, 1) * k;
+                            let at = |q: f64, c: usize| {
+                                let i = q as usize;
+                                if i + 1 >= frames {
+                                    return 0.0;
+                                }
+                                let k = (q - i as f64) as f32;
+                                let v = |f: usize| s.samples[f * ch + c.min(ch - 1)];
+                                v(i) * (1.0 - k) + v(i + 1) * k
+                            };
+                            l = at(p, 0);
+                            r = at(p, 1);
+                            if let Some((off, g)) = fade {
+                                l = l * (1.0 - g) + at(p + off, 0) * g;
+                                r = r * (1.0 - g) + at(p + off, 1) * g;
+                            }
                             s.pos += step;
                         }
                     }
@@ -163,4 +257,26 @@ where
             None,
         )
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playback_jumps_over_a_part_like_the_export_cuts_it() {
+        let skips = [Removal { start: 1000, end: 3000, xfade: 0 }];
+        assert_eq!(route(&skips, 999.0).0, 999.0);
+        assert_eq!(route(&skips, 1000.0).0, 3000.0);
+        assert_eq!(route(&skips, 1000.5).0, 3000.5);
+        assert_eq!(route(&skips, 2500.0).0, 3000.0, "a seek into the part lands after it");
+        // With a crossfade both sides sound together around the join.
+        let skips = [Removal { start: 1000, end: 3000, xfade: 100 }];
+        let (p, f) = route(&skips, 975.0);
+        assert_eq!(p, 975.0);
+        let (off, g) = f.unwrap();
+        assert_eq!(off, 2000.0);
+        assert!((g - 0.25).abs() < 1e-6);
+        assert_eq!(route(&skips, 1050.0).0, 3050.0);
+    }
 }

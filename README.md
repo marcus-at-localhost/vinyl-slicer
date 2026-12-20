@@ -18,6 +18,7 @@ The built-in demo side, zoomed into a pause. The orange flag is where track 03 e
 - **Waveform and spectrogram editor.** Inspect transitions on a combined waveform/spectrogram timeline, drag start and end flags, audition 8-second transitions, and undo or redo up to 200 steps.
 - **Non-destructive cut lists.** Write CUE sheets (`.cue` for foobar2000), iZotope RX marker lists (`.txt`), and LosslessCut project files (`-proj.llc`) beside the source audio.
 - **Lossless and stream-copy export.** Export individual tracks as 16/24-bit FLAC or WAV with optional 10 ms de-click fades, or cut the original format without re-encoding via `ffmpeg`.
+- **Skip detection and repair.** Finds places where the stylus jumped back and a piece of the groove plays again, marks them as fault regions with draggable brackets, lets you audition the fix in a loop, and leaves them out of playback and FLAC/WAV exports without touching the source file.
 - **Discogs titles and tagging.** Load tracklists by Discogs release ID or URL, match vinyl sides from filenames, and write full Vorbis or container metadata (`ALBUM`, `ARTIST`, `TRACKNUMBER`, `DISCOGS_*`).
 - **Batch CLI.** Process individual recordings or entire directories from the terminal, compare detected cuts against reference RX marker files, or drag files onto `vinyl-slicer.exe`.
 
@@ -115,7 +116,7 @@ vinyl-slicer "Artist - Album - Side B.flac" --discogs 25004809 --split tracks
 - **Toolbar.** Open file, load demo side, transport controls (jump to music start, play/pause, position), zoom controls (in, out, fit), **View** menu (waveform, spectrogram, or blended view, plus detection level curve toggle), **Undo** / **Redo**, inspector toggle, and **Save & export**.
 - **Waveform and spectrogram.** Top overview bar for the full side, time ruler, flag strip, and main audio lane. Each track has a right-pointing teal start flag and a left-pointing orange end flag; pauses between tracks are shaded. By default, the waveform is blended with an iZotope RX-style spectrogram (blue = quiet, red = loud) and overlaid with the click-proof level curve, groove-noise floor, and detection threshold.
 - **Track table.** Displays track number, editable title, start time, end time (`m:ss.cc`, `h:mm:ss`, or seconds), length, detection confidence, and row actions (play track, play transition, join with previous).
-- **Inspector (right panel).** Edits the selected track and groups four collapsible panels: **Detection**, **Titles & Discogs**, **Save & export**, and **Updates**.
+- **Inspector (right panel).** Edits the selected track and groups five collapsible panels: **Detection**, **Skips & faults**, **Titles & Discogs**, **Save & export**, and **Updates**.
 
 ### Keyboard and mouse shortcuts
 
@@ -133,8 +134,23 @@ Keyboard shortcuts apply whenever no text input field is focused:
 | Audition transition | Click the headphones button (plays from 4 s before to 4 s after track start) |
 | Zoom / pan timeline | Mouse wheel to zoom; `Shift` + wheel, horizontal scroll, or overview bar to pan |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`) |
+| Mark a fault | `Shift` + drag across the waveform, or **Mark at playhead** in **Skips & faults** |
+| Adjust a fault | Drag its rose `[` start or `]` end bracket (zoom in for single milliseconds), or type the time |
 
 Every edit to boundaries, titles, Discogs assignments, or re-detection settings is recorded in an in-memory 200-step undo history per open file, so running **Detect again** never permanently discards manual adjustments.
+
+### Skips and other faults
+
+A skip happens when the stylus jumps back into the groove one turn earlier: a piece of 1.8 s (33⅓ rpm), 1.33 s (45 rpm) or 0.77 s (78 rpm) plays twice, sometimes three times. Open **Skips & faults** in the inspector:
+
+1. **Find skips** searches the side (a few seconds). Every skip found is marked as a fault region (rose, hatched) and set to be left out.
+2. Click a fault in the list or the waveform: the view shows it and the playhead waits 5 s before it. **From 5 s before** plays it as recorded; **Loop without it** plays 4 s before to 4 s after again and again with the fault left out. Drag the `[` and `]` brackets while the loop plays; it follows.
+3. **Leave this part out** switches a fault on or off; the trash icon deletes the mark. **Crossfade** blends the audio before and after the left-out part (10 ms by default, 0 ms = a hard, sample-exact cut).
+4. **Save fault list** writes `<name>-faults.txt` beside the side. It is read again whenever the side is opened. **Load list ...** reads such a list, or any iZotope RX marker list (its regions become faults).
+
+Faults never change the audio file, the tracks or the cut lists (CUE, RX markers, LosslessCut). With **Leave marked parts out while playing** on, playback jumps over them; FLAC and WAV exports leave them out (**Leave out the marked faults** in **Save & export**), losslessly apart from the crossfade. `Original` export cannot cut them out and keeps them.
+
+How skips are found: after a jump back, the same groove plays again, so the audio repeats almost sample for sample after exactly one or two turns of the record, including its crackle and hiss. Music that repeats itself never matches that closely, and even a sample-exact loop pressed on a record sits in a different stretch of groove with different surface noise. Vinyl Slicer compares every half second with the 4 s before it, accepts only lags of whole turns at 33⅓, 45 or 78 rpm (±1.5 %), checks each match at the full sample rate and on the treble (where the surface noise lives), and places the region over whole turns so the audio before and after it joins seamlessly. A forward jump (a piece missing) leaves no repetition and cannot be found this way; mark it by hand with `Shift` + drag.
 
 ## Command-line reference
 
@@ -163,6 +179,7 @@ Folder arguments scan `.wav`, `.flac`, `.aif`, `.aiff`, `.mp3`, `.ogg`, `.m4a`, 
 | `--side X` | Select vinyl side (`A`, `B`, ...) for `--discogs`; inferred from filename if omitted |
 | `--print`, `--dry-run` | Print analysis and detected tracks without writing files |
 | `--force` | Overwrite existing cut lists and exported track files |
+| `--skips` | Also look for skips and list them as warnings with their times; nothing is written or changed for them |
 | `--gui` | Open the input file in the desktop editor instead of running headless |
 | `--screenshot FILE.png` | Render the demo side to `FILE.png` and exit (used for automated UI checks) |
 
@@ -256,6 +273,7 @@ On the 29-side reference set, automatic detection matched the exact track count 
 ### Known limitations
 
 - **Gapless segues.** Tracks that crossfade or flow together without a drop to groove noise cannot be separated by level; split them manually by double-clicking in the waveform or pressing `M`.
+- **Forward skips.** A stylus that jumps forward leaves out a piece of music instead of repeating one; that cannot be repaired by cutting and is not found by **Find skips**.
 - **Very short tracks.** Pieces shorter than `--min-track` (default 20 s) or separated by pauses shorter than `--min-gap` (default 0.8 s) require lowering those thresholds or placing a manual cut.
 
 ## Configuration, caches, and updates
@@ -270,6 +288,7 @@ On the 29-side reference set, automatic detection matched the exact track count 
 | `%LOCALAPPDATA%\vinyl-slicer\github-releases.json` | Cached GitHub Releases API response for update checks |
 | `%APPDATA%\vinyl-slicer\discogs-tags.txt` | Remembered `Encoded by` and `Rating` tag values |
 | `%APPDATA%\vinyl-slicer\ffmpeg-path.txt` | Path to a manually selected `ffmpeg.exe` |
+| `<name>-faults.txt` beside the side | Marked faults (skips) in iZotope RX marker format; the name column keeps `[remove]` / `[keep]`, the repeat length and the crossfade |
 | `%APPDATA%\vinyl-slicer\updates.txt` | Update check preferences (auto-check toggle, last check timestamp, ETag, skipped version) |
 
 ### Update checks

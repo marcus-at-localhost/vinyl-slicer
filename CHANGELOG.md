@@ -11,6 +11,26 @@ not for developers.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-20
+
+### Added
+
+- **Skips & faults**: a new group in the inspector. **Find skips** looks for places
+  where the needle jumped back and a piece of the groove plays again (two or three
+  times), and marks each one as a fault to leave out.
+- Faults are a second kind of region: rose and hatched in the waveform, with a `[`
+  bracket at the start and a `]` bracket at the end. Drag the brackets to the exact
+  millisecond (zoom in with the mouse wheel), or type the times.
+- Click a fault: the playhead waits 5 s before it. **From 5 s before** plays it as
+  recorded, **Loop without it** plays the surroundings again and again with the
+  fault left out, and the loop follows the brackets while you drag them.
+- Mark a fault by hand with Shift+drag across the waveform or **Mark at playhead**.
+- Each fault has its own crossfade (10 ms by default, 0 ms for a sample-exact cut).
+- Playback leaves the marked parts out (can be switched off). FLAC and WAV exports
+  leave them out too; the audio file itself never changes.
+- **Save fault list** writes `<name>-faults.txt` beside the side, in the iZotope RX
+  marker format, and the list is read again when the side is opened.
+- Command line: `--skips` lists possible skips as warnings and changes nothing.
 ## [0.4.1] - 2026-12-08
 
 ### Changed
@@ -68,7 +88,8 @@ not for developers.
   (with ffmpeg), tagged with titles from Discogs.
 - Command line for the same steps without the window.
 
-[Unreleased]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.2.0...v0.3.0

@@ -7,7 +7,7 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
 };
 
-use super::{Drag, Handle, PEAK_BLOCK, SPEC_HOP_S, SlicerApp, Spectro, fmt_time, fmt_time_short};
+use super::{Drag, Handle, PEAK_BLOCK, SPEC_HOP_S, SlicerApp, Spectro, fmt_ms, fmt_time, fmt_time_short};
 use crate::detect::HOP_S;
 use crate::ui::theme::{self, alpha, color};
 use crate::ui::widgets::Tone;
@@ -20,6 +20,8 @@ const LABEL_STRIP_H: f32 = 26.0;
 const FLAG_W: f32 = 62.0;
 /// Grab distance around a boundary line.
 const LINE_GRAB: f32 = 6.0;
+/// Grab distance around a fault bracket (inside the lane).
+const BRACKET_GRAB: f32 = 7.0;
 
 impl SlicerApp {
     pub(super) fn wave_area(&mut self, ui: &mut Ui) {
@@ -99,6 +101,7 @@ impl SlicerApp {
         if self.show_level {
             self.draw_level(&painter, lane, t0, t1);
         }
+        self.draw_fault_areas(ui, lane, t0, t1);
 
         // Interaction over flags, lane and labels.
         let area = Rect::from_min_max(flags.min, labels.max);
@@ -127,7 +130,33 @@ impl SlicerApp {
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(h, _)| h)
         };
-        let hover = resp.hover_pos().and_then(near);
+        let fault_x: Vec<(f64, f64)> = self.faults.iter().map(|f| (f.start, f.end)).collect();
+        // A fault bracket is grabbed inside the lane; the nearest one wins.
+        let near_bracket = |p: Pos2| -> Option<(usize, bool)> {
+            if !lane.contains(p) {
+                return None;
+            }
+            let mut best: Option<(usize, bool, f32)> = None;
+            for (i, (s, e)) in fault_x.iter().enumerate() {
+                for (t, end) in [(*s, false), (*e, true)] {
+                    let d = (x_of(t) - p.x).abs();
+                    if d <= BRACKET_GRAB && best.is_none_or(|b| d < b.2) {
+                        best = Some((i, end, d));
+                    }
+                }
+            }
+            best.map(|b| (b.0, b.1))
+        };
+        let fault_at = |p: Pos2| -> Option<usize> {
+            if !lane.contains(p) {
+                return None;
+            }
+            let t = t_of(p.x);
+            fault_x.iter().position(|(s, e)| t >= *s && t <= *e)
+        };
+        let shift = ui.input(|i| i.modifiers.shift);
+        let hover_bracket = resp.hover_pos().and_then(near_bracket);
+        let hover = if hover_bracket.is_some() { None } else { resp.hover_pos().and_then(near) };
         if let Some(h) = hover {
             let tip = match h {
                 Handle::Start(0) => "Start of track 01 – drag to move".to_string(),
@@ -136,14 +165,31 @@ impl SlicerApp {
             };
             resp.clone().on_hover_text_at_pointer(tip);
         }
-        if hover.is_some() || matches!(self.drag, Some(Drag::Handle(_))) {
+        if let Some((i, end)) = hover_bracket {
+            let tip = format!(
+                "{} of fault {:02} – drag to adjust; zoom in with the mouse wheel for single milliseconds",
+                if end { "End" } else { "Start" },
+                i + 1
+            );
+            resp.clone().on_hover_text_at_pointer(tip);
+        } else if let Some(i) = hover.is_none().then(|| resp.hover_pos().and_then(fault_at)).flatten() {
+            resp.clone().on_hover_text_at_pointer(format!("Fault {:02} – click: select it and put the playhead 5 s before it", i + 1));
+        }
+        if hover.is_some() || hover_bracket.is_some() || matches!(self.drag, Some(Drag::Handle(_) | Drag::Bracket { .. })) {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        } else if shift && resp.hover_pos().is_some_and(|p| lane.contains(p)) || matches!(self.drag, Some(Drag::NewFault { .. })) {
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
         }
         if resp.drag_started() {
             if let Some(p) = resp.interact_pointer_pos() {
-                self.drag = Some(match near(p) {
-                    Some(h) => Drag::Handle(h),
-                    None => Drag::Pan { view_start: self.view_start, x: p.x },
+                self.drag = Some(match (near_bracket(p), near(p)) {
+                    (Some((i, end)), _) => Drag::Bracket { i, end },
+                    (None, Some(h)) => Drag::Handle(h),
+                    (None, None) if shift && lane.contains(p) => {
+                        let t = t_of(p.x).clamp(0.0, dur);
+                        Drag::NewFault { anchor: t, to: t }
+                    }
+                    (None, None) => Drag::Pan { view_start: self.view_start, x: p.x },
                 });
             }
         }
@@ -155,6 +201,13 @@ impl SlicerApp {
                         self.view_start = view_start - ((p.x - x) / lane.width()) as f64 * self.view_len;
                         self.clamp_view();
                     }
+                    Drag::Bracket { i, end } => {
+                        if i < self.faults.len() {
+                            self.set_fault_edge(i, end, t);
+                            self.selected_fault = Some(i);
+                        }
+                    }
+                    Drag::NewFault { anchor, .. } => self.drag = Some(Drag::NewFault { anchor, to: t }),
                     Drag::Handle(Handle::Start(i)) => {
                         // A start marker may not cross the previous end or its own end.
                         let slices = self.slices();
@@ -184,6 +237,11 @@ impl SlicerApp {
             }
         }
         if resp.drag_stopped() {
+            match self.drag {
+                Some(Drag::Bracket { i, end }) => self.record_drag(format!("Fault {:02} {} moved", i + 1, if end { "end" } else { "start" })),
+                Some(Drag::NewFault { anchor, to }) if (to - anchor).abs() >= 0.005 => self.add_fault(anchor, to),
+                _ => {}
+            }
             if let Some(Drag::Handle(h)) = self.drag {
                 let label = match h {
                     Handle::Start(i) => format!("Start flag of track {:02} moved", i + 1),
@@ -201,7 +259,16 @@ impl SlicerApp {
                 }
             }
         } else if resp.clicked() {
-            if let Some(p) = resp.interact_pointer_pos() {
+            let p = resp.interact_pointer_pos();
+            let on_fault = p.and_then(|p| near_bracket(p).map(|b| (b.0, false)).or_else(|| fault_at(p).map(|i| (i, true))));
+            if let Some((i, body)) = on_fault {
+                // A click on a fault selects it; on its body the playhead waits 5 s before it.
+                self.select_fault(Some(i), false);
+                if body && !self.player.is_playing() {
+                    self.player.seek((self.faults[i].start - super::repairs::LEAD_IN).max(0.0));
+                }
+            } else if let Some(p) = p {
+                self.selected_fault = None;
                 match near(p) {
                     Some(Handle::Start(i)) | Some(Handle::End(i)) => {
                         self.select_track(Some(i), false);
@@ -276,6 +343,8 @@ impl SlicerApp {
             pennant(&painter, x, flags, start, col, text, hot);
         }
 
+        self.draw_brackets(&painter, lane, x_of, hover_bracket);
+
         // Track number and title below the waveform; the symbol says how sure the start is.
         for (i, (s, e)) in slices.iter().enumerate() {
             let lx = x_of(*s).max(lane.left());
@@ -326,6 +395,87 @@ impl SlicerApp {
         }
         if self.show_level {
             painter.text(Pos2::new(lane.right() - 8.0, lane.bottom() - 6.0), Align2::RIGHT_BOTTOM, "Level (click-proof)", theme::small(), color::TEXT_SECONDARY);
+        }
+    }
+
+    /// The faults in the lane: a part left out is tinted and hatched, a part only
+    /// marked is a faint tint; the brackets come later, on top.
+    fn draw_fault_areas(&self, ui: &Ui, lane: Rect, t0: f64, t1: f64) {
+        let x_of = |t: f64| lane.left() + ((t - t0) / (t1 - t0)) as f32 * lane.width();
+        for (i, f) in self.faults.iter().enumerate() {
+            let (xa, xb) = (x_of(f.start).max(lane.left()), x_of(f.end).min(lane.right()));
+            if xb < lane.left() || xa > lane.right() {
+                continue;
+            }
+            let r = Rect::from_x_y_ranges(xa..=xb.max(xa + 2.0), lane.y_range());
+            let sel = self.selected_fault == Some(i);
+            let fill = match (f.remove, sel) {
+                (true, true) => alpha(color::FAULT, 0.30),
+                (true, false) => alpha(color::FAULT, 0.20),
+                (false, _) => alpha(color::FAULT, 0.07),
+            };
+            let p = ui.painter_at(r);
+            p.rect_filled(r, 0.0, fill);
+            if f.remove {
+                // Diagonal hatching: "this part is cut out", not only by colour.
+                let h = r.height();
+                let mut x = r.left() - h;
+                while x < r.right() {
+                    p.line_segment([Pos2::new(x, r.bottom()), Pos2::new(x + h, r.top())], Stroke::new(1.0, alpha(color::FAULT, 0.35)));
+                    x += 10.0;
+                }
+            }
+            if r.width() > 30.0 {
+                let chip = Rect::from_min_size(Pos2::new(r.left() + 4.0, r.bottom() - 22.0), Vec2::new(26.0, 18.0));
+                p.rect_filled(chip, CornerRadius::same(3), if sel { color::FAULT } else { color::RAISED });
+                p.text(chip.center(), Align2::CENTER_CENTER, format!("{:02}", i + 1), theme::mono_small(), if sel { color::CANVAS } else { color::FAULT });
+            }
+        }
+    }
+
+    /// Fault brackets: "[" at the start and "]" at the end, over the full lane height.
+    /// The selected fault and the hovered or dragged bracket show their time to the
+    /// millisecond. A fault being marked with Shift+drag is shown with its length.
+    fn draw_brackets(&self, painter: &egui::Painter, lane: Rect, x_of: impl Fn(f64) -> f32, hover: Option<(usize, bool)>) {
+        let in_view = |x: f32| (lane.left() - 0.5..=lane.right() + 0.5).contains(&x);
+        for (i, f) in self.faults.iter().enumerate() {
+            let sel = self.selected_fault == Some(i);
+            for (t, end) in [(f.start, false), (f.end, true)] {
+                let x = x_of(t);
+                if !in_view(x) {
+                    continue;
+                }
+                let hot = hover == Some((i, end)) || matches!(self.drag, Some(Drag::Bracket { i: d, end: e }) if d == i && e == end);
+                let col = if f.remove || sel || hot { color::FAULT } else { alpha(color::FAULT, 0.7) };
+                let width = if hot || sel { 2.5 } else { 1.5 };
+                let dir = if end { -1.0 } else { 1.0 };
+                let (top, bottom) = (lane.top() + 1.0, lane.bottom() - 1.0);
+                let serif = if hot || sel { 9.0 } else { 6.0 };
+                let stroke = Stroke::new(width, col);
+                painter.line_segment([Pos2::new(x, top), Pos2::new(x, bottom)], stroke);
+                painter.line_segment([Pos2::new(x, top), Pos2::new(x + dir * serif, top)], stroke);
+                painter.line_segment([Pos2::new(x, bottom), Pos2::new(x + dir * serif, bottom)], stroke);
+                if hot || sel {
+                    let g = painter.layout_no_wrap(fmt_ms(t), theme::mono_small(), color::CANVAS);
+                    let w = g.size().x + 10.0;
+                    let left = if end { x - w - 2.0 } else { x + 2.0 };
+                    // The end's time sits one row lower, so both stay readable on a short fault.
+                    let y = if end { top + 26.0 } else { top + 4.0 };
+                    let tag = Rect::from_min_size(Pos2::new(left, y), Vec2::new(w, g.size().y + 4.0));
+                    painter.rect_filled(tag, CornerRadius::same(3), color::FAULT);
+                    painter.galley(tag.min + Vec2::new(5.0, 2.0), g, color::CANVAS);
+                }
+            }
+        }
+        if let Some(Drag::NewFault { anchor, to }) = self.drag {
+            let (a, b) = (x_of(anchor.min(to)), x_of(anchor.max(to)));
+            let r = Rect::from_x_y_ranges(a.max(lane.left())..=b.min(lane.right()).max(a + 1.0), lane.y_range());
+            painter.rect_filled(r, 0.0, alpha(color::FAULT, 0.25));
+            painter.rect_stroke(r, 0.0, Stroke::new(1.5, color::FAULT), StrokeKind::Inside);
+            let g = painter.layout_no_wrap(format!("{:.3} s", (to - anchor).abs()), theme::mono_small(), color::CANVAS);
+            let tag = Rect::from_min_size(Pos2::new(r.left() + 2.0, lane.top() + 4.0), g.size() + Vec2::new(10.0, 4.0));
+            painter.rect_filled(tag, CornerRadius::same(3), color::FAULT);
+            painter.galley(tag.min + Vec2::new(5.0, 2.0), g, color::CANVAS);
         }
     }
 
@@ -392,6 +542,10 @@ impl SlicerApp {
             }
             let x = rect.left() + px as f32 + 0.5;
             painter.line_segment([Pos2::new(x, mid - hi * h), Pos2::new(x, mid - lo * h)], Stroke::new(1.0, color::WAVE_DIM));
+        }
+        for f in &self.faults {
+            let (a, b) = (x_of(f.start), x_of(f.end).max(x_of(f.start) + 2.0));
+            painter.rect_filled(Rect::from_x_y_ranges(a..=b, rect.bottom() - 10.0..=rect.bottom() - 1.0), 0.0, color::FAULT);
         }
         for (s, _) in self.slices() {
             let x = x_of(s);

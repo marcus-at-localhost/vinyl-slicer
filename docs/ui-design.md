@@ -43,7 +43,7 @@ Preserve the CLI as an independent, supported way to use the same engine.
   person's choice of 2026-12-07; "Wave", "Spectrum" and switching the overlay off
   stay in the View menu.
 - **Inspector** (right, resizable 290-520 px, default 340): the selected track, then
-  the groups "Detection", "Titles & Discogs", "Save & export" and, last and closed by
+  the groups "Detection", "Skips & faults", "Titles & Discogs", "Save & export" and, last and closed by
   default, "Updates" (this version, "Check for updates", the daily automatic check,
   and when a newer version exists: Download, Skip this version and its release notes).
 - **Status bar**: on the left what the program is doing or found (errors in red with
@@ -62,6 +62,12 @@ Preserve the CLI as an independent, supported way to use the same engine.
 - Status colours always come with a symbol and a text (`widgets::Tone` + `status` /
   `note`), never with colour alone. `Tone::Update` (accent and the download symbol)
   marks a newer version of the program.
+- A fault (skip) is a second kind of region, never a cut: rose (`color::FAULT`), with a `[`
+  bracket at its start and a `]` bracket at its end over the whole lane height. A part
+  left out is tinted and hatched, a part only marked is a faint tint, so the state is
+  shown by pattern, not by colour alone. Its number chip sits at the bottom of the region;
+  the selected fault and a hovered or dragged bracket show their time to the millisecond
+  (the end one row lower than the start). The overview shows faults as rose marks.
 - A track start is a pennant pointing right, a track end a pennant pointing left: they
   differ by shape and direction, not by colour alone. The selected track's flags and
   the hovered flag show their time; the inspector shows the prominent times of the
@@ -115,7 +121,16 @@ Preserve the CLI as an independent, supported way to use the same engine.
   detects again on its own afterwards. Esc during a drag puts the flag back.
   The status bar says "Undone: …" / "Redone: …" with the step's name.
 - Flags have a 62 px grab area and boundary lines a 6 px one, independent of their
-  drawn size.
+  drawn size. Fault brackets are grabbed inside the lane within 7 px and win over a track
+  line there; Shift+drag in the lane marks a new fault (crosshair cursor, its length shown
+  while dragging). A click on a fault selects it and puts the playhead 5 s before it; a
+  click elsewhere clears the fault selection, Esc too.
+- Faults belong to the edit history like the cut list: found, marked, moved (one step
+  per drag), typed, left out / kept, deleted and loaded are steps; a crossfade drag is one.
+- Listening to a fault: "From 5 s before" plays it as recorded (5 s before to 2 s after);
+  "Loop without it" loops 4 s before to 4 s after with it left out and follows the
+  brackets while they move. Playback leaves the parts marked for removal out unless
+  "Leave marked parts out while playing" is switched off.
 - Loading, Discogs and export show their progress next to the operation (spinner in the
   status bar, progress bar in the export group). Unavailable actions are disabled with
   a reason in their tooltip.
@@ -141,7 +156,11 @@ Preserve the CLI as an independent, supported way to use the same engine.
 - `src/app.rs` holds the state and operations (loading, detection, boundaries, Discogs,
   export) and the layout skeleton (panels). `src/app/panels.rs` draws toolbar, status
   bar, empty state, inspector and track table; `src/app/wave.rs` the waveform workspace;
-  `src/app/updates.rs` the Updates group, the status bar note and the link routing.
+  `src/app/updates.rs` the Updates group, the status bar note and the link routing;
+  `src/app/repairs.rs` the Skips & faults group, listening and the fault list file.
+- `src/faults.rs` holds the fault regions, the skip search, the list format and the
+  rendering with parts left out (shared by export and tests); `src/player.rs` jumps over
+  the same removals with the same crossfade and can loop a range.
 - `src/update.rs` asks GitHub for the releases (ETag cache, settings, version
   comparison, release notes to plain lines) and knows nothing about the window.
 - `src/history.rs` keeps the states of the cut list for Undo / Redo; it is generic
@@ -167,6 +186,8 @@ these environment variables select other states, without which nothing changes:
   "Undone: …"),
   `focus` (title field focused; egui paints keyboard focus only in a window that has
   the system focus, which a check window never has, so this state pretends it has),
+  `faults` (a skip left out and selected, a part only marked; the Skips & faults group
+  open with the fault's editor),
   `update` (a made-up newer version: the status bar note and the open Updates group
   with example release notes; no network).
 
