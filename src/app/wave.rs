@@ -9,6 +9,7 @@ use eframe::egui::{
 
 use super::{Drag, Handle, PEAK_BLOCK, SPEC_HOP_S, SlicerApp, Spectro, fmt_ms, fmt_time, fmt_time_short};
 use crate::detect::HOP_S;
+use crate::ui::icons;
 use crate::ui::theme::{self, alpha, color};
 use crate::ui::widgets::Tone;
 
@@ -16,6 +17,8 @@ const OVERVIEW_H: f32 = 34.0;
 const RULER_H: f32 = 18.0;
 const FLAG_STRIP_H: f32 = 22.0;
 const LABEL_STRIP_H: f32 = 26.0;
+/// Width of the display controls (wave ↔ spectrum slider and the level toggle).
+const DISPLAY_CTRL_W: f32 = 280.0;
 /// Grab width of a flag, independent of its drawn size.
 const FLAG_W: f32 = 62.0;
 /// Grab distance around a boundary line.
@@ -31,7 +34,10 @@ impl SlicerApp {
         painter.rect_filled(full, 0.0, color::CANVAS);
 
         let inner = full.shrink2(Vec2::new(12.0, 10.0));
-        let overview = Rect::from_min_size(inner.min, Vec2::new(inner.width(), OVERVIEW_H));
+        // The display controls sit right of the overview, at the picture they change.
+        let ctrl_w = DISPLAY_CTRL_W.min(inner.width() * 0.5);
+        let overview = Rect::from_min_size(inner.min, Vec2::new(inner.width() - ctrl_w - 10.0, OVERVIEW_H));
+        let controls = Rect::from_min_size(Pos2::new(overview.right() + 10.0, inner.top()), Vec2::new(ctrl_w, OVERVIEW_H));
         let ruler = Rect::from_min_size(Pos2::new(inner.left(), overview.bottom() + 8.0), Vec2::new(inner.width(), RULER_H));
         let flags = Rect::from_min_size(Pos2::new(inner.left(), ruler.bottom()), Vec2::new(inner.width(), FLAG_STRIP_H));
         let labels = Rect::from_min_max(Pos2::new(inner.left(), (inner.bottom() - LABEL_STRIP_H).max(flags.bottom() + 40.0)), inner.max);
@@ -39,6 +45,7 @@ impl SlicerApp {
 
         let dur = self.duration();
         self.overview_ui(ui, overview, dur);
+        self.display_controls(ui, controls);
         self.clamp_view();
         let (t0, t1) = (self.view_start, self.view_start + self.view_len);
         let x_of = |t: f64| lane.left() + ((t - t0) / (t1 - t0)) as f32 * lane.width();
@@ -91,9 +98,10 @@ impl SlicerApp {
             }
         }
 
-        // Waveform, spectrogram (blended by the View menu) and the detection overlay.
+        // Waveform and spectrogram, blended by the slider above, and the level overlay.
+        // Left half of the slider fades the spectrogram in, right half the wave out.
         if self.spectro_mix > 0.0 {
-            self.draw_spectro(ui, lane, t0, t1);
+            self.draw_spectro(ui, lane, t0, t1, (self.spectro_mix * 2.0).min(1.0));
         }
         if self.spectro_mix < 1.0 {
             self.draw_wave(&painter, lane, t0, t1, 1.0 - self.spectro_mix);
@@ -425,6 +433,37 @@ impl SlicerApp {
                     x += 10.0;
                 }
             }
+            // The selected skip: a dashed line at every turn, from the first play (one turn
+            // before the mark) to its end, so the repeating stretches can be compared.
+            if let (true, Some(lag)) = (sel, f.lag()) {
+                let n = (f.len() / lag).round() as usize;
+                let lp = ui.painter_at(lane);
+                let mut prev_x = None;
+                for k in 0..=n + 1 {
+                    let t = f.start + (k as f64 - 1.0) * lag;
+                    let x = x_of(t);
+                    if (lane.left()..=lane.right()).contains(&x) {
+                        let mut y = lane.top();
+                        while y < lane.bottom() {
+                            lp.line_segment([Pos2::new(x, y), Pos2::new(x, (y + 5.0).min(lane.bottom()))], Stroke::new(1.0, alpha(color::TEXT_STRONG, 0.55)));
+                            y += 9.0;
+                        }
+                    }
+                    if let Some(px) = prev_x.filter(|_| k <= n + 1) {
+                        let label = match k {
+                            1 => "1st play".to_string(),
+                            2 => "2nd".to_string(),
+                            3 => "3rd".to_string(),
+                            k => format!("{k}th"),
+                        };
+                        let cx = (px + x) / 2.0;
+                        if (lane.left() + 20.0..=lane.right() - 20.0).contains(&cx) && x - px > 50.0 {
+                            lp.text(Pos2::new(cx, lane.top() + 6.0), Align2::CENTER_TOP, label, theme::small(), color::TEXT_STRONG);
+                        }
+                    }
+                    prev_x = Some(x);
+                }
+            }
             if r.width() > 30.0 {
                 let chip = Rect::from_min_size(Pos2::new(r.left() + 4.0, r.bottom() - 22.0), Vec2::new(26.0, 18.0));
                 p.rect_filled(chip, CornerRadius::same(3), if sel { color::FAULT } else { color::RAISED });
@@ -438,6 +477,7 @@ impl SlicerApp {
     /// millisecond. A fault being marked with Shift+drag is shown with its length.
     fn draw_brackets(&self, painter: &egui::Painter, lane: Rect, x_of: impl Fn(f64) -> f32, hover: Option<(usize, bool)>) {
         let in_view = |x: f32| (lane.left() - 0.5..=lane.right() + 0.5).contains(&x);
+        let mut tags = Vec::new();
         for (i, f) in self.faults.iter().enumerate() {
             let sel = self.selected_fault == Some(i);
             for (t, end) in [(f.start, false), (f.end, true)] {
@@ -458,14 +498,21 @@ impl SlicerApp {
                 if hot || sel {
                     let g = painter.layout_no_wrap(fmt_ms(t), theme::mono_small(), color::CANVAS);
                     let w = g.size().x + 10.0;
-                    let left = if end { x - w - 2.0 } else { x + 2.0 };
+                    // Inside the region; on a fault narrower than the tag, the end's time
+                    // goes outside, right of its bracket, so it never covers the start's.
+                    let narrow = x_of(f.end) - x_of(f.start) < w + 4.0;
+                    let left = if !end { x + 2.0 } else if narrow { x + 2.0 } else { x - w - 2.0 };
                     // The end's time sits one row lower, so both stay readable on a short fault.
                     let y = if end { top + 26.0 } else { top + 4.0 };
                     let tag = Rect::from_min_size(Pos2::new(left, y), Vec2::new(w, g.size().y + 4.0));
-                    painter.rect_filled(tag, CornerRadius::same(3), color::FAULT);
-                    painter.galley(tag.min + Vec2::new(5.0, 2.0), g, color::CANVAS);
+                    tags.push((tag, g));
                 }
             }
+        }
+        // The time tags last, so no bracket line runs through them.
+        for (tag, g) in tags {
+            painter.rect_filled(tag, CornerRadius::same(3), color::FAULT);
+            painter.galley(tag.min + Vec2::new(5.0, 2.0), g, color::CANVAS);
         }
         if let Some(Drag::NewFault { anchor, to }) = self.drag {
             let (a, b) = (x_of(anchor.min(to)), x_of(anchor.max(to)));
@@ -482,7 +529,40 @@ impl SlicerApp {
     /// The spectrogram in the lane as one image (not single cells, which would be far
     /// too many draw calls): one pixel column per visible time slice, logarithmic
     /// frequency scale (low at the bottom), colours like iZotope RX.
-    fn draw_spectro(&self, ui: &mut Ui, rect: Rect, t0: f64, t1: f64) {
+    /// One slider from the waveform to the spectrogram (both in between), as in iZotope
+    /// RX, and the level overlay of the track splitting.
+    fn display_controls(&mut self, ui: &mut Ui, rect: Rect) {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        let ui = &mut child;
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let has = self.audio.is_some();
+        ui.add_enabled_ui(has, |ui| {
+            let level = ui
+                .add(egui::Button::selectable(self.show_level, icons::label(icons::LEVEL, "Level")))
+                .on_hover_text("Level overlay: the click-proof level curve the tracks are split with, the groove noise, the threshold and the pauses found.");
+            if level.clicked() {
+                self.show_level = !self.show_level;
+            }
+            ui.add_space(6.0);
+            let tip = "Drag between the waveform (left) and the spectrogram (right); in the middle you see both, as in iZotope RX.                 The waveform shows thumps and clicks best, the spectrogram hum, crackle and where the music is.";
+            let spec = ui.add(egui::Button::selectable(self.spectro_mix >= 1.0, "Spectrum")).on_hover_text("Spectrogram only");
+            if spec.clicked() {
+                self.spectro_mix = 1.0;
+            }
+            let avail = (ui.available_width() - 50.0).clamp(40.0, 110.0);
+            ui.spacing_mut().slider_width = avail;
+            let r = ui.add(egui::Slider::new(&mut self.spectro_mix, 0.0..=1.0).show_value(false)).on_hover_text(tip);
+            if r.double_clicked() {
+                self.spectro_mix = 0.5;
+            }
+            let wave = ui.add(egui::Button::selectable(self.spectro_mix <= 0.0, "Wave")).on_hover_text("Waveform only");
+            if wave.clicked() {
+                self.spectro_mix = 0.0;
+            }
+        });
+    }
+
+    fn draw_spectro(&self, ui: &mut Ui, rect: Rect, t0: f64, t1: f64, opacity: f32) {
         let Some(sp) = &self.spectro else { return };
         if rect.width() < 1.0 || rect.height() < 1.0 {
             return;
@@ -512,9 +592,11 @@ impl SlicerApp {
         let texture = ui.ctx().load_texture("spectrogram", image, egui::TextureOptions::NEAREST);
         let uv = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
         let painter = ui.painter_at(rect);
-        painter.image(texture.id(), rect, uv, Color32::WHITE);
-        painter.text(Pos2::new(rect.left() + 6.0, rect.bottom() - 4.0), Align2::LEFT_BOTTOM, "100 Hz", theme::small(), color::TEXT);
-        painter.text(Pos2::new(rect.left() + 6.0, rect.top() + 4.0), Align2::LEFT_TOP, "10 kHz", theme::small(), color::TEXT);
+        painter.image(texture.id(), rect, uv, Color32::WHITE.gamma_multiply(opacity));
+        if opacity > 0.4 {
+            painter.text(Pos2::new(rect.left() + 6.0, rect.bottom() - 4.0), Align2::LEFT_BOTTOM, "100 Hz", theme::small(), color::TEXT);
+            painter.text(Pos2::new(rect.left() + 6.0, rect.top() + 4.0), Align2::LEFT_TOP, "10 kHz", theme::small(), color::TEXT);
+        }
     }
 
     fn overview_ui(&mut self, ui: &mut Ui, rect: Rect, dur: f64) {
@@ -568,6 +650,8 @@ impl SlicerApp {
 
     fn draw_wave(&self, painter: &egui::Painter, rect: Rect, t0: f64, t1: f64, opacity: f32) {
         let (Some(a), Some(peaks)) = (&self.audio, &self.peaks) else { return };
+        // A knock can exceed full scale; it is cut at the edge of the lane.
+        let painter = &painter.with_clip_rect(rect);
         let wave_col = alpha(color::WAVE, opacity);
         let rate = a.rate as f64;
         let ch = a.channels;

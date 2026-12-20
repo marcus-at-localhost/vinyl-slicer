@@ -553,6 +553,7 @@ pub fn find_thumps(a: &AudioData) -> Vec<Fault> {
     let after = |m: &[f32], e: usize| m[((e + 20 + win) / every).min(m.len() - 1)];
     let db = |x: f32| 20.0 * x.max(1e-9).log10();
     let max_len = (THUMP_MAX_LEN / THUMP_BLOCK).round() as usize;
+    let debug = std::env::var_os("VINYL_SLICER_DEBUG_SKIPS").is_some();
     let mut out = Vec::new();
     // Not in the first and last 2 s: the needle set down and lifted off.
     let edge = (2.0 / THUMP_BLOCK) as usize;
@@ -573,6 +574,13 @@ pub fn find_thumps(a: &AudioData) -> Vec<Fault> {
         // The music goes on at the level it had (no new, louder passage starts here).
         let steady = after(&mid_med, e) <= 3.0 * base;
         let mono = ch < 2 || rise - side_rise >= THUMP_MONO_DB;
+        if debug && rise >= THUMP_MIN_DB - 6.0 {
+            eprintln!(
+                "debug thump? {:.3} s {} ms rise {rise:.1} dB side {side_rise:.1} dB steady {steady}",
+                (i * b) as f64 / rate,
+                (e - i) * 5
+            );
+        }
         if e - i <= max_len && rise >= THUMP_MIN_DB && steady && mono {
             let start = ((i * b) as f64 / rate - 0.005).max(0.0);
             let end = (e * b) as f64 / rate + 0.005;

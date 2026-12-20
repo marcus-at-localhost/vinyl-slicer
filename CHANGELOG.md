@@ -11,6 +11,24 @@ not for developers.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
+### Changed
+
+- Waveform and spectrogram: one slider right above the waveform, from **Wave** to
+  **Spectrum** with both in between, as in iZotope RX (the View menu is gone). Click
+  a word to jump to that end; **Level** next to it switches the overlay of the track
+  splitting.
+
+### Added
+
+- **Skip repair** explains how to check each fault: what to look for and what to
+  listen for. **Close-up in the waveform** switches to the waveform and zooms in on
+  it. A selected skip shows every turn of the record as a dashed line (1st play, 2nd,
+  3rd …), so the repeating stretches can be compared by eye.
+- Clicking a thump zooms in close enough to see it.
+- The guide (README) shows a skip and a thump in close-up and how to check them.
+
 ## [0.6.0] - 2026-12-20
 
 ### Added
@@ -129,7 +147,8 @@ not for developers.
   (with ffmpeg), tagged with titles from Discogs.
 - Command line for the same steps without the window.
 
-[Unreleased]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.5.0...v0.5.1

@@ -209,9 +209,28 @@ impl SlicerApp {
             if !self.player.is_playing() {
                 self.player.seek((f.start - LEAD_IN).max(0.0));
             }
-            let pad = 7.0f64.max(f.len() * 0.5);
+            // Enough around it to see it: a thump is only a few hundredths of a second.
+            let pad = match f.kind {
+                Kind::Thump { .. } => 0.5,
+                _ => 7.0f64.max(f.len() * 0.5),
+            };
             self.show_range(f.start - pad, f.end + pad);
         }
+    }
+
+    /// Shows fault `i` large in the waveform, the way it is checked: a thump with a few
+    /// tenths of a second around it, a skip with one turn before and after it, so the
+    /// repeating shape is visible.
+    pub(super) fn close_up(&mut self, i: usize) {
+        let Some(f) = self.faults.get(i).cloned() else { return };
+        self.spectro_mix = 0.0;
+        let (before, after) = match f.kind {
+            Kind::Thump { .. } => (0.15, 0.15),
+            // The first play (one turn before the mark) belongs in the picture.
+            Kind::Repeat { lag } => (lag * 1.1, lag * 0.3),
+            Kind::Manual => ((f.len() * 2.0).clamp(0.1, 2.0), (f.len() * 2.0).clamp(0.1, 2.0)),
+        };
+        self.show_range(f.start - before, f.end + after);
     }
 
     /// Plays from 5 s before the fault to 2 s after it, with the fault as it is.
@@ -471,13 +490,33 @@ impl SlicerApp {
                         let times = (f.len() / lag).round() as u32 + 1;
                         format!("Skip: {lag:.3} s of groove play {times} times ({:.0} % alike)", f.score * 100.0)
                     }
-                    Kind::Thump { db } => format!(
-                        "Thump: a short knock {db:.0} dB above the music – the needle landing after a jump, or a deep scratch. \
-                         Listen: if music is missing (a jump forward), leave it out; if the music is all there, keep it and remove the knock in a restoration tool."
-                    ),
+                    Kind::Thump { db } => format!("Thump: a knock {db:.0} dB above the music – the needle landing after a jump, or a deep scratch."),
                     Kind::Manual => "Marked by hand. Joined with an equal-power crossfade, as the two sides need not match.".into(),
                 };
                 w::hint(ui, &what);
+                // How to check it: what to look for in the close-up and what to listen for.
+                let check = match f.kind {
+                    Kind::Repeat { lag } => Some(format!(
+                        "Check: the close-up shows the same shape coming back every {lag:.2} s. From 5 s before plays the repeat; \
+                         Loop without it must flow on without a hiccup."
+                    )),
+                    Kind::Thump { .. } => Some(
+                        "Check: in the close-up a thump is one or two tall strokes far above the music, over in about 25 ms \
+                         (a drum hit is softer and rings longer). From 5 s before: a dull knock. If the melody jumps ahead, music \
+                         is missing – leave the part out; if not, keep it."
+                            .to_string(),
+                    ),
+                    Kind::Manual => None,
+                };
+                if let Some(check) = check {
+                    w::note(ui, Tone::Neutral, &check);
+                    if w::button(ui, icons::ZOOM_IN, "Close-up in the waveform")
+                        .on_hover_text("Switches to the waveform and zooms in so the fault and a little around it fill the view.")
+                        .clicked()
+                    {
+                        self.close_up(i);
+                    }
+                }
                 let tip = "Type m:ss.mmm or seconds. Enter applies, Esc cancels. For the exact millisecond, zoom in with the mouse wheel and drag the bracket.";
                 let start = w::property(ui, "Start", Some(tip), |ui| {
                     let (_, v) = w::committed_field(ui, Id::unique(("fault_start", i)), &fmt_ms(f.start), 112.0, true, true);

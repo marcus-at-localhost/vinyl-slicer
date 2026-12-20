@@ -14,14 +14,6 @@ use crate::ui::icons;
 use crate::ui::theme::{self, color, metric, size, space};
 use crate::ui::widgets::{self as w, Tone};
 
-/// Display modes of the View menu (the blend value in between is kept).
-#[derive(Clone, Copy, PartialEq)]
-enum ViewMode {
-    Waveform,
-    Both,
-    Spectrogram,
-}
-
 const SHORTCUTS: &str = "Waveform\n\
     • Drag a start flag (pointing right) or an end flag (pointing left) to move it\n\
     • Click: select the track and move the playhead\n\
@@ -94,7 +86,6 @@ impl SlicerApp {
                 if fit.on_hover_text("Show the whole side").clicked() {
                     self.show_range(0.0, self.duration());
                 }
-                self.view_menu(ui, compact);
             });
 
             // Undo / redo: every change to the cut list is a step (see history.rs).
@@ -138,47 +129,6 @@ impl SlicerApp {
                 }
             });
         });
-    }
-
-    fn view_menu(&mut self, ui: &mut Ui, compact: bool) {
-        let menu = egui::containers::menu::MenuButton::new(if compact { icons::VIEW.to_owned() } else { icons::label(icons::VIEW, "View") })
-            .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside));
-        let (r, _) = menu.ui(ui, |ui| {
-            ui.set_min_width(260.0);
-            w::subheading(ui, "Display");
-            let mut mode = if self.spectro_mix <= 0.0 {
-                ViewMode::Waveform
-            } else if self.spectro_mix >= 1.0 {
-                ViewMode::Spectrogram
-            } else {
-                ViewMode::Both
-            };
-            let options = [
-                (ViewMode::Waveform, icons::label(icons::WAVEFORM, "Wave")),
-                (ViewMode::Both, icons::label(icons::LAYERS, "Both")),
-                (ViewMode::Spectrogram, icons::label(icons::CHART, "Spectrum")),
-            ];
-            if w::segmented(ui, &mut mode, &options) {
-                self.spectro_mix = match mode {
-                    ViewMode::Waveform => 0.0,
-                    ViewMode::Both => 0.5,
-                    ViewMode::Spectrogram => 1.0,
-                };
-            }
-            if mode == ViewMode::Both {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Wave").color(color::TEXT_SECONDARY));
-                    ui.add(Slider::new(&mut self.spectro_mix, 0.05..=0.95).show_value(false))
-                        .on_hover_text("Blend between the waveform and the spectrogram (as in iZotope RX)");
-                    ui.label(RichText::new("Spectrum").color(color::TEXT_SECONDARY));
-                });
-            }
-            ui.add_space(space::XS);
-            w::subheading(ui, "Track splitting");
-            ui.checkbox(&mut self.show_level, "Level curve, threshold and pauses")
-                .on_hover_text("The click-proof level curve the pauses are found with, the groove noise, the threshold and the detected pauses coloured by how sure they are.");
-        });
-        r.on_hover_text("Waveform, spectrogram and the level curve the tracks are split with");
     }
 
     // ------------------------------------------------------------------ status bar

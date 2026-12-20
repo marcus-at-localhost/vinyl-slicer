@@ -388,6 +388,36 @@ pub struct SlicerApp {
     updates: updates::Updates,
 }
 
+/// The demo side with damage for the pictures that explain Skip repair: at 0:50 the
+/// needle jumps back one turn (1.8 s) twice, knocking as it lands, so that groove plays
+/// three times; at 1:32.37 it knocks once (as when it jumps forward).
+fn damaged_demo() -> audio::AudioData {
+    let a = audio::demo();
+    let (rate, ch) = (a.rate as usize, a.channels);
+    let s = a.samples.as_slice();
+    let (jump, lag) = (50 * rate, (1.8 * rate as f64).round() as usize);
+    let mut out = Vec::with_capacity(s.len() + 2 * lag * ch);
+    out.extend_from_slice(&s[..jump * ch]);
+    for _ in 0..2 {
+        out.extend_from_slice(&s[(jump - lag) * ch..jump * ch]);
+    }
+    out.extend_from_slice(&s[jump * ch..]);
+    // A knock: one hard stroke down, then ringing at 95 Hz, gone within about 25 ms.
+    let mut knock = |at: usize, amp: f32| {
+        for k in 0..rate / 20 {
+            let t = k as f64 / rate as f64;
+            let v = -amp * ((-t / 0.006).exp() * (std::f64::consts::TAU * 95.0 * t + std::f64::consts::FRAC_PI_2).sin()) as f32;
+            for c in 0..ch {
+                out[(at + k) * ch + c] += v;
+            }
+        }
+    };
+    knock(jump, 0.35);
+    knock(jump + lag, 0.35);
+    knock(92 * rate + rate * 37 / 100, 4.5);
+    audio::AudioData { samples: Arc::new(out), ..a }
+}
+
 impl SlicerApp {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>, screenshot: Option<PathBuf>) -> Self {
         crate::ui::theme::apply(&cc.egui_ctx);
@@ -410,7 +440,7 @@ impl SlicerApp {
             peaks: None,
             analysis: None,
             spectro: None,
-            // The standard view ("Both" in the View menu): the waveform blended with the
+            // The standard view (the middle of the Wave – Spectrum slider): the waveform blended with the
             // spectrogram, with the detection overlay on it.
             spectro_mix: 0.5,
             settings: Settings::default(),
@@ -508,8 +538,10 @@ impl SlicerApp {
             self.load_error = Some(e);
             return;
         }
-        let a = audio::demo();
+        let damaged = has("skip") || has("thump");
+        let a = if damaged { damaged_demo() } else { audio::demo() };
         let spectro = Spectro::build(&a);
+        let found = if damaged { faults::find_faults(&a, &|_| {}) } else { Vec::new() };
         let loaded = Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a };
         self.set_loaded(loaded);
         self.settings.track_count = 5;
@@ -571,6 +603,23 @@ impl SlicerApp {
             self.history.reset(self.doc());
             self.open_save = false;
             self.select_fault(Some(0), true);
+        }
+        if damaged {
+            // Skip repair explained: what "Find skips" marked on a damaged demo side, in
+            // a close-up of the waveform, the way the person checks it.
+            self.faults = found;
+            self.history.reset(self.doc());
+            self.open_save = false;
+            self.open_detect = false;
+            self.show_level = false;
+            self.spectro_mix = 0.0;
+            let want_thump = has("thump");
+            let i = self.faults.iter().position(|f| matches!(f.kind, faults::Kind::Thump { .. }) == want_thump);
+            if let Some(i) = i {
+                self.select_fault(Some(i), true);
+                self.close_up(i);
+                self.player.seek((self.faults[i].start - 0.2).max(0.0));
+            }
         }
         if has("update") {
             // A newer version was found by the background check: the note in the status
@@ -1517,7 +1566,7 @@ mod tests {
     #[test]
     fn a_new_window_starts_in_the_both_view_with_the_detection_overlay() {
         let app = SlicerApp::fresh(None);
-        // The View menu shows "Both" for every blend strictly between waveform and spectrogram.
+        // The standard view lies strictly between waveform and spectrogram on the slider.
         assert!(app.spectro_mix > 0.0 && app.spectro_mix < 1.0, "spectro_mix = {}", app.spectro_mix);
         assert!(app.show_level, "the level curve, threshold and pauses belong to the standard view");
     }
@@ -1533,6 +1582,17 @@ mod tests {
         app.redetect("Detected");
         app.history.reset(app.doc());
         app
+    }
+
+    #[test]
+    fn the_damaged_demo_shows_one_skip_and_one_thump() {
+        let found = crate::faults::find_faults(&super::damaged_demo(), &|_| {});
+        let repeats: Vec<_> = found.iter().filter(|f| f.lag().is_some()).collect();
+        let thumps: Vec<_> = found.iter().filter(|f| matches!(f.kind, crate::faults::Kind::Thump { .. })).collect();
+        assert_eq!(repeats.len(), 1, "{found:?}");
+        assert!((repeats[0].len() - 3.6).abs() < 0.01, "{found:?}");
+        assert_eq!(thumps.len(), 1, "{found:?}");
+        assert!(thumps[0].start > 92.3 && thumps[0].start < 92.4, "{found:?}");
     }
 
     #[test]

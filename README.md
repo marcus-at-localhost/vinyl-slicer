@@ -113,8 +113,8 @@ vinyl-slicer "Artist - Album - Side B.flac" --discogs 25004809 --split tracks
 
 ### Workspace layout
 
-- **Toolbar.** Open file, load demo side, transport controls (jump to music start, play/pause, position), zoom controls (in, out, fit), **View** menu (waveform, spectrogram, or blended view, plus detection level curve toggle), **Undo** / **Redo**, inspector toggle, and **Save & export**.
-- **Waveform and spectrogram.** Top overview bar for the full side, time ruler, flag strip, and main audio lane. Each track has a right-pointing teal start flag and a left-pointing orange end flag; pauses between tracks are shaded. By default, the waveform is blended with an iZotope RX-style spectrogram (blue = quiet, red = loud) and overlaid with the click-proof level curve, groove-noise floor, and detection threshold.
+- **Toolbar.** Open file, load demo side, transport controls (jump to music start, play/pause, position), zoom controls (in, out, fit), **Undo** / **Redo**, inspector toggle, and **Save & export**.
+- **Waveform and spectrogram.** Top overview bar for the full side with the display controls to its right, time ruler, flag strip, and main audio lane. One slider goes from **Wave** (waveform only) to **Spectrum** (spectrogram only), with both in between, as in iZotope RX; click a word to jump to that end, double-click the slider for the middle. The waveform shows knocks and clicks best, the spectrogram hum, crackle and where the music is. **Level** switches the overlay the tracks are split with. Each track has a right-pointing teal start flag and a left-pointing orange end flag; pauses between tracks are shaded. By default, the waveform is blended with an iZotope RX-style spectrogram (blue = quiet, red = loud) and overlaid with the click-proof level curve, groove-noise floor, and detection threshold.
 - **Track table.** Displays track number, editable title, start time, end time (`m:ss.cc`, `h:mm:ss`, or seconds), length, detection confidence, and row actions (play track, play transition, join with previous).
 - **Inspector (right panel).** Edits the selected track and groups five collapsible panels: **Track splitting**, **Skip repair**, **Titles & Discogs**, **Save & export**, and **Updates**.
 
@@ -140,20 +140,46 @@ Keyboard shortcuts apply whenever no text input field is focused:
 
 Every edit to boundaries, titles, Discogs assignments, or re-detection settings is recorded in an in-memory 200-step undo history per open file, so running **Split again** never permanently discards manual adjustments.
 
-### Skips and other faults
+### Skip repair
 
-A skip happens when the stylus jumps back into the groove one turn earlier: a piece of 1.8 s (33⅓ rpm), 1.33 s (45 rpm) or 0.77 s (78 rpm) plays again – twice, or many times if the needle stays stuck. Open **Skip repair** in the inspector:
+**Find skips** in the **Skip repair** group looks for two kinds of fault:
 
-1. **Find skips** searches the side (a few seconds). Every skip found is marked as a fault region (rose, hatched) and set to be left out.
-2. Click a fault in the list or the waveform: the view shows it and the playhead waits 5 s before it. **From 5 s before** plays it as recorded; **Loop without it** plays 4 s before to 4 s after again and again with the fault left out. Drag the `[` and `]` brackets while the loop plays; it follows.
+- **Skips**: the needle jumped back into the groove one turn earlier, so a piece of 1.8 s (33⅓ rpm), 1.33 s (45 rpm) or 0.77 s (78 rpm) plays again – twice, or many times if the needle stays stuck. Skips are marked to be left out.
+- **Thumps**: the needle knocked – usually as it landed after jumping forward, where a piece of music is then missing, sometimes on a deep scratch. Thumps are only marked; you decide.
+
+Working with them:
+
+1. **Find skips** searches the side (a few seconds). Every fault found becomes a region in the waveform: rose and hatched when it is left out, faint when it is only marked.
+2. Click a fault in the list or the waveform: the view shows it and the playhead waits 5 s before it. **Close-up in the waveform** switches to the waveform and zooms in so you can check it (see below). **From 5 s before** plays it as recorded; **Loop without it** plays 4 s before to 4 s after again and again with the fault left out. Drag the `[` and `]` brackets while the loop plays; it follows.
 3. **Leave this part out** switches a fault on or off; **Remove mark** (or `Delete`) forgets the mark; the audio is not touched. **Crossfade** blends the audio before and after the left-out part (10 ms by default, 0 ms = a hard, sample-exact cut).
 4. **Save fault list** writes `<name>-faults.txt` beside the side. It is read again whenever the side is opened. **Load list ...** reads such a list, or any iZotope RX marker list (its regions become faults).
 
 Faults never change the audio file, the tracks or the cut lists (CUE, RX markers, LosslessCut). With **Leave marked parts out while playing** on, playback jumps over them; FLAC and WAV exports leave them out (**Leave out the marked faults** in **Save & export**), losslessly apart from the crossfade. `Original` export cannot cut them out and keeps them.
 
-How skips are found: after a jump back, the same groove plays again, so the audio repeats almost sample for sample after exactly one or two turns of the record, including its crackle and hiss. Music that repeats itself never matches that closely, and even a sample-exact loop pressed on a record sits in a different stretch of groove with different surface noise. Vinyl Slicer compares every half second with the 4 s before it, accepts only lags of whole turns at 33⅓, 45 or 78 rpm (±1.5 %), checks each match at the full sample rate and on the treble (where the surface noise lives), then follows the repetition back to the first jump and on to where the needle finally went on. The turn is never exactly constant – wow and an off-centre hole stretch it by up to a millisecond – so the comparison follows that drift. The region covers whole turns, starts before the first jump and ends exactly where the same groove comes round again (found to the sample), so the audio before and after it joins seamlessly. If you move the start, **Fit to n turns** finds the matching end again.
+#### Checking a skip
 
-A forward jump (a piece missing) leaves no repetition. When the needle knocks as it lands, **Find skips** marks a **thump** instead: a single hard stroke in the low end, 20 dB and more above the music, over within about 25 ms, almost only in the mid (lateral) channel, while the music goes on at its level. Measured on real sides, bass drums and plosives are weaker against their surroundings, ring much longer or spread into the side channel; on a clean 37-minute side nothing was marked, and on a worn album the known needle jump was found with a few more knocks to check. A thump is only marked, not left out: listen – if music is missing, switch on **Leave this part out**; if the music is all there, keep it and remove the knock in a restoration tool. A jump forward without a knock leaves no trace; mark it by hand with `Shift` + drag. Parts that join unrelated audio (thumps, hand marks) use an equal-power crossfade; 10–30 ms usually makes the jump inaudible.
+![A skip on the demo side: the stretch from 0:48.1 plays three times; dashed lines mark each turn](docs/skip-check.png)
+
+The demo side with a skip put in on purpose: at 0:49.9 the needle jumped back twice. In the close-up of a selected skip, dashed lines mark every turn of the record, labelled **1st play**, **2nd**, **3rd**. The first play lies just before the rose region; the region covers the repeats that are left out.
+
+- **Look:** the stretches between the dashed lines carry the same shape – the same peaks at the same distance from the line. If they look different, it is no skip.
+- **Listen:** **From 5 s before** – the same bit of music plays again (here three times in all). Then **Loop without it**: the music must flow on without a hiccup or a jump in rhythm.
+- **If the join is not clean**, drag the `[` start; **Fit to n turns** then finds the end where the same groove comes round again, to the sample.
+
+#### Checking a thump
+
+![A thump on the demo side: a single deep stroke far below and above the music, gone after about 25 ms](docs/thump-check.png)
+
+A needle knock put into the demo side on purpose, in the close-up (0.4 s of audio across the whole view). A thump is easiest to see in the **waveform**; in the spectrogram it is only a thin line.
+
+- **Look:** one or two tall strokes far beyond the music around them, and the music right after is back at the level it had – over within about 25 ms. A drum hit or a sung "b" or "p" is softer against the music and rings on much longer.
+- **Listen:** **From 5 s before** – a dull knock. If the melody or the words jump ahead at the knock, music is missing (the needle jumped forward): switch on **Leave this part out**; the crossfade hides the jump. If the music is all there, the needle only knocked: keep it, and remove the knock in a restoration tool if it bothers you.
+
+#### How faults are found
+
+**Skips:** after a jump back, the same groove plays again, so the audio repeats almost sample for sample after exactly one or two turns of the record, including its crackle and hiss. Music that repeats itself never matches that closely, and even a sample-exact loop pressed on a record sits in a different stretch of groove with different surface noise. Vinyl Slicer compares every half second with the 4 s before it, accepts only lags of whole turns at 33⅓, 45 or 78 rpm (±1.5 %), checks each match at the full sample rate and on the treble (where the surface noise lives), then follows the repetition back to the first jump and on to where the needle finally went on. The turn is never exactly constant – wow and an off-centre hole stretch it by up to a millisecond – so the comparison follows that drift. The region covers whole turns, starts before the first jump and ends exactly where the same groove comes round again (found to the sample), so the audio before and after it joins seamlessly.
+
+**Thumps:** a jump forward repeats nothing, but the needle usually knocks as it lands. In the recording that is a single hard stroke in the low end (below 150 Hz), at least 19 dB above the music of the half second before, over within 40 ms, at least 10 dB stronger in the mid (lateral) than in the side (vertical) channel, while the music goes on at its level. Measured on real sides, bass drums and plosives are weaker against their surroundings, ring much longer or spread into the side channel: on a clean 37-minute side nothing was marked, and on a worn album the known needle jump was found with a few more knocks to check. A jump forward without a knock leaves no trace; mark it by hand with `Shift` + drag. Parts that join unrelated audio (thumps, hand marks) use an equal-power crossfade; 10–30 ms usually makes the jump inaudible.
 
 ## Command-line reference
 

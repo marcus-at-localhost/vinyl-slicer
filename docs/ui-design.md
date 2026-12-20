@@ -29,19 +29,21 @@ Preserve the CLI as an independent, supported way to use the same engine.
 ## Layout
 
 - **Toolbar** (stable, 48 px): Open, Demo, transport (jump to the music start, play or
-  pause, position / length), zoom (in, out, fit), the View menu, Undo and Redo (icon
+  pause, position / length), zoom (in, out, fit), Undo and Redo (icon
   buttons; the tooltip names the step they take back or bring again, disabled with
   "Nothing to undo yet"), the inspector toggle and the primary "Save & export" button
-  on the right. Below 1040 logical px the time shows the position only and Fit / View
-  lose their labels (icon with tooltip); below 820 px Open and Demo lose theirs too.
+  on the right. Below 1040 logical px the time shows the position only and Fit
+  loses its label (icon with tooltip); below 820 px Open and Demo lose theirs too.
   Nothing is clipped at the 960 px minimum or at 150 % UI zoom.
 - **Workspace**: overview of the whole side with the visible range, time ruler, flag
   strip, waveform lane and track labels underneath; the track table below, resizable
-  by dragging the divider between them. The lane's standard view is the View menu's
-  **Both** (waveform and spectrogram blended half and half) with the detection
-  overlay on: level curve, groove noise, threshold and pause shading. This is the
-  person's choice of 2026-12-07; "Wave", "Spectrum" and switching the overlay off
-  stay in the View menu.
+  by dragging the divider between them. Right of the overview sit the display
+  controls (since 2026-12-20, replacing the View menu): one slider from "Wave" to
+  "Spectrum" as in iZotope RX (left half fades the spectrogram in, right half the
+  waveform out; clicking a word jumps to that end, double-click = middle) and the
+  "Level" toggle for the overlay of the track splitting. The standard view is the
+  middle (waveform and spectrogram blended) with the overlay on: level curve, groove
+  noise, threshold and pause shading (the person's choice of 2026-12-07).
 - **Inspector** (right, resizable 290-520 px, default 340): the selected track, then
   the groups "Track splitting", "Skip repair", "Titles & Discogs", "Save & export" and, last and closed by
   default, "Updates" (this version, "Check for updates", the daily automatic check,
@@ -187,6 +189,9 @@ these environment variables select other states, without which nothing changes:
   "Undone: …"),
   `focus` (title field focused; egui paints keyboard focus only in a window that has
   the system focus, which a check window never has, so this state pretends it has),
+  `skip` / `thump` (the demo side with a skip and a needle knock put in, found by
+  Find skips and shown in the waveform close-up; the pictures in the README's Skip
+  repair section),
   `faults` (a skip left out and selected, a part only marked; the Skip repair group
   open with the fault's editor),
   `update` (a made-up newer version: the status bar note and the open Updates group
