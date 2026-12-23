@@ -484,11 +484,14 @@ impl SlicerApp {
             );
         }
         match &self.export_result {
-            Some(Ok(m)) => {
-                w::message(ui, Tone::Success, m);
+            Some(Ok((total, folder))) => {
+                // The folder's own name; where it is stands in the tooltip.
+                let name = folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy();
+                w::message(ui, Tone::Success, &format!("{total} tracks saved in {name}")).on_hover_text(folder.display().to_string());
             }
             Some(Err(e)) => {
-                w::problem(ui, e, "");
+                // What ffmpeg or the system said may name files by their full path.
+                w::problem_with(ui, "Export stopped", super::frame::EXPORT_FIX, e);
             }
             None => {}
         }

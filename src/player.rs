@@ -67,9 +67,14 @@ impl Player {
 
     /// The level of what was sent to the output since the last call, per channel (left,
     /// right; 1.0 is full scale), and starts anew.
-    #[allow(dead_code)] // The output meter of the redesign's footer (Task 5).
     pub fn take_peaks(&self) -> [f32; 2] {
         std::mem::take(&mut self.shared.lock().unwrap().peaks)
+    }
+
+    /// As if the output had played this level: tests open no sound device.
+    #[cfg(test)]
+    pub fn put_peaks(&mut self, peaks: [f32; 2]) {
+        self.shared.lock().unwrap().peaks = peaks;
     }
 
     fn ensure_stream(&mut self) -> bool {

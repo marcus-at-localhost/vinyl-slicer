@@ -598,3 +598,141 @@ fn nothing_in_the_bars_overlaps_or_is_cut_off() {
         }
     }
 }
+
+#[test]
+fn a_playback_or_browser_problem_says_what_to_do() {
+    let mut app = demo_app();
+    app.player.error = Some("The stream type is not supported".into());
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(2);
+    let p = w.state().problem.as_ref().unwrap();
+    assert_eq!(p.fix, "Check the sound device, then press Play.");
+    assert_eq!(p.cause, "The stream type is not supported");
+
+    // Not a web address: fails before anything would be opened.
+    w.state_mut().open_link("nowhere");
+    let p = w.state().problem.as_ref().unwrap();
+    assert_eq!(p.what, "Can't open the browser");
+    assert_eq!(p.fix, "Check the default browser, then try again.");
+    assert_eq!(p.cause, "Not a web address: nowhere");
+}
+
+#[test]
+fn a_stopped_export_shows_no_full_path() {
+    let error = "01.mp3: ffmpeg: C:\\Users\\someone\\Music\\Side.mp3: D:/out/01.mp3: Invalid argument";
+    let status = ExportStatus { error: Some(error.into()), finished: true, ext: "mp3".into(), ..Default::default() };
+    let mut app = demo_app();
+    app.export_job = Some(Arc::new(Mutex::new(status)));
+    app.poll_jobs();
+    assert_eq!(app.problem.as_ref().unwrap().cause, error);
+    app.problem = None;
+    app.dialog = Some(Dialog::Export);
+    let mut w = window(app, [1440.0, 1200.0]);
+    w.run_steps(3);
+    assert!(w.query_by_label("Export stopped").is_some());
+    for part in ["someone", "D:/out"] {
+        assert!(w.query_by_label_contains(part).is_none(), "{part}");
+    }
+}
+
+#[test]
+fn a_finished_export_names_the_folder_without_its_path() {
+    let folder = std::env::temp_dir().join("Some Album");
+    let status = ExportStatus { done: 6, total: 6, finished: true, ext: "flac".into(), folder, ..Default::default() };
+    let mut app = demo_app();
+    app.export_job = Some(Arc::new(Mutex::new(status)));
+    app.poll_jobs();
+    app.toast = None;
+    app.dialog = Some(Dialog::Export);
+    let mut w = window(app, [1440.0, 1200.0]);
+    w.run_steps(3);
+    assert!(w.query_by_label_contains("6 tracks saved in Some Album").is_some());
+    assert!(w.query_by_label_contains(&std::env::temp_dir().display().to_string()).is_none());
+}
+
+#[test]
+fn the_old_side_cannot_be_changed_while_another_opens() {
+    let mut app = demo_app();
+    app.selected = Some(2);
+    app.add_fault(20.0, 21.0);
+    app.tool = Some(Tool::Split);
+    app.dialog = Some(Dialog::Save);
+    app.loading = Some(("Side B.flac".into(), Arc::new(Mutex::new(None))));
+    let (cuts, faults) = (app.cuts.len(), app.faults.len());
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(3);
+    assert_eq!(w.state().dialog, None, "nothing is saved from the side that is going away");
+    for name in ["Save", "Save options", "Export…", "Undo", "Redo", "Defaults"] {
+        assert!(disabled(&w, name), "{name}");
+    }
+    w.key_press(egui::Key::Delete);
+    w.key_press(egui::Key::M);
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Z);
+    w.run_steps(3);
+    assert_eq!((w.state().cuts.len(), w.state().faults.len()), (cuts, faults));
+    button(&w, "Cancel").click();
+    w.run_steps(3);
+    for name in ["Save", "Export…", "Undo", "Defaults"] {
+        assert!(!disabled(&w, name), "{name}");
+    }
+}
+
+#[test]
+fn a_clipped_sample_just_before_a_stop_lights_the_clip_light() {
+    let mut w = window(demo_app(), [1440.0, 900.0]);
+    w.run_steps(3);
+    w.state_mut().player.toggle();
+    w.run_steps(2);
+    // Sent to the output after the last frame, then stopped before the next one.
+    w.state_mut().player.put_peaks([1.0, 0.1]);
+    w.state_mut().player.toggle();
+    w.run_steps(2);
+    assert!(w.state().meter.clipped);
+}
+
+#[test]
+fn an_untouched_side_has_no_split_dot() {
+    let mut app = demo_app();
+    // Settings the person chose before this side was opened are no change to it.
+    app.settings.sensitivity += 0.1;
+    open_demo_again(&mut app);
+    assert_eq!(app.tool_dot(Tool::Split), None);
+    app.settings.sensitivity += 0.1;
+    assert_eq!(app.tool_dot(Tool::Split), Some(Dot::Changed));
+}
+
+#[test]
+fn a_missing_or_locked_file_gets_no_advice_to_install_ffmpeg() {
+    let dir = settings_folder("unreadable");
+    let check = |path: &std::path::Path| {
+        let error = audio::load_with(path, |_| panic!("ffmpeg cannot help with a file that cannot be read")).err().unwrap();
+        let mut app = demo_app();
+        fail_to_open(&mut app, error);
+        let p = app.problem.as_ref().unwrap();
+        assert_eq!(p.fix, "Check that the file is there and not in use, then try again.");
+        assert!(p.cause.starts_with("Can't read the file: "), "{}", p.cause);
+    };
+    check(&dir.join("gone.flac"));
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let path = dir.join("held.flac");
+        std::fs::write(&path, [0u8; 64]).unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        check(&path);
+        drop(held);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn another_side_closes_the_dialogs_and_ends_the_problems_of_the_one_before() {
+    for about in [About::Export, About::CutList, About::Names] {
+        let mut app = demo_app();
+        app.report(about, "Failed", "Try again.");
+        app.dialog = Some(Dialog::Export);
+        open_demo_again(&mut app);
+        assert!(app.problem.is_none(), "{about:?}");
+        assert_eq!(app.dialog, None);
+    }
+}

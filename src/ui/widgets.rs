@@ -911,7 +911,7 @@ pub fn problem(ui: &mut Ui, what: &str, fix: &str) {
 }
 
 /// A problem whose tooltip holds the `cause` as the system told it.
-fn problem_with(ui: &mut Ui, what: &str, fix: &str, cause: &str) {
+pub fn problem_with(ui: &mut Ui, what: &str, fix: &str, cause: &str) {
     let explained = |r: Response| {
         if !cause.is_empty() {
             r.on_hover_text(RichText::new(cause).font(theme::small()));

@@ -106,18 +106,6 @@ impl<T: Clone + PartialEq> History<T> {
         self.cursor + 1 < self.states.len()
     }
 
-    /// The step Undo will take back (for the tooltip).
-    #[cfg(test)]
-    pub fn undo_label(&self) -> Option<&str> {
-        self.cursor.checked_sub(1).map(|_| self.states[self.cursor].label.as_str()).filter(|l| !l.is_empty())
-    }
-
-    /// The step Redo will bring back (for the tooltip).
-    #[cfg(test)]
-    pub fn redo_label(&self) -> Option<&str> {
-        self.states.get(self.cursor + 1).map(|e| e.label.as_str()).filter(|l| !l.is_empty())
-    }
-
     #[cfg(test)]
     fn len(&self) -> usize {
         self.states.len()
@@ -145,7 +133,7 @@ mod tests {
         assert!(!h.commit(vec![1, 2], "nothing moved"));
         assert!(!h.can_undo());
         assert!(h.commit(vec![1, 3], "moved"));
-        assert_eq!(h.undo_label(), Some("moved"));
+        assert_eq!(h.undo(), Some((&vec![1, 2], "moved")));
     }
 
     #[test]
@@ -157,7 +145,6 @@ mod tests {
         assert_eq!(h.undo(), Some((&1, "two")));
         assert_eq!(h.undo(), Some((&0, "one")));
         assert!(!h.can_undo());
-        assert_eq!(h.redo_label(), Some("one"));
         assert_eq!(h.redo(), Some((&1, "one")));
         assert_eq!(h.redo(), Some((&2, "two")));
         assert!(!h.can_redo());
@@ -174,9 +161,7 @@ mod tests {
         assert!(!h.can_redo());
         assert_eq!(h.undo(), Some((&1, "three")));
         assert_eq!(h.redo(), Some((&3, "three")));
-        assert_eq!(h.undo_label(), Some("three"));
         assert_eq!(h.undo(), Some((&1, "three")));
-        assert_eq!(h.undo_label(), Some("one"));
     }
 
     #[test]

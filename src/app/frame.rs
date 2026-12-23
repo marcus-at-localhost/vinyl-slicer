@@ -6,7 +6,6 @@
 use eframe::egui::{self, Align, Layout, Margin, Rect, Ui, UiBuilder, Vec2};
 
 use super::{SlicerApp, fmt_time};
-use crate::detect::Settings;
 use crate::ui::icons;
 use crate::ui::theme::{self, metric, space};
 use crate::ui::widgets::{self as w, Kind};
@@ -17,6 +16,7 @@ const TOAST_S: f64 = 3.5;
 /// The longest toast, in characters.
 pub(super) const TOAST_CHARS: usize = 40;
 const NO_OUTPUT: &str = "No sound output found";
+pub(super) const EXPORT_FIX: &str = "Check the target folder and free space, then export again.";
 /// The lower end of the output meter.
 const METER_FLOOR_DB: f32 = -48.0;
 /// How fast the meter falls.
@@ -63,13 +63,15 @@ pub(super) enum Dialog {
 pub(super) struct Meter {
     /// Left and right in dB, falling after a peak.
     pub db: [f32; 2],
+    /// It played in the last frame: what was sent since is still to be read.
+    pub live: bool,
     /// Full scale was reached; stays until clicked.
     pub clipped: bool,
 }
 
 impl Default for Meter {
     fn default() -> Self {
-        Self { db: [METER_FLOOR_DB; 2], clipped: false }
+        Self { db: [METER_FLOOR_DB; 2], live: false, clipped: false }
     }
 }
 
@@ -146,7 +148,7 @@ impl SlicerApp {
             if e == NO_OUTPUT {
                 self.report(About::Output, e, "Connect a device, then press Play.");
             } else {
-                self.report(About::Playback, "Can't play the side", e);
+                self.report(About::Playback, "Can't play the side", "Check the sound device, then press Play.").cause = e;
             }
         } else if self.player.is_playing() {
             self.solved(About::Output);
@@ -203,10 +205,13 @@ impl SlicerApp {
         ui.allocate_rect(bar, egui::Sense::hover());
         let has = self.audio.is_some();
         let closed = (!has).then_some("Open a side first");
+        // What changes or saves the side rests while another one is opening.
+        let opening = self.loading.is_some().then_some("A side is opening");
+        let held = closed.or(opening);
 
         let mut right = ui.new_child(UiBuilder::new().id_salt("top_right").max_rect(bar).layout(Layout::right_to_left(Align::Center)));
         right.spacing_mut().item_spacing.x = space::XS;
-        let (save, options) = w::save_button(&mut right, "Save", "Save cut lists and titles", "Save options", closed);
+        let (save, options) = w::save_button(&mut right, "Save", "Save cut lists and titles", "Save options", held);
         if save.clicked() || options.clicked() {
             self.dialog = Some(Dialog::Save);
         }
@@ -226,15 +231,15 @@ impl SlicerApp {
             }
             None => "Export one file per track".to_string(),
         };
-        if w::button(&mut right, Kind::Secondary, "Export…", &tip, closed).clicked() {
+        if w::button(&mut right, Kind::Secondary, "Export…", &tip, held).clicked() {
             self.dialog = Some(Dialog::Export);
         }
         right.add_space(space::L);
-        let why = if !has { Some("Open a side first") } else { (!self.history.can_redo()).then_some("Nothing to redo") };
+        let why = held.or((!self.history.can_redo()).then_some("Nothing to redo"));
         if w::icon_button(&mut right, icons::REDO_STEP, "Redo", "Redo (Ctrl+Y)", why).clicked() {
             self.redo();
         }
-        let why = if !has { Some("Open a side first") } else { (!self.history.can_undo()).then_some("Nothing to undo") };
+        let why = held.or((!self.history.can_undo()).then_some("Nothing to undo"));
         if w::icon_button(&mut right, icons::UNDO, "Undo", "Undo (Ctrl+Z)", why).clicked() {
             self.undo();
         }
@@ -284,7 +289,7 @@ impl SlicerApp {
                 if self.cuts.len() + 1 < self.settings.track_count as usize {
                     return Some(Dot::Bad);
                 }
-                self.edited || self.settings != Settings::default()
+                self.edited || self.settings != self.opened_settings
             }
             Tool::Repair => self.faults.iter().any(|f| f.remove),
             Tool::Titles => self.discogs.is_some(),
@@ -337,6 +342,9 @@ impl SlicerApp {
                     let body = Margin { left: metric::PANEL_X as i8, right: metric::PANEL_X as i8, top: space::XS as i8, bottom: space::L as i8 };
                     egui::Frame::new().inner_margin(body).show(ui, |ui| {
                         ui.set_width(metric::PANEL_W - 2.0 * metric::PANEL_X);
+                        if self.loading.is_some() {
+                            ui.disable();
+                        }
                         ui.push_id(tool, |ui| self.panel_body(ui, tool));
                     });
                 });

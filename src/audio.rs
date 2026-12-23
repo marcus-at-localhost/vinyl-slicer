@@ -1,6 +1,7 @@
 //! Decoding audio files and building the demo side.
 
 use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -45,6 +46,8 @@ pub fn load(path: &Path) -> Result<AudioData, String> {
 
 /// `load` with the ffmpeg decoder given, so that tests do not look for one.
 pub fn load_with(path: &Path, ffmpeg: impl FnOnce(&Path) -> Result<(u32, usize, Vec<f32>), String>) -> Result<AudioData, String> {
+    // No decoder helps with a file that cannot be read (gone, held by another program).
+    File::open(path).and_then(|mut f| f.read(&mut [0])).map_err(|e| format!("Can't read the file: {e}"))?;
     match load_native(path) {
         Ok(a) => Ok(a),
         Err(native) => match ffmpeg(path) {

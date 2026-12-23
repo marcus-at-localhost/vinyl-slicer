@@ -197,7 +197,7 @@ impl SlicerApp {
     /// Opens a web address in the browser; a failure is a problem.
     pub(super) fn open_link(&mut self, url: &str) {
         if let Err(e) = update::open_in_browser(url) {
-            self.report(About::Browser, "Can't open the browser", e);
+            self.report(About::Browser, "Can't open the browser", "Check the default browser, then try again.").cause = e;
         }
     }
 

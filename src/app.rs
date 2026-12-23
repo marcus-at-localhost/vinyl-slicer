@@ -303,6 +303,8 @@ pub struct SlicerApp {
     spectro_mix: f32,
     settings: Settings,
     applied: Settings,
+    /// The settings when the side was opened: what differs was changed for it.
+    opened_settings: Settings,
     threshold_db: f32,
     side_start: f64,
     side_end: f64,
@@ -365,7 +367,8 @@ pub struct SlicerApp {
     /// Settings were changed after hand edits; detection waits for "Split again".
     settings_pending: bool,
     cutlist_result: Option<Result<String, String>>,
-    export_result: Option<Result<String, String>>,
+    /// The last export: how many tracks went to which folder, or why it stopped.
+    export_result: Option<Result<(usize, PathBuf), String>>,
     /// Give the Split panel's title field keyboard focus once (screenshot review).
     focus_title_once: bool,
     /// Screenshot review only: egui paints keyboard focus only in a window that has the
@@ -456,6 +459,7 @@ impl SlicerApp {
             spectro_mix: 0.5,
             settings: Settings::default(),
             applied: Settings::default(),
+            opened_settings: Settings::default(),
             threshold_db: -60.0,
             side_start: 0.0,
             side_end: 0.0,
@@ -612,7 +616,7 @@ impl SlicerApp {
         if has("results") {
             self.dialog = Some(frame::Dialog::Export);
             self.cutlist_result = Some(Err("Demo.cue: access denied".into()));
-            self.export_result = Some(Ok("5 tracks saved in D:\\Music\\Demo".into()));
+            self.export_result = Some(Ok((5, PathBuf::from("Music").join("Demo"))));
         }
         if has("focus") {
             self.focus_title_once = true;
@@ -701,13 +705,21 @@ impl SlicerApp {
             None if unknown => "This format needs ffmpeg. Install ffmpeg, then open the side again.".to_string(),
             None => error.to_string(),
         };
-        let cause = if fix == error { "" } else { error };
+        let (fix, cause) = match error.strip_prefix("Can't read the file") {
+            Some(_) => ("Check that the file is there and not in use, then try again.".to_string(), error),
+            None if fix == error => (fix, ""),
+            None => (fix, error),
+        };
         self.report(About::Open, format!("Can't open {name}"), fix).cause = cause.into();
     }
 
     fn set_loaded(&mut self, l: Loaded) {
-        // Another side ends what was about the one before.
-        self.problem.take_if(|p| matches!(p.about, About::Open | About::Time | About::Repeat { .. }));
+        // Another side ends what was about the one before: its dialogs and problems.
+        self.dialog = None;
+        self.problem.take_if(|p| {
+            matches!(p.about, About::Open | About::Time | About::Repeat { .. } | About::Export | About::CutList | About::Names)
+        });
+        self.opened_settings = self.settings.clone();
         self.meter = Default::default();
         let a = Arc::new(l.audio);
         self.player.set_audio(a.samples.clone(), a.channels, a.rate);
@@ -783,13 +795,12 @@ impl SlicerApp {
         if let Some((true, err, total, folder, ext)) = finished {
             self.export_job = None;
             let result = match &err {
-                Some(e) => Err(format!("Export stopped: {e}")),
-                None => Ok(format!("{total} tracks saved in {}", folder.display())),
+                Some(e) => Err(e.clone()),
+                None => Ok((total, folder)),
             };
             match err {
                 Some(e) => {
-                    let fix = "Check the target folder and free space, then export again.";
-                    self.report(About::Export, "Export stopped", fix).cause = e;
+                    self.report(About::Export, "Export stopped", frame::EXPORT_FIX).cause = e;
                 }
                 None => {
                     self.solved(About::Export);
@@ -1430,6 +1441,9 @@ impl SlicerApp {
                 i.modifiers.ctrl && (i.key_pressed(egui::Key::Y) || (z && i.modifiers.shift)),
             )
         });
+        // Nothing edits a side while another one is opening.
+        let open = self.loading.is_none();
+        let (undo, redo, del, m) = (undo && open, redo && open, del && open, m && open);
         if undo {
             self.undo();
         }
@@ -1518,11 +1532,18 @@ impl SlicerApp {
         self.poll_faults();
         self.sync_detection();
         self.handle_input(&ctx);
-        // The meter reads while playing and then falls until it rests.
+        // The meter reads while playing, once more after a stop (for what was sent since)
+        // and then falls until it rests.
         let playing = self.player.is_playing();
-        if playing || self.meter.moving() {
-            let peaks = if playing { self.player.take_peaks() } else { [0.0; 2] };
+        let unread = playing || self.meter.live;
+        if unread || self.meter.moving() {
+            let peaks = if unread { self.player.take_peaks() } else { [0.0; 2] };
             self.meter.read(peaks, ctx.input(|i| i.stable_dt).min(0.1));
+        }
+        self.meter.live = playing;
+        // Nothing is saved from a side that is about to be replaced.
+        if self.loading.is_some() && matches!(self.dialog, Some(frame::Dialog::Export | frame::Dialog::Save)) {
+            self.dialog = None;
         }
 
         self.top_bar(ui);
@@ -1538,7 +1559,12 @@ impl SlicerApp {
                     .resizable(false)
                     .exact_size(if low { metric::TABLE_H_LOW } else { metric::TABLE_H })
                     .frame(theme::chrome(margin))
-                    .show(ui, |ui| self.track_table(ui));
+                    .show(ui, |ui| {
+                        if self.loading.is_some() {
+                            ui.disable();
+                        }
+                        self.track_table(ui)
+                    });
             }
             // What is left is the waveform (or the empty start); the toast floats over it.
             let lane = ui.available_rect_before_wrap();
@@ -1553,7 +1579,7 @@ impl SlicerApp {
         self.drop_overlay(&ctx);
         self.route_links(&ctx);
 
-        if self.player.is_playing() || self.meter.moving() || self.loading.is_some() || self.export_job.is_some() || self.discogs_job.is_some() || self.updates.job.is_some() || self.fault_job.is_some() {
+        if self.player.is_playing() || self.meter.live || self.meter.moving() || self.loading.is_some() || self.export_job.is_some() || self.discogs_job.is_some() || self.updates.job.is_some() || self.fault_job.is_some() {
             ctx.request_repaint();
         }
         self.screenshot_step(&ctx);
@@ -1707,14 +1733,12 @@ mod tests {
         app.record_drag("Start flag of track 03 moved");
         assert_eq!(app.slices()[2].0, before + 1.0);
         assert!(app.history.can_undo() && !app.history.can_redo());
-        assert_eq!(app.history.undo_label(), Some("Start flag of track 03 moved"));
 
         app.undo();
         assert_eq!(app.slices()[2].0, before, "the flag is where it was");
         assert!(!app.edited, "nothing is edited any more");
         assert_eq!(app.toast.as_ref().unwrap().text, "Undone: Start flag of track 03 moved");
         assert!(!app.history.can_undo() && app.history.can_redo());
-        assert_eq!(app.history.redo_label(), Some("Start flag of track 03 moved"));
 
         app.redo();
         assert_eq!(app.slices()[2].0, before + 1.0);
@@ -1738,8 +1762,8 @@ mod tests {
         let i = app.selected.unwrap();
         app.join_with_previous(i);
         assert_eq!(app.cuts.len(), n);
-        assert_eq!(app.history.undo_label(), Some(format!("Tracks {:02} and {:02} joined", i, i + 1).as_str()));
         app.undo();
+        assert_eq!(app.toast.as_ref().unwrap().text, format!("Undone: Tracks {:02} and {:02} joined", i, i + 1));
         assert_eq!(app.cuts.len(), n + 1);
     }
 

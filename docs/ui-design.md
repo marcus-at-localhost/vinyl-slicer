@@ -67,14 +67,14 @@ Preserve the CLI as an independent, supported way to use the same engine.
   (the end one row lower than the start). The overview shows faults as marks along its bottom.
 - A track start is a pennant pointing right, a track end a pennant pointing left: they
   differ by shape and direction, not by colour alone. The selected track's flags and
-  the hovered flag show their time; the inspector shows the prominent times of the
+  the hovered flag show their time; the Split panel shows the prominent times of the
   selected track. Not every analysis annotation is drawn over the waveform by default.
 - Type scale (`theme::title` / `heading` / `body` / `small`): Inter, 15 and 13 SemiBold,
   13 and 12 Regular; times and numbers use the same faces, whose digits are tabular.
   Text is never shrunk to make it fit; a narrow column drops secondary detail
   (the track table drops the length column, then the bracketed percentage).
 - Spacing scale (`theme::space`): 4, 8, 12, 16, 24, 32. Control height 28 px, table rows
-  28 px (`theme::metric`); labels in the inspector use a 112 px label column.
+  28 px (`theme::metric`); labels in the panels use an 88 px label column.
 - New raw colors, font sizes or one-off button styles need a design reason and an
   entry in `theme.rs`.
 
