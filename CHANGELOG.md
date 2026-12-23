@@ -30,7 +30,9 @@ not for developers.
   other tracks keep their full picture. Lines and labels stay readable on the
   spectrum. Flags carry the track number; the titles below the waveform and the
   frequency labels are gone. The level curve, threshold and groove noise show only
-  while Split is open.
+  while Split is open. The colored shading of pauses is gone; unclear starts
+  are marked in the track table.
+- A start that you move or type now counts as set by hand.
 - A new look: neutral dark grays with a sky blue accent, the Inter font with
   digits of equal width, and new icons.
 - Buttons, checkboxes and choices look and work alike. Buttons show text or an

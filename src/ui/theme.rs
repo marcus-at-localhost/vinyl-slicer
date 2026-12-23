@@ -12,6 +12,8 @@ use eframe::egui::{
 pub mod color {
     use eframe::egui::Color32;
 
+    /// Nothing painted: the empty pixels of the spectrogram.
+    pub const CLEAR: Color32 = Color32::TRANSPARENT;
     /// Behind the waveform.
     pub const CANVAS: Color32 = Color32::from_rgb(0x12, 0x12, 0x13);
     /// Bars, panels, strip.

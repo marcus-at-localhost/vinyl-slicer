@@ -20,7 +20,7 @@ use crate::ui::widgets::pointer_tip;
 const OVERVIEW_H: f32 = 34.0;
 const RULER_H: f32 = 18.0;
 const FLAG_STRIP_H: f32 = 22.0;
-/// Grab width of a flag, independent of its drawn size.
+/// The least grab width of a flag; a wider one is grabbed over all of it.
 const FLAG_W: f32 = 62.0;
 /// Grab distance around a boundary line.
 const LINE_GRAB: f32 = 6.0;
@@ -41,7 +41,68 @@ const TAG_PAD: Vec2 = Vec2::new(5.0, 2.0);
 const PENNANT_PAD: f32 = 8.0;
 const PENNANT_TIP: f32 = 5.0;
 
+/// A boundary flag as it is painted, and where the pointer takes it.
+struct Flag {
+    handle: Handle,
+    /// The pennant with its point, over the height of the flag strip.
+    rect: Rect,
+    /// The track number, with the time where it has one; a flag can be bare.
+    text: Option<Arc<Galley>>,
+}
+
 impl SlicerApp {
+    /// The flags in view, the one on top last: what is painted and what is grabbed.
+    /// `hot` is the hovered or dragged flag.
+    fn flag_layout(&self, painter: &Painter, strip: Rect, hot: Option<Handle>) -> Vec<Flag> {
+        let x_of = |t: f64| strip.left() + ((t - self.view_start) / self.view_len) as f32 * strip.width();
+        let text = |s: String| painter.layout_no_wrap(s, theme::small(), color::CANVAS);
+        let width = |g: &Option<Arc<Galley>>| g.as_ref().map_or(0.0, |g| g.size().x) + PENNANT_PAD + PENNANT_TIP;
+        let mut flags = Vec::new();
+        for (i, (s, e)) in self.slices().into_iter().enumerate() {
+            let room = x_of(e) - x_of(s);
+            let selected = self.selected == Some(i);
+            let number = Some(text(format!("{:02}", i + 1)));
+            let timed = |t: f64| Some(text(format!("{:02}  {}", i + 1, fmt_time(t))));
+            // A track too narrow for both numbers gives up the end's first, then the start's.
+            let start_numbered = room >= width(&number) + width(&None);
+            let end_numbered = room >= 2.0 * width(&number);
+            // The selected track shows its times only when both fit inside it.
+            let both_timed = selected && room >= width(&timed(s)) + width(&timed(e));
+            for (handle, t, numbered) in [(Handle::Start(i), s, start_numbered), (Handle::End(i), e, end_numbered)] {
+                let x = x_of(t);
+                if !(strip.left() - 0.5..=strip.right() + 0.5).contains(&x) {
+                    continue;
+                }
+                let start = matches!(handle, Handle::Start(_));
+                let space = if start { strip.right() - x } else { x - strip.left() };
+                let long = if hot == Some(handle) || both_timed { timed(t) } else { None };
+                let shown = match long {
+                    // A time that would be cut off at the edge is left out.
+                    Some(g) if g.size().x + PENNANT_PAD + PENNANT_TIP <= space => Some(g),
+                    _ if numbered || selected || hot == Some(handle) => number.clone(),
+                    _ => None,
+                };
+                let w = width(&shown);
+                let left = if start { x } else { x - w };
+                let rect = Rect::from_min_size(Pos2::new(left, strip.top()), Vec2::new(w, strip.height()));
+                flags.push(Flag { handle, rect, text: shown });
+            }
+        }
+        flags.sort_by_key(|f| {
+            let (Handle::Start(i) | Handle::End(i)) = f.handle;
+            (self.selected == Some(i)) as u8 * 2 + (hot == Some(f.handle)) as u8
+        });
+        flags
+    }
+
+    /// The flag being dragged, else the one the pointer was on in the last frame.
+    fn hot_flag(&self) -> Option<Handle> {
+        match self.drag {
+            Some(Drag::Handle(h)) => Some(h),
+            _ => self.hovered_flag,
+        }
+    }
+
     pub(super) fn wave_area(&mut self, ui: &mut Ui) {
         let full = ui.available_rect_before_wrap();
         ui.allocate_rect(full, Sense::hover());
@@ -71,26 +132,31 @@ impl SlicerApp {
         let handles: Vec<(Handle, f64)> = slices.iter().enumerate().flat_map(|(i, r)| [(Handle::Start(i), r.0), (Handle::End(i), r.1)]).collect();
         // Start flags hang right of their line, end flags left, so close markers can
         // each be grabbed by their own flag.
-        let flag_rect = |h: Handle, t: f64| -> Rect {
-            let x = x_of(t);
-            match h {
-                Handle::Start(_) => Rect::from_min_size(Pos2::new(x, flags.top()), Vec2::new(FLAG_W, FLAG_STRIP_H)),
-                Handle::End(_) => Rect::from_min_size(Pos2::new(x - FLAG_W, flags.top()), Vec2::new(FLAG_W, FLAG_STRIP_H)),
-            }
+        let layout = self.flag_layout(&painter, flags, self.hot_flag());
+        // The flag seen under the pointer, else one whose grab area reaches it; of two,
+        // the one on top.
+        let flag_at = |p: Pos2| -> Option<Handle> {
+            let grab = |f: &Flag| {
+                let more = (FLAG_W - f.rect.width()).max(0.0);
+                let mut r = f.rect;
+                match f.handle {
+                    Handle::Start(_) => r.max.x += more,
+                    Handle::End(_) => r.min.x -= more,
+                }
+                r.expand(2.0)
+            };
+            let seen = layout.iter().rev().find(|f| f.rect.contains(p));
+            seen.or_else(|| layout.iter().rev().find(|f| grab(f).contains(p))).map(|f| f.handle)
         };
         let near = |p: Pos2| -> Option<Handle> {
-            if let Some((h, _)) = handles.iter().rev().find(|(h, t)| flag_rect(*h, *t).expand(2.0).contains(p)) {
-                return Some(*h);
-            }
-            if p.y > lane.bottom() {
-                return None;
-            }
-            handles
-                .iter()
-                .map(|(h, t)| (*h, (x_of(*t) - p.x).abs()))
-                .filter(|(_, d)| *d <= LINE_GRAB)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(h, _)| h)
+            flag_at(p).or_else(|| {
+                handles
+                    .iter()
+                    .map(|(h, t)| (*h, (x_of(*t) - p.x).abs()))
+                    .filter(|(_, d)| *d <= LINE_GRAB)
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(h, _)| h)
+            })
         };
         let fault_x: Vec<(f64, f64)> = self.faults.iter().map(|f| (f.start, f.end)).collect();
         // A fault bracket is grabbed inside the lane; the nearest one wins.
@@ -216,7 +282,8 @@ impl SlicerApp {
             self.drag = None;
         }
         if resp.double_clicked() {
-            if let Some(p) = resp.interact_pointer_pos() {
+            // Not on a flag: there it would split the track beside its own cut.
+            if let Some(p) = resp.interact_pointer_pos().filter(|p| flag_at(*p).is_none()) {
                 self.add_cut(t_of(p.x));
                 if let Some(i) = self.selected {
                     self.scroll_table_to = Some(i);
@@ -274,6 +341,7 @@ impl SlicerApp {
             }
         }
 
+        self.hovered_flag = hover;
         self.draw_timeline(ui, &painter, ruler, flags, lane, hover, hover_bracket);
         // Time under the pointer.
         if let Some(p) = resp.hover_pos().filter(|p| lane.contains(*p)) {
@@ -346,21 +414,16 @@ impl SlicerApp {
             self.draw_level(painter, lane, t0, t1, &mut tags);
         }
 
-        // Boundary lines, the selected track's on top.
-        let mut handles: Vec<(Handle, f64)> =
-            slices.iter().enumerate().flat_map(|(i, r)| [(Handle::Start(i), r.0), (Handle::End(i), r.1)]).collect();
-        let index = |h: Handle| match h {
-            Handle::Start(i) | Handle::End(i) => i,
-        };
-        handles.sort_by_key(|(h, _)| (self.selected == Some(index(*h))) as u8 * 2 + (hover == Some(*h)) as u8);
-        handles.retain(|(_, t)| in_view(x_of(*t)));
+        // Boundary lines, in the order of their flags: the selected track's on top.
+        let flag_row = self.flag_layout(painter, flags, self.hot_flag());
         let hot = |h: Handle| hover == Some(h) || matches!(self.drag, Some(Drag::Handle(d)) if d == h);
-        let flag_color = |h: Handle| if self.selected == Some(index(h)) { color::FOCUS } else { color::LABEL };
-        for &(h, t) in &handles {
-            let x = x_of(t);
-            let width = if self.selected == Some(index(h)) || hot(h) { 2.0 } else { 1.0 };
+        let selected_flag = |h: Handle| matches!(h, Handle::Start(i) | Handle::End(i) if self.selected == Some(i));
+        let flag_color = |h: Handle| if selected_flag(h) { color::FOCUS } else { color::LABEL };
+        for f in &flag_row {
+            let x = if matches!(f.handle, Handle::Start(_)) { f.rect.left() } else { f.rect.right() };
+            let width = if selected_flag(f.handle) || hot(f.handle) { 2.0 } else { 1.0 };
             let points = [Pos2::new(x, flags.top() + 3.0), Pos2::new(x, lane.bottom())];
-            outlined_line(painter, points, Stroke::new(width, flag_color(h)));
+            outlined_line(painter, points, Stroke::new(width, flag_color(f.handle)));
         }
 
         // The frames of the selection, over the lines that share their sides.
@@ -379,21 +442,8 @@ impl SlicerApp {
             selection_frame(painter, r);
         }
 
-        // Flags with the track number; the selected track's and the hovered one with their
-        // time. A track too narrow for both of its flags keeps the numbers only.
-        for &(h, t) in &handles {
-            let (i, start) = match h {
-                Handle::Start(i) => (i, true),
-                Handle::End(i) => (i, false),
-            };
-            let timed = format!("{:02}  {}", i + 1, fmt_time(t));
-            let room = slices.get(i).map_or(0.0, |(s, e)| x_of(*e) - x_of(*s));
-            let fits = || {
-                let w = painter.layout_no_wrap(timed.clone(), theme::small(), color::CANVAS).size().x;
-                room >= 2.0 * (w + PENNANT_PAD + PENNANT_TIP)
-            };
-            let text = if hot(h) || self.selected == Some(i) && fits() { timed } else { format!("{:02}", i + 1) };
-            pennant(painter, x_of(t), flags, start, flag_color(h), text, hot(h));
+        for f in flag_row {
+            pennant(painter, &f, flag_color(f.handle), hot(f.handle));
         }
 
         self.draw_brackets(painter, lane, &x_of, hover_bracket, &mut tags);
@@ -538,8 +588,7 @@ impl SlicerApp {
         }
         let cols = rect.width().max(1.0) as usize;
         let rows = rect.height().max(1.0) as usize;
-        // The default color is transparent.
-        let mut pixels: Vec<Color32> = vec![Default::default(); cols * rows];
+        let mut pixels = vec![color::CLEAR; cols * rows];
         for px in 0..cols {
             let ta = t0 + (t1 - t0) * px as f64 / cols as f64;
             let tb = t0 + (t1 - t0) * (px + 1) as f64 / cols as f64;
@@ -752,12 +801,13 @@ impl Tag {
 }
 
 /// A boundary flag in the flag strip: a pennant attached to the boundary line,
-/// pointing right (into the track) for a start and left for an end, with `text` in it.
-fn pennant(painter: &Painter, x: f32, strip: Rect, start: bool, col: Color32, text: String, hot: bool) {
-    let (y0, y1) = (strip.top() + 3.0, strip.bottom() - 3.0);
+/// pointing right (into the track) for a start and left for an end.
+fn pennant(painter: &Painter, flag: &Flag, col: Color32, hot: bool) {
+    let (y0, y1) = (flag.rect.top() + 3.0, flag.rect.bottom() - 3.0);
     let ym = (y0 + y1) / 2.0;
-    let galley = painter.layout_no_wrap(text, theme::small(), color::CANVAS);
-    let body = galley.size().x + PENNANT_PAD;
+    let body = flag.rect.width() - PENNANT_TIP;
+    let start = matches!(flag.handle, Handle::Start(_));
+    let x = if start { flag.rect.left() } else { flag.rect.right() };
     let tip = PENNANT_TIP;
     let pts = if start {
         vec![Pos2::new(x, y0), Pos2::new(x + body, y0), Pos2::new(x + body + tip, ym), Pos2::new(x + body, y1), Pos2::new(x, y1)]
@@ -766,8 +816,10 @@ fn pennant(painter: &Painter, x: f32, strip: Rect, start: bool, col: Color32, te
     };
     let stroke = if hot { Stroke::new(1.5, color::TEXT) } else { Stroke::NONE };
     painter.add(Shape::convex_polygon(pts, col, stroke));
-    let left = if start { x } else { x - body } + PENNANT_PAD / 2.0;
-    painter.galley(Pos2::new(left, ym - galley.size().y / 2.0), galley, color::CANVAS);
+    if let Some(g) = &flag.text {
+        let left = if start { x } else { x - body } + PENNANT_PAD / 2.0;
+        painter.galley(Pos2::new(left, ym - g.size().y / 2.0), g.clone(), color::CANVAS);
+    }
 }
 
 #[cfg(test)]

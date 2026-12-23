@@ -74,8 +74,10 @@ Preserve the CLI as an independent, supported way to use the same engine.
   (the end one row lower than the start). The overview shows faults as marks along its bottom.
 - A track start is a pennant pointing right, a track end a pennant pointing left, each
   with the track number: they differ by direction. The selected track's flags (when
-  the track is wide enough for both) and the hovered flag also show their time. A start
-  set by hand says so in its tooltip.
+  the track is wide enough for both) and the hovered flag also show their time, but not
+  one that would be cut off at the edge. On a narrow track the end flag loses its
+  number first, then the start flag; the selected track keeps them. A start moved by
+  dragging or typing counts as set by hand (`Cut::manual`), and its tooltip says so.
 - Type scale (`theme::title` / `heading` / `body` / `small`): Inter, 15 and 13 SemiBold,
   13 and 12 Regular; times and numbers use the same faces, whose digits are tabular.
   Text is never shrunk to make it fit; a narrow column drops secondary detail
@@ -129,8 +131,9 @@ Preserve the CLI as an independent, supported way to use the same engine.
   step. Undo / redo also restores the detection settings of that state, so nothing
   detects again on its own afterwards. Esc during a drag puts the flag back.
   A toast says "Undone: …" / "Redone: …" with the step's name.
-- Flags have a 62 px grab area and boundary lines a 6 px one, independent of their
-  drawn size. Fault brackets are grabbed inside the lane within 7 px and win over a track
+- Flags are grabbed over all they show and at least 62 px, boundary lines 6 px to
+  each side. Where two overlap, what is seen under the pointer comes first, then the
+  one on top (selected, then hovered). A double-click on a flag does not split. Fault brackets are grabbed inside the lane within 7 px and win over a track
   line there; Shift+drag in the lane marks a new fault (crosshair cursor, its length shown
   while dragging). A click on a fault selects it, opens Repair and puts the playhead 5 s
   before it; a click elsewhere clears the fault selection, Esc too. A click on a flag or

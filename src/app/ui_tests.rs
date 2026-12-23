@@ -1103,3 +1103,242 @@ fn a_selected_fault_is_framed_and_a_left_out_one_hatched() {
     w.run_steps(2);
     assert!(!hatched(&w));
 }
+
+// ------------------------------------------------------------------ flags: widths and hits
+
+/// Where the text `text` is painted in the flag strip.
+fn flag_text(w: &Side, text: &str) -> egui::Rect {
+    let found = painted(w).into_iter().find(|(t, _)| t == text);
+    found.unwrap_or_else(|| panic!("no {text:?} in {:?}", painted(w))).1
+}
+
+/// The far end of the time in the selected start (`end`: end) flag of track `i`, which
+/// is farther from its line than the 62 points every flag can be grabbed at.
+fn far_end(w: &Side, i: usize, end: bool) -> egui::Pos2 {
+    let (s, e) = w.state().slices()[i];
+    let t = if end { e } else { s };
+    let r = flag_text(w, &format!("{:02}  {}", i + 1, super::fmt_time(t)));
+    let p = egui::pos2(if end { r.left() + 0.5 } else { r.right() - 0.5 }, r.center().y);
+    assert!((p.x - at(w, t, true).x).abs() > 64.0, "{p:?}");
+    p
+}
+
+fn side_with_selected(i: usize) -> Side {
+    let mut w = side();
+    w.state_mut().selected = Some(i);
+    w.run_steps(2);
+    w
+}
+
+#[test]
+fn a_selected_flag_is_grabbed_over_its_whole_width() {
+    for end in [false, true] {
+        let mut w = side_with_selected(2);
+        let before = w.state().slices()[2];
+        let from = far_end(&w, 2, end);
+        let to = from + egui::vec2(if end { -10.0 } else { 10.0 }, 0.0);
+        let view = w.state().view_start;
+        drag(&mut w, from, to);
+        release(&mut w, to);
+        let after = w.state().slices()[2];
+        assert_eq!(w.state().view_start, view, "no pan");
+        let (moved, kept) = if end { ((before.1, after.1), (before.0, after.0)) } else { ((before.0, after.0), (before.1, after.1)) };
+        assert_eq!(kept.0, kept.1, "end: {end}");
+        assert!((at(&w, moved.1, true).x - to.x).abs() < 1.0, "{before:?} -> {after:?}");
+    }
+}
+
+#[test]
+fn a_double_click_on_a_flag_adds_no_cut() {
+    for end in [false, true] {
+        let mut w = side_with_selected(2);
+        let cuts = w.state().cuts.len();
+        let p = far_end(&w, 2, end);
+        click(&mut w, p, egui::PointerButton::Primary);
+        press_release(&mut w, p, egui::PointerButton::Primary);
+        w.run_steps(3);
+        assert_eq!(w.state().cuts.len(), cuts, "end: {end}");
+    }
+}
+
+#[test]
+fn a_right_click_at_the_far_end_of_a_start_flag_joins() {
+    let mut w = side_with_selected(2);
+    let cuts = w.state().cuts.len();
+    let p = far_end(&w, 2, false);
+    click(&mut w, p, egui::PointerButton::Secondary);
+    w.run_steps(3);
+    assert_eq!(w.state().cuts.len(), cuts - 1);
+}
+
+/// A side of almost 12 minutes, for times with two minute digits.
+#[test]
+fn a_flag_with_a_time_after_ten_minutes_is_grabbed_over_its_whole_width() {
+    let mut app = demo_app();
+    app.spectro_mix = 0.0;
+    app.audio = Some(Arc::new(audio::AudioData { rate: 100, channels: 1, samples: Arc::new(vec![0.0; 70_000]), ..audio::demo() }));
+    app.side_end = 690.0;
+    app.cuts.truncate(1);
+    app.cuts[0].pos = 630.0;
+    app.cuts[0].gap_start = 630.0;
+    app.titles.truncate(2);
+    app.view_len = 700.0;
+    app.view_start = 0.0;
+    app.selected = Some(1);
+    app.show_range(560.0, 700.0);
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(3);
+    let from = far_end(&w, 1, false);
+    let to = from + egui::vec2(10.0, 0.0);
+    drag(&mut w, from, to);
+    release(&mut w, to);
+    let start = w.state().slices()[1].0;
+    assert!((at(&w, start, true).x - to.x).abs() < 1.0, "{start}");
+}
+
+#[test]
+fn a_hovered_flag_widens_and_stays_while_the_pointer_is_on_it() {
+    let mut w = side();
+    let start = w.state().slices()[2].0;
+    let timed = format!("03  {}", super::fmt_time(start));
+    let shown = |w: &Side| painted(w).iter().any(|(t, _)| *t == timed);
+    assert!(!shown(&w));
+    let on = at(&w, start, true) + egui::vec2(8.0, 0.0);
+    w.hover_at(on);
+    w.run_steps(3);
+    assert!(shown(&w));
+    let r = flag_text(&w, &timed);
+    let far = egui::pos2(r.right() - 0.5, r.center().y);
+    assert!(far.x - at(&w, start, true).x > 64.0);
+    w.hover_at(far);
+    for _ in 0..4 {
+        w.step();
+        assert!(shown(&w), "no flicker");
+    }
+}
+
+#[test]
+fn the_flag_on_top_wins_where_two_overlap() {
+    let mut w = side();
+    w.state_mut().add_cut(80.0);
+    w.state_mut().add_cut(82.0);
+    // Two seconds, so the next start flag lies under the selected one.
+    w.state_mut().selected = Some(3);
+    w.run_steps(2);
+    let p = at(&w, 82.0, true) + egui::vec2(6.0, 0.0);
+    click(&mut w, p, egui::PointerButton::Primary);
+    w.run_steps(2);
+    assert_eq!(w.state().selected, Some(3));
+}
+
+#[test]
+fn a_flag_wins_over_a_boundary_line_in_the_strip_and_the_line_in_the_lane() {
+    for in_strip in [true, false] {
+        let mut w = side();
+        // Track 3 ends early: its start flag reaches past its end line.
+        w.state_mut().set_end(2, Some(70.0));
+        w.run_steps(2);
+        let before = w.state().slices()[2];
+        let from = at(&w, 70.0, in_strip) + egui::vec2(4.0, 0.0);
+        let to = from + egui::vec2(-6.0, 0.0);
+        drag(&mut w, from, to);
+        release(&mut w, to);
+        let after = w.state().slices()[2];
+        assert_eq!((after.0 != before.0, after.1 != before.1), (in_strip, !in_strip), "{before:?} -> {after:?}");
+    }
+}
+
+#[test]
+fn a_narrow_track_drops_the_end_number_first_and_then_the_start_number() {
+    // How often the number of track 4 is painted, and whether its start flag has it.
+    let numbers = |seconds: f64, selected: bool| {
+        let mut w = side();
+        w.state_mut().add_cut(80.0);
+        w.state_mut().add_cut(80.0 + seconds);
+        w.state_mut().selected = selected.then_some(3);
+        w.run_steps(2);
+        let x = at(&w, 80.0, true).x;
+        let found: Vec<bool> = painted(&w).iter().filter(|(t, _)| t == "04").map(|(_, r)| r.left() > x && r.left() < x + 10.0).collect();
+        found
+    };
+    assert_eq!(numbers(12.0, false).len(), 2);
+    assert_eq!(numbers(7.0, false), [true], "the start flag keeps its number");
+    assert!(numbers(4.5, false).is_empty());
+    assert_eq!(numbers(4.5, true).len(), 2, "the selected track keeps its numbers");
+}
+
+#[test]
+fn a_time_that_does_not_fit_at_the_edge_is_left_out() {
+    for end in [false, true] {
+        let mut w = side_with_selected(2);
+        let (s, e) = w.state().slices()[2];
+        // The line of the flag is 3 seconds from the edge it points to.
+        let (a, b) = if end { (e - 3.0, e + 60.0) } else { (s - 60.0, s + 3.0) };
+        w.state_mut().show_range(a, b);
+        w.run_steps(2);
+        let texts: Vec<String> = painted(&w).into_iter().map(|(t, _)| t).collect();
+        assert!(texts.iter().any(|t| t == "03") && !texts.iter().any(|t| t.starts_with("03  ")), "{end}: {texts:?}");
+    }
+}
+
+// ------------------------------------------------------------------ hand-set cuts
+
+#[test]
+fn a_dragged_or_typed_start_is_set_by_hand() {
+    let mut w = side();
+    let from = at(&w, w.state().slices()[1].0, true) + egui::vec2(8.0, 0.0);
+    let to = from + egui::vec2(12.0, 0.0);
+    drag(&mut w, from, to);
+    release(&mut w, to);
+    assert!(w.state().cuts[0].manual);
+    assert_eq!(w.state().track_status(1, 0.0).1, "by hand");
+    w.state_mut().type_start(2, "1:06");
+    assert!(w.state().cuts[1].manual);
+
+    let mut app = demo_app();
+    let same = app.slices()[2].0;
+    app.type_start(2, &format!("{same}"));
+    app.set_start(2, Some(same));
+    assert!(!app.cuts[1].manual, "nothing moved");
+    let mut app = demo_app();
+    app.set_start(2, Some(same + 0.5));
+    app.set_start(2, Some(same));
+    app.record_drag("Start flag of track 03 moved");
+    assert!(!app.cuts[1].manual && !app.history.can_undo(), "put back");
+}
+
+// ------------------------------------------------------------------ level lines
+
+#[test]
+fn the_level_curve_has_its_outline_below_and_the_two_levels_differ_in_dashes() {
+    let w = side();
+    let curve: Vec<(f32, egui::Color32)> = shapes(&w)
+        .iter()
+        .filter_map(|s| match s {
+            egui::Shape::Path(p) if p.points.len() > 500 => match p.stroke.color {
+                egui::epaint::ColorMode::Solid(c) => Some((p.stroke.width, c)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(curve, [(3.5, color::CANVAS), (1.5, color::TEXT)]);
+
+    // Level lines: flat segments in the text color, grouped by height.
+    let mut rows: Vec<(f32, Vec<(f32, f32)>)> = Vec::new();
+    for s in shapes(&w) {
+        if let egui::Shape::LineSegment { points: [a, b], stroke } = s {
+            if stroke.color == color::TEXT && a.y == b.y && b.x > a.x {
+                match rows.iter_mut().find(|r| r.0 == a.y) {
+                    Some(r) => r.1.push((a.x, b.x)),
+                    None => rows.push((a.y, vec![(a.x, b.x)])),
+                }
+            }
+        }
+    }
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let pattern = |r: &[(f32, f32)]| ((r[0].1 - r[0].0).round(), (r[1].0 - r[0].1).round());
+    assert_eq!(rows.len(), 2, "{}", rows.len());
+    assert_eq!(pattern(&rows[0].1), (9.0, 5.0), "the threshold above is dashed");
+    assert_eq!(pattern(&rows[1].1), (2.0, 4.0), "the groove noise below is dotted");
+}

@@ -323,6 +323,8 @@ pub struct SlicerApp {
     view_start: f64,
     view_len: f64,
     drag: Option<Drag>,
+    /// The flag under the pointer: it is wider, and grabbed as wide as it shows.
+    hovered_flag: Option<Handle>,
     player: Player,
     loading: Option<(String, LoadSlot)>,
     format: Format,
@@ -480,6 +482,7 @@ impl SlicerApp {
             view_start: 0.0,
             view_len: 1.0,
             drag: None,
+            hovered_flag: None,
             player: Player::new(),
             loading: None,
             format: Format::Flac,
@@ -979,6 +982,7 @@ impl SlicerApp {
         if i == 0 {
             self.side_start = t;
         } else if let Some(c) = self.cuts.get_mut(i - 1) {
+            c.manual |= c.pos != t;
             c.pos = t;
             c.gap_start = c.gap_start.min(t);
         }
@@ -1044,6 +1048,15 @@ impl SlicerApp {
         let mut doc = self.doc();
         if let Some(cur) = self.history.current() {
             doc.edited = cur.edited;
+            // A start that is back where it was was not set by hand in this drag.
+            if doc.cuts.len() == cur.cuts.len() {
+                for (c, was) in doc.cuts.iter_mut().zip(&cur.cuts) {
+                    if c.pos == was.pos {
+                        c.manual = was.manual;
+                    }
+                }
+            }
+            self.cuts.clone_from(&doc.cuts);
             if doc == *cur {
                 self.edited = cur.edited;
                 return;
