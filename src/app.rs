@@ -5,6 +5,8 @@
 
 mod panels;
 mod repairs;
+#[cfg(test)]
+mod ui_tests;
 mod updates;
 mod wave;
 
@@ -99,7 +101,7 @@ pub(crate) fn fft_in_place(re: &mut [f32], im: &mut [f32]) {
     }
 }
 
-/// A spectrogram over the whole side (as iZotope RX shows it below the waveform):
+/// A spectrogram over the whole side, shown together with the waveform:
 /// one column per time slice, one row per frequency band, logarithmic in frequency
 /// (30 Hz - 16 kHz) and in level, so hiss, crackle and the music body are all visible.
 struct Spectro {
@@ -186,7 +188,7 @@ impl Spectro {
         Self { cols, rows, db }
     }
 
-    /// Colour of one cell, like RX: blue (quiet) -> cyan -> green -> yellow -> red (loud).
+    /// Colour of one cell: blue (quiet) -> cyan -> green -> yellow -> red (loud).
     fn color(v: f32) -> Color32 {
         let t = (1.0 + v / 80.0).clamp(0.0, 1.0);
         let (r, g, b) = if t < 0.25 {
@@ -433,8 +435,10 @@ impl SlicerApp {
 
     /// A window before anything is loaded.
     fn fresh(screenshot: Option<PathBuf>) -> Self {
+        // Tests must not depend on this machine: no saved settings, token or ffmpeg.
+        let isolated = cfg!(test);
         // The review picture never goes on the network and ignores saved update state.
-        let offline = screenshot.is_some();
+        let offline = screenshot.is_some() || isolated;
         Self {
             audio: None,
             peaks: None,
@@ -472,14 +476,14 @@ impl SlicerApp {
             discogs_job: None,
             discogs: None,
             discogs_error: String::new(),
-            token: discogs::env_token(),
-            token_in_user_env: discogs::user_token().is_some(),
+            token: if isolated { None } else { discogs::env_token() },
+            token_in_user_env: !isolated && discogs::user_token().is_some(),
             token_input: String::new(),
             token_msg: String::new(),
-            tag_opts: discogs::load_options(),
+            tag_opts: if isolated { Default::default() } else { discogs::load_options() },
             discogs_tag: true,
             album_folder: false,
-            ffmpeg: crate::ffmpeg::find(),
+            ffmpeg: if isolated { None } else { crate::ffmpeg::find() },
             shot: screenshot.map(|path| Shot {
                 path,
                 frame: 0,
@@ -1445,6 +1449,13 @@ impl SlicerApp {
 
 impl eframe::App for SlicerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl SlicerApp {
+    /// One frame of the whole window; tests draw through this without eframe.
+    fn draw(&mut self, ui: &mut egui::Ui) {
         use crate::ui::theme::{color, metric};
         use egui::{Frame, Margin};
         let ctx = ui.ctx().clone();
@@ -1560,8 +1571,7 @@ fn is_lossy(path: Option<&Path>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::SlicerApp;
-    use crate::{audio, detect};
-    use std::sync::Arc;
+    use super::ui_tests::demo_app;
 
     #[test]
     fn a_new_window_starts_in_the_both_view_with_the_detection_overlay() {
@@ -1569,19 +1579,6 @@ mod tests {
         // The standard view lies strictly between waveform and spectrogram on the slider.
         assert!(app.spectro_mix > 0.0 && app.spectro_mix < 1.0, "spectro_mix = {}", app.spectro_mix);
         assert!(app.show_level, "the level curve, threshold and pauses belong to the standard view");
-    }
-
-    /// A window with the analysed demo side, as after loading a file (no window and
-    /// no sound device: nothing is played).
-    fn demo_app() -> SlicerApp {
-        let mut app = SlicerApp::fresh(None);
-        let a = audio::demo();
-        let an = detect::analyse(&a);
-        app.audio = Some(Arc::new(a));
-        app.analysis = Some(an);
-        app.redetect("Detected");
-        app.history.reset(app.doc());
-        app
     }
 
     #[test]

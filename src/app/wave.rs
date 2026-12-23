@@ -528,9 +528,9 @@ impl SlicerApp {
 
     /// The spectrogram in the lane as one image (not single cells, which would be far
     /// too many draw calls): one pixel column per visible time slice, logarithmic
-    /// frequency scale (low at the bottom), colours like iZotope RX.
-    /// One slider from the waveform to the spectrogram (both in between), as in iZotope
-    /// RX, and the level overlay of the track splitting.
+    /// frequency scale (low at the bottom), colors from `Spectro::color`.
+    /// One slider from the waveform to the spectrogram (both in between), and the level
+    /// overlay of the track splitting.
     fn display_controls(&mut self, ui: &mut Ui, rect: Rect) {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
         let ui = &mut child;

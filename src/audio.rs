@@ -59,7 +59,7 @@ pub fn load(path: &Path) -> Result<AudioData, String> {
 }
 
 fn load_native(path: &Path) -> Result<AudioData, String> {
-    let file = File::open(path).map_err(|e| format!("Datei kann nicht geöffnet werden: {e}"))?;
+    let file = File::open(path).map_err(|e| format!("Can't open the file: {e}"))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
@@ -80,7 +80,7 @@ fn load_native(path: &Path) -> Result<AudioData, String> {
     let track_id = track.id;
     let mut decoder = symphonia::default::get_codecs()
         .make_audio_decoder(&params, &Default::default())
-        .map_err(|e| format!("Codec wird nicht unterstützt: {e}"))?;
+        .map_err(|e| format!("This audio format is not supported: {e}"))?;
 
     let bits = params.bits_per_sample.unwrap_or(16);
     let mut rate = params.sample_rate.unwrap_or(44_100);
@@ -119,7 +119,7 @@ fn load_native(path: &Path) -> Result<AudioData, String> {
         }
     }
     if samples.is_empty() || channels == 0 {
-        return Err("Die Datei enthält keine Audiodaten".into());
+        return Err("The file contains no audio".into());
     }
     Ok(AudioData {
         rate,
@@ -249,7 +249,19 @@ pub fn demo() -> AudioData {
         channels: 2,
         bits: 16,
         samples: Arc::new(samples),
-        name: "Demo-Seite (künstlich erzeugt)".into(),
+        name: "Demo side".into(),
         path: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_are_english() {
+        assert_eq!(demo().name, "Demo side");
+        let e = load(Path::new("no-such-file.wav")).err().unwrap();
+        assert!(e.starts_with("Can't open the file"), "{e}");
     }
 }

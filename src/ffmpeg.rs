@@ -1,5 +1,5 @@
 //! ffmpeg as helper: opens formats the built-in decoder cannot read (Opus, WMA ...)
-//! and cuts slices without re-encoding (stream copy, as LosslessCut does).
+//! and cuts slices without re-encoding (stream copy).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

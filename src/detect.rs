@@ -39,7 +39,7 @@ pub struct Settings {
     pub post_roll: f32,
     /// true: slices follow each other without a hole (the pause belongs to the track before).
     /// false (default): each track is a region from its first to its last sound, the
-    /// pauses are left out - like hand-made iZotope RX regions.
+    /// pauses are left out - like regions marked by hand.
     pub gapless: bool,
 }
 

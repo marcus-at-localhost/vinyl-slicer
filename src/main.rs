@@ -45,7 +45,7 @@ fn main() {
             let code = cli::run(o);
             #[cfg(windows)]
             if console::is_own() {
-                println!("\nFertig – Enter schließt das Fenster.");
+                println!("\nDone. Press Enter to close the window.");
                 let _ = std::io::stdin().read_line(&mut String::new());
             }
             std::process::exit(code);

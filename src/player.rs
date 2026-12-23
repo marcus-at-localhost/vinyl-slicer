@@ -182,7 +182,7 @@ fn route(skips: &[Removal], mut p: f64) -> (f64, Option<(f64, f32, f32)>) {
 
 fn open_stream(shared: Arc<Mutex<Shared>>) -> Result<cpal::Stream, String> {
     let host = cpal::default_host();
-    let device = host.default_output_device().ok_or("Kein Audioausgang gefunden")?;
+    let device = host.default_output_device().ok_or("No sound output found")?;
     let cfg = device.default_output_config().map_err(|e| e.to_string())?;
     let format = cfg.sample_format();
     let config: StreamConfig = cfg.into();
@@ -192,7 +192,7 @@ fn open_stream(shared: Arc<Mutex<Shared>>) -> Result<cpal::Stream, String> {
         SampleFormat::U16 => build::<u16>(&device, config, shared),
         SampleFormat::I32 => build::<i32>(&device, config, shared),
         SampleFormat::F64 => build::<f64>(&device, config, shared),
-        other => return Err(format!("Ausgabeformat {other} wird nicht unterstützt")),
+        other => return Err(format!("Sound output format {other} is not supported")),
     }?;
     stream.play().map_err(|e| e.to_string())?;
     Ok(stream)

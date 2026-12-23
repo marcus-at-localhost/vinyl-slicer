@@ -609,7 +609,7 @@ pub fn build_album_tags(rel: &Release, opts: &AlbumOptions) -> Vec<Tags> {
 
 // ------------------------------------------------------------------ naming (naming.py)
 
-/// Approximates foobar's $ascii: accents stripped, typographic punctuation mapped,
+/// Folds text to ASCII: accents stripped, typographic punctuation mapped,
 /// '_' for anything else outside ASCII.
 pub fn ascii_fold(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
@@ -628,7 +628,7 @@ pub fn ascii_fold(s: &str) -> String {
     mapped.nfkd().filter(|c| !is_combining_mark(*c)).map(|c| if (c as u32) < 128 { c } else { '_' }).collect()
 }
 
-/// One path component: ASCII, foobar2000's replacements for Windows-illegal characters,
+/// One path component: ASCII, replacements for Windows-illegal characters,
 /// single spaces, no trailing dots.
 pub fn safe_component(s: &str) -> String {
     let mut out = String::new();
@@ -645,7 +645,7 @@ pub fn safe_component(s: &str) -> String {
     collapse(&out).trim_end_matches(['.', ' ']).trim().to_string()
 }
 
-/// "[disc.]NN - Artist - Title.ext" like the foobar2000 converter preset.
+/// "[disc.]NN - Artist - Title.ext".
 pub fn track_filename(tags: &Tags, ext: &str) -> String {
     let total_discs = first(tags, &["TOTALDISCS", "DISCTOTAL"]);
     let disc = first(tags, &["DISCNUMBER"]);

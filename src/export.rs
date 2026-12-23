@@ -157,7 +157,7 @@ pub fn write_slice(
                 flacenc::encode_with_fixed_block_size(&config, source, config.block_size)
                     .map_err(|e| format!("FLAC-Kodierung fehlgeschlagen: {e:?}"))?;
             let tags = match tags {
-                // Discogs tags: multi-values become repeated fields, as foobar2000 writes them.
+                // Discogs tags: multi-values become repeated fields.
                 Some(t) => {
                     let flat: Vec<(&str, String)> =
                         t.iter().flat_map(|(k, vs)| vs.iter().map(move |v| (k.as_str(), v.clone()))).collect();
@@ -273,8 +273,8 @@ pub fn split_name(base: &str) -> (String, String) {
     }
 }
 
-/// CUE sheet for the unsliced side, as foobar2000 and LosslessCut read it: UTF-8 with
-/// BOM, CRLF, INDEX 00 marks a pause before a track. With placeholder titles it is the
+/// CUE sheet for the unsliced side: UTF-8 with BOM and CRLF,
+/// INDEX 00 marks a pause before a track. With placeholder titles it is the
 /// same text vinylpipe's `side` step builds from an RX marker list.
 pub fn cue_text(file_name: &str, performer: &str, album: &str, slices: &[Slice]) -> String {
     let q = |s: &str| s.replace('"', "'");

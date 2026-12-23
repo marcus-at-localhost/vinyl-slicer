@@ -11,6 +11,12 @@ not for developers.
 
 ## [Unreleased]
 
+### Changed
+
+- Messages that were still German are now English: a file that cannot be opened,
+  an unsupported or empty file, missing sound output, the name of the demo side
+  and the closing line of the command line.
+
 ## [0.7.0] - 2026-12-20
 
 ### Changed
