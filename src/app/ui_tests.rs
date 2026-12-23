@@ -257,7 +257,7 @@ fn opening_another_side_clears_only_what_it_solves() {
     open_demo_again(&mut app);
     assert!(app.problem.is_some(), "another side does not repair the browser");
 
-    app.type_start(1, "soon");
+    app.report(About::Time, "\"soon\" is not a time", "Use m:ss.mmm or seconds.");
     open_demo_again(&mut app);
     assert!(app.problem.is_none(), "the time was typed for the side before");
 
@@ -337,8 +337,7 @@ fn a_finished_export_is_a_toast_and_a_stopped_one_a_problem() {
 #[test]
 fn a_time_that_cannot_be_read_is_a_problem_until_one_can() {
     let mut app = demo_app();
-    app.type_start(1, "soon");
-    assert_eq!(app.problem.as_ref().unwrap().what, "\"soon\" is not a time");
+    app.report(About::Time, "\"soon\" is not a time", "Use m:ss.mmm or seconds.");
     app.type_start(1, "0:40");
     assert!(app.problem.is_none());
 }
@@ -553,7 +552,7 @@ fn opening_a_side_can_be_canceled() {
 /// The old rows in the panels must not push the panel wider than it is.
 #[test]
 fn every_panel_keeps_its_width() {
-    // Where the track table ends, with and without a panel.
+    // Where the waveform ends, with and without a panel.
     let edge = |tool: Option<Tool>| {
         let mut app = demo_app();
         app.add_fault(20.0, 23.0);
@@ -562,7 +561,7 @@ fn every_panel_keeps_its_width() {
         app.tool = tool;
         let mut w = window(app, [1440.0, 900.0]);
         w.run_steps(4);
-        w.get_by_label_contains("Shortcuts").rect().right()
+        w.get_by_label("Waveform").rect().right()
     };
     let without = edge(None);
     for tool in [Tool::Split, Tool::Repair, Tool::Titles, Tool::Info] {
@@ -1289,7 +1288,7 @@ fn a_dragged_or_typed_start_is_set_by_hand() {
     drag(&mut w, from, to);
     release(&mut w, to);
     assert!(w.state().cuts[0].manual);
-    assert_eq!(w.state().track_status(1, 0.0).1, "by hand");
+    assert_eq!(w.state().track_counts().2, 1, "by hand");
     w.state_mut().type_start(2, "1:06");
     assert!(w.state().cuts[1].manual);
 
@@ -1424,4 +1423,348 @@ fn a_flag_dragged_back_to_where_it_was_pressed_is_no_step() {
     release(&mut w, from);
     assert_eq!(w.state().slices()[2], before);
     assert!(!w.state().history.can_undo() && !w.state().cuts[1].manual);
+}
+
+// ------------------------------------------------------------------ the track table
+
+const ACTIONS: [&str; 5] = ["Play track", "Play transition", "Show track", "Split at playhead", "Join with previous"];
+
+/// The demo side in a window, with track `i` selected.
+fn table_with(i: Option<usize>, size: [f32; 2]) -> Side {
+    let mut app = demo_app();
+    app.spectro_mix = 0.0;
+    app.selected = i;
+    let mut w = window(app, size);
+    w.run_steps(3);
+    w
+}
+
+/// Hovers `node` and waits for its tooltip.
+fn hover(w: &mut Side, name: &str) {
+    w.get_by_label(name).hover();
+    w.run_steps(8);
+}
+
+#[test]
+fn track_actions_stand_once() {
+    let w = table_with(Some(2), [1440.0, 900.0]);
+    assert_eq!(w.state().slices().len(), 5);
+    for name in ACTIONS {
+        assert_eq!(w.query_all_by_label(name).count(), 1, "{name}");
+    }
+}
+
+#[test]
+fn the_first_track_has_no_transition() {
+    let mut w = table_with(Some(0), [1440.0, 900.0]);
+    assert!(disabled(&w, "Play transition") && disabled(&w, "Join with previous"));
+    assert!(!disabled(&w, "Play track") && !disabled(&w, "Show track"));
+    hover(&mut w, "Play transition");
+    assert!(w.query_by_label("Select a later track first").is_some());
+}
+
+#[test]
+fn without_a_selection_the_track_actions_are_off() {
+    let w = table_with(None, [1440.0, 900.0]);
+    for name in ACTIONS {
+        assert!(disabled(&w, name), "{name}");
+    }
+}
+
+#[test]
+fn the_track_actions_act_on_the_selected_track() {
+    let mut w = table_with(Some(2), [1440.0, 900.0]);
+    let (s, e) = w.state().slices()[2];
+
+    button(&w, "Show track").click();
+    w.run_steps(3);
+    let app = w.state();
+    assert!(app.view_start <= s && app.view_start + app.view_len >= e && app.view_len < app.duration() / 2.0);
+
+    assert!(disabled(&w, "Split at playhead"), "the playhead is at the start of the side");
+    w.state_mut().player.seek((s + e) / 2.0);
+    w.run_steps(2);
+    button(&w, "Split at playhead").click();
+    w.run_steps(3);
+    assert_eq!(w.state().slices().len(), 6);
+    assert_eq!(w.state().selected, Some(3));
+
+    button(&w, "Join with previous").click();
+    w.run_steps(3);
+    assert_eq!(w.state().slices().len(), 5);
+    assert_eq!(w.state().selected, Some(2));
+
+    button(&w, "Play transition").click();
+    w.run_steps(3);
+    assert!(w.state().player.is_playing());
+    assert!((w.state().player.position() - (s - 4.0)).abs() < 0.5, "{}", w.state().player.position());
+    w.state_mut().player.toggle();
+    w.run_steps(2);
+    button(&w, "Play track").click();
+    w.run_steps(3);
+    assert!((w.state().player.position() - s).abs() < 0.5, "{}", w.state().player.position());
+}
+
+#[test]
+fn only_unclear_starts_are_marked() {
+    let mut app = demo_app();
+    for c in &mut app.cuts {
+        c.confidence = 0.9;
+    }
+    app.cuts[1].confidence = 0.4;
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(3);
+    assert_eq!(w.query_all_by_label("Check start").count(), 1);
+    hover(&mut w, "Check start");
+    assert!(w.query_by_label("Unclear pause, 40 % sure").is_some());
+    hover(&mut w, "Start of track 3");
+    assert!(w.query_by_label("Set by hand").is_none());
+
+    w.state_mut().cuts[1].manual = true;
+    w.run_steps(3);
+    assert!(w.query_by_label("Check start").is_none());
+    w.hover_at(egui::Pos2::ZERO);
+    w.run_steps(8);
+    hover(&mut w, "Start of track 3");
+    assert!(w.query_by_label("Set by hand").is_some());
+}
+
+#[test]
+fn a_click_on_check_start_shows_the_transition() {
+    let mut app = demo_app();
+    app.cuts[1].confidence = 0.4;
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(3);
+    w.get_by_label("Check start").click();
+    w.run_steps(3);
+    let app = w.state();
+    let s = app.slices()[2].0;
+    assert_eq!(app.selected, Some(2));
+    assert!((app.view_len - 12.0).abs() < 0.1 && app.view_start < s && app.view_start + app.view_len > s);
+}
+
+/// Replaces the text of the field `name` and presses Enter.
+fn type_into(w: &mut Side, name: &str, text: &str) {
+    w.get_by_label(name).click();
+    w.run_steps(3);
+    w.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    w.get_by_label(name).type_text(text);
+    w.run_steps(2);
+    w.key_press(egui::Key::Enter);
+    w.run_steps(3);
+}
+
+#[test]
+fn a_wrong_time_changes_nothing() {
+    let mut w = table_with(None, [1440.0, 900.0]);
+    let before = w.state().slices();
+    for name in ["Start of track 2", "End of track 2"] {
+        w.state_mut().toast = None;
+        type_into(&mut w, name, "abc");
+        assert_eq!(w.state().slices(), before);
+        assert_eq!(toast_text(w.state()), "Type a time like 3:21.85");
+        assert!(w.state().problem.is_none() && !w.state().history.can_undo());
+    }
+}
+
+#[test]
+fn title_and_times_are_typed_in_the_row() {
+    let mut w = table_with(None, [1440.0, 900.0]);
+    type_into(&mut w, "Title of track 2", "Second");
+    assert_eq!(w.state().titles[1], "Second");
+    assert_eq!(w.state().selected, Some(1));
+    let s = w.state().slices()[1].0;
+    type_into(&mut w, "Start of track 2", &format!("{}", s + 1.0));
+    assert!((w.state().slices()[1].0 - (s + 1.0)).abs() < 0.001);
+    let e = w.state().slices()[1].1;
+    type_into(&mut w, "End of track 2", &format!("{}", e - 1.0));
+    assert!((w.state().slices()[1].1 - (e - 1.0)).abs() < 0.001);
+    w.state_mut().undo();
+    w.state_mut().undo();
+    w.state_mut().undo();
+    assert_eq!(w.state().titles[1], "Track 02");
+    assert!(!w.state().history.can_undo(), "one step for each field");
+}
+
+/// The painted texts of the table row that shows `number`, left to right.
+fn row_texts(w: &Side, number: &str) -> Vec<(String, egui::Rect)> {
+    // Below the title bar: the flags of the waveform carry the same numbers.
+    let below = w.get_by_label("Play track").rect().bottom();
+    let all: Vec<_> = shapes(w)
+        .iter()
+        .filter_map(|s| match s {
+            // A text cut short shows its `…`, which the text it was laid out from lacks.
+            egui::Shape::Text(t) => {
+                let shown = if t.galley.elided { format!("{}…", t.galley.text()) } else { t.galley.text().to_owned() };
+                Some((shown, t.galley.rect.translate(t.pos.to_vec2())))
+            }
+            _ => None,
+        })
+        .filter(|(_, r)| r.top() > below)
+        .collect();
+    let n = all.iter().find(|(t, _)| t == number).unwrap().1;
+    let mut row: Vec<_> = all.into_iter().filter(|(_, r)| (r.center().y - n.center().y).abs() < 8.0 && r.left() >= n.left() - 1.0 && r.right() < n.left() + 700.0).collect();
+    row.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+    row
+}
+
+#[test]
+fn the_texts_of_a_row_share_a_line_and_stay_while_it_is_edited() {
+    let mut w = table_with(None, [960.0, 600.0]);
+    let tops = |row: &[(String, egui::Rect)]| row.iter().map(|(_, r)| r.top()).collect::<Vec<_>>();
+    let check = |row: &[(String, egui::Rect)]| {
+        assert!(row.len() >= 5, "{row:?}");
+        for (text, r) in row {
+            assert!((r.top() - row[0].1.top()).abs() < 0.6, "{text} at {r:?}, {:?}", row[0]);
+        }
+    };
+    let before = [row_texts(&w, "02"), row_texts(&w, "03")];
+    check(&before[0]);
+    for name in ["Title of track 2", "Start of track 2"] {
+        w.get_by_label(name).click();
+        w.run_steps(3);
+        let now = [row_texts(&w, "02"), row_texts(&w, "03")];
+        check(&now[0]);
+        for (a, b) in before.iter().zip(&now) {
+            let lefts = |row: &[(String, egui::Rect)]| row.iter().map(|(_, r)| r.left()).collect::<Vec<_>>();
+            assert_eq!(tops(a), tops(b), "{name}");
+            assert_eq!(lefts(a), lefts(b), "{name}");
+        }
+    }
+}
+
+/// The smallest window and the same at 150 % zoom, with the panel open.
+#[test]
+fn nothing_in_the_table_is_cut_off_in_a_small_window() {
+    for size in [[960.0, 600.0], [640.0, 400.0]] {
+        let mut app = demo_app();
+        app.cuts[1].confidence = 0.4;
+        app.titles[1] = "A title that is far too long for any column of this table, and longer still".into();
+        app.selected = Some(2);
+        app.spectro_mix = 0.0;
+        let mut w = window(app, size);
+        w.run_steps(4);
+        // The panel and the strip take the right of the window.
+        let right = size[0] - 328.0;
+        let shown = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(right, size[1] - 36.0));
+        let mut names: Vec<&str> = ACTIONS.to_vec();
+        names.extend(["Title of track 1", "Start of track 1", "End of track 1"]);
+        for name in names {
+            let r = w.get_by_label(name).rect();
+            assert!(shown.contains_rect(r), "{name} at {size:?}: {r:?}");
+        }
+        // The test window has a margin of 8 points on each side that the program has
+        // not, so the column is 16 points narrower here.
+        assert!(w.get_by_label("Title of track 1").rect().width() >= 44.0, "{size:?}");
+        let row = row_texts(&w, "02");
+        assert!(row.iter().any(|(t, _)| t.ends_with('…')), "a long title ends in an ellipsis: {row:?}");
+        // Every time lies whole inside its field.
+        let (s, e) = w.state().slices()[1];
+        for (name, t) in [("Start of track 2", s), ("End of track 2", e)] {
+            let field = w.get_by_label(name).rect();
+            let text = row.iter().find(|(text, r)| *text == super::fmt_time(t) && field.expand(1.0).contains(r.center())).unwrap().1;
+            assert!(field.contains_rect(text), "{name} at {size:?}: {text:?} in {field:?}");
+        }
+        // The mark of an unclear start is only its icon here; its name stays.
+        let mark = w.get_by_label("Check start").rect();
+        assert!(shown.contains_rect(mark) && mark.width() <= 28.0, "{size:?}: {mark:?}");
+        let title = w.get_by_label("Title of track 2").rect();
+        assert!(title.right() <= w.get_by_label("Start of track 2").rect().left(), "{size:?}");
+    }
+}
+
+/// The demo side cut into 60 tracks.
+fn sixty_tracks() -> Side {
+    let mut app = demo_app();
+    app.spectro_mix = 0.0;
+    let step = (app.side_end - app.side_start) / 60.0;
+    let start = app.side_start;
+    app.cuts = (1..60).map(|i| start + step * f64::from(i)).map(|t| super::Cut { pos: t, gap_start: t, confidence: 1.0, manual: false }).collect();
+    app.fit_titles();
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(3);
+    w
+}
+
+/// Whether the row of track `n` is inside the table's rows.
+fn row_shows(w: &Side, n: usize) -> bool {
+    let top = w.get_by_label("Play track").rect().bottom() + 20.0;
+    let r = w.get_by_label(&format!("Title of track {n}")).rect();
+    r.top() >= top && r.bottom() <= 900.0 - 36.0
+}
+
+#[test]
+fn many_tracks_scroll_below_a_fixed_head() {
+    let mut w = sixty_tracks();
+    let head = w.get_by_label("Play track").rect();
+    assert!(row_shows(&w, 1) && !row_shows(&w, 60));
+
+    // Selected in the waveform.
+    w.state_mut().select_track(Some(59), false);
+    w.run_steps(20);
+    assert!(row_shows(&w, 60));
+    assert_eq!(w.get_by_label("Play track").rect(), head);
+
+    // The person scrolls away: the table stays where they put it.
+    let at = w.get_by_label("Title of track 60").rect().center();
+    w.hover_at(at);
+    w.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, 2000.0), modifiers: egui::Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel });
+    w.run_steps(20);
+    assert!(row_shows(&w, 1) && !row_shows(&w, 60));
+
+    // By keyboard, with nothing focused.
+    w.key_press(egui::Key::ArrowUp);
+    w.run_steps(20);
+    assert_eq!(w.state().selected, Some(58));
+    assert!(row_shows(&w, 59));
+}
+
+#[test]
+fn a_split_or_join_by_key_keeps_the_selected_row_in_view() {
+    let mut w = sixty_tracks();
+    w.state_mut().select_track(Some(40), false);
+    w.run_steps(20);
+    let at = w.get_by_label("Title of track 41").rect().center();
+    w.hover_at(at);
+    w.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, 2000.0), modifiers: egui::Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel });
+    w.run_steps(20);
+    assert!(!row_shows(&w, 40), "scrolled away");
+    w.key_press(egui::Key::Delete);
+    w.run_steps(20);
+    assert_eq!(w.state().selected, Some(39));
+    assert!(row_shows(&w, 40));
+}
+
+#[test]
+fn names_from_file_stands_with_the_titles() {
+    let mut app = demo_app();
+    app.tool = Some(Tool::Titles);
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(3);
+    assert!(disabled(&w, "Names from file"), "the demo side has no file");
+    assert!(w.get_by_label("Names from file").rect().top() < w.get_by_label("Play track").rect().top(), "in the panel");
+}
+
+#[test]
+fn a_start_flag_dragged_past_the_pause_and_back_is_no_step() {
+    let mut app = demo_app();
+    app.spectro_mix = 0.0;
+    // The end of the track before lies well ahead of the pause.
+    let gap = app.cuts[1].gap_start;
+    app.set_end(1, Some(gap - 6.0));
+    app.edited = true;
+    app.history.reset(app.doc());
+    app.selected = Some(2);
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(3);
+    let from = far_end(&w, 2, false);
+    let point = w.state().view_len / f64::from(w.get_by_label("Waveform").rect().width());
+    let dx = ((w.state().slices()[2].0 - (gap - 3.0)) / point) as f32;
+    drag(&mut w, from, from - egui::vec2(dx, 0.0));
+    assert!(w.state().cuts[1].gap_start < gap, "the pause begins no later than the track");
+    w.hover_at(from);
+    w.run_steps(2);
+    release(&mut w, from);
+    assert_eq!(w.state().cuts[1].gap_start, gap);
+    assert!(!w.state().history.can_undo());
 }

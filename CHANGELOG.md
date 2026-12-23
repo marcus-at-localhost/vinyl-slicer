@@ -32,6 +32,12 @@ not for developers.
   frequency labels are gone. The level curve, threshold and groove noise show only
   while Split is open. The colored shading of pauses is gone; unclear starts
   are marked in the track table.
+- The track table has one set of buttons for the selected track (play, play the
+  transition, show, split at the playhead, join with previous) instead of buttons
+  in every row and a second track section in the Split panel. Only an unclear
+  start is marked, with "Check start". "Names from file" is in the Titles panel;
+  the list of shortcuts is in the README.
+- A time typed wrongly shows a short message and changes nothing.
 - A start that you move or type now counts as set by hand.
 - Dragging a flag, line or fault bracket moves it as far as the mouse moves,
   without jumping to the pointer first.
@@ -44,6 +50,11 @@ not for developers.
   read or decoded, an unsupported or empty file, a failed FLAC export, an
   unreadable time in a marker list, missing sound output, the name of the demo
   side and the closing line of the command line.
+
+### Fixed
+
+- A start flag dragged far to the left and back leaves the pause as it was and
+  no step to undo.
 
 ## [0.7.0] - 2026-12-20
 

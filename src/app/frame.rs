@@ -357,7 +357,6 @@ impl SlicerApp {
                 self.detection_section(ui);
                 let tip = "Level curve and threshold on the waveform";
                 w::checkbox(ui, &mut self.level_on, "Level curve", tip, None);
-                w::section(ui, false, None, |ui| self.track_section(ui));
             }
             Tool::Repair => self.faults_section(ui),
             Tool::Titles => self.discogs_section(ui),

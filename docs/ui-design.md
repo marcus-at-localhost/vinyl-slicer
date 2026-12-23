@@ -17,9 +17,9 @@ Preserve the CLI as an independent, supported way to use the same engine.
 ## Information hierarchy
 
 - The waveform and track list are the main workspace. One selection is shared by the
-  waveform, the track table and the track section of the Split panel; selecting in one
-  shows the track in the others (the table scrolls, the waveform view follows).
-- The frame is built (see DESIGN.md, "Layout"). The panels, the track table and the
+  waveform and the track table; selecting in one shows the track in the other (the table
+  scrolls, the waveform view follows).
+- The frame and the track table are built (see DESIGN.md, "Layout"). The panels and the
   dialogs still hold the old sections until they are rebuilt.
 - Saving cut lists (CUE, RX and LosslessCut) and exporting audio files are different
   operations and stay in separate parts of the old save section, which both **Export…**
@@ -35,12 +35,20 @@ Preserve the CLI as an independent, supported way to use the same engine.
 - **Strip** (48, right): Split, Repair, Titles, and File info at the bottom. A click
   opens the tool's panel, a second one closes it. A dot is `BAD` when cuts are missing
   and `FOCUS` when the tool changed something; the name says it in words.
-- **Panel** (280): Split holds the detection settings, the "Level curve" checkbox and
-  the selected track; Repair the fault list and the selected fault; Titles the Discogs
-  release; File info format and length. It shows once a side is open.
+- **Panel** (280): Split holds the detection settings and the "Level curve" checkbox;
+  Repair the fault list and the selected fault; Titles the Discogs release and, until it
+  is rebuilt, "Names from file"; File info format and length. It shows once a side is
+  open.
 - **Workspace**: overview of the whole side with the visible range, time ruler, flag
   strip and waveform lane; the track table below, 244 high (180 in a window under
   760). Track titles are in the table only.
+- **Track table** (`src/app/table.rs`): a title bar with Play track, Play transition,
+  Show track, Split at playhead and Join with previous, all for the selected track; then
+  column names and one row per track (number, title, start, end, length, check). The
+  rows scroll under the other two; a selection made in the waveform or by key scrolls
+  its row into view once. Only an unclear start is marked, `Check start` (a click shows
+  the transition); a start set by hand says `Set by hand` in its tooltip. In a waveform
+  area under 800 the columns narrow and the mark is its icon.
 - **Footer** (36): format (not in a window under 1200), output meter and clip light;
   "No changes" while there is nothing to undo; the Wave to Spectrum slider (clicking a
   word jumps to that end, double-click = middle), zoom out, the factor, zoom in and
@@ -80,8 +88,7 @@ Preserve the CLI as an independent, supported way to use the same engine.
   dragging or typing counts as set by hand (`Cut::manual`), and its tooltip says so.
 - Type scale (`theme::title` / `heading` / `body` / `small`): Inter, 15 and 13 SemiBold,
   13 and 12 Regular; times and numbers use the same faces, whose digits are tabular.
-  Text is never shrunk to make it fit; a narrow column drops secondary detail
-  (the track table drops the length column, then the bracketed percentage).
+  Text is never shrunk to make it fit; a narrow column drops secondary detail.
 - Spacing scale (`theme::space`): 4, 8, 12, 16, 24, 32. Control height 28 px, table rows
   28 px (`theme::metric`); labels in the panels use an 88 px label column.
 - New raw colors, font sizes or one-off button styles need a design reason and an
@@ -104,28 +111,32 @@ Preserve the CLI as an independent, supported way to use the same engine.
 ## Shared controls (`src/ui/widgets.rs`)
 
 - Actions: `button` / `button_wide` (primary, secondary or quiet), `icon_button`,
-  `icon_toggle`, `dot_button`, `strip_button`, `save_button`, `row_icon_button` (table
-  rows), `segmented` (one choice out of a few).
+  `icon_toggle`, `dot_button`, `strip_button`, `save_button`, `row_icon_button` (rows
+  of the fault list), `segmented` (one choice out of a few).
 - Frame: `side_name`, `time_display`, `footer_text`, `footer_value`, `meter`,
   `clip_light`, `mix_slider`, `dialog`.
-- Structure: `panel_header`, `section`, `value_row`; `section_title`, `subheading` and
-  `property` (label column + control) belong to the sections not rebuilt yet.
+- Structure: `panel_header`, `section`, `value_row`; `subheading` and `property` (label
+  column + control) belong to the sections not rebuilt yet.
+- Table: `toolbar`, `table_head`, `table_row`, `cell_text`, `cell_field`, `cell_time`,
+  `check_mark`. A cell field is as high as its cell and has the same inner room with and
+  without its frame, so that nothing moves when it is hovered or edited.
 - Messages: `status` (symbol + text in a tone), `note` (wrapped), `hint` (secondary
   text), `busy` (spinner + text).
 - Fields: `committed_field` applies its text only on Enter or when the field is left;
-  Escape cancels. Used for the times in the table and the Split panel.
+  Escape cancels. `cell_time` does the same in the table.
 
 ## Interaction rules
 
-- Shortcuts stay as before and are listed in the table's "Shortcuts" tooltip: Space,
-  Home, M, Delete, Up / Down, Esc, and since 2026-12-08 Ctrl+Z (undo) and Ctrl+Y /
+- Shortcuts stay as before; the README lists them all and the tooltip of a button names
+  its own: Space, Home, M, Delete, Up / Down, Esc, Ctrl+Z (undo) and Ctrl+Y /
   Ctrl+Shift+Z (redo). With a fault selected, Delete removes that fault's mark (like
   Esc, the fault selection comes first). `handle_input` ignores them while a text field has the focus
   or a dialog is open.
   Keyboard focus is drawn with the accent outline on text fields and the pressed /
   focused widget stroke on buttons and headers.
 - Every change to the cut list is one step of the edit history (`src/history.rs`):
-  a drag of a flag records its step when the drag ends (putting it back is no step),
+  a drag of a flag records its step when the drag ends (putting it back is no step; a
+  pause that a start was dragged past is where it was again),
   a typed time, a split, a join, a title, a new detection and titles from Discogs or
   the names file record at once; one slider drag with automatic detections is one
   step. Undo / redo also restores the detection settings of that state, so nothing
@@ -168,8 +179,7 @@ Preserve the CLI as an independent, supported way to use the same engine.
   `hyperlink_to`, routed there each frame), only for http and https addresses.
 - Minimum window 960 x 600, normal 1440 x 900, enlarged UI zoom: in the top bar the
   side name gives way, the footer drops the format and narrows the meter and the
-  slider, the panel scrolls, and the track table drops the length column below 780
-  and then shortens the status texts.
+  slider, the panel scrolls, and the track table narrows its columns, the title first.
 
 ## Implementation boundary
 
@@ -179,8 +189,8 @@ Preserve the CLI as an independent, supported way to use the same engine.
 - `src/app.rs` holds the state and operations (loading, detection, boundaries, Discogs,
   export) and puts the frame together. `src/app/frame.rs` draws the top bar, strip,
   panel, footer, empty start, dialogs, toast and problem bar; `src/app/panels.rs` the
-  panel and dialog contents not rebuilt yet, and the track table; `src/app/wave.rs` the
-  waveform workspace; `src/app/updates.rs` the update check and the link routing;
+  panel and dialog contents not rebuilt yet; `src/app/table.rs` the track table;
+  `src/app/wave.rs` the waveform workspace; `src/app/updates.rs` the update check and the link routing;
   `src/app/repairs.rs` the Repair panel, listening and the fault list file.
 - `src/faults.rs` holds the fault regions, the skip search, the list format and the
   rendering with parts left out (shared by export and tests); `src/player.rs` jumps over
@@ -210,7 +220,7 @@ these environment variables select other states, without which nothing changes:
   export running), `results` (Export dialog with a cut list error and a finished
   export), `history` (a start flag moved and undone again: Undo and Redo enabled; the
   "Undone: …" toast is in the picture only if it is taken within its 3.5 s),
-  `focus` (title field focused; egui paints keyboard focus only in a window that has
+  `focus` (title field of the selected row focused; egui paints keyboard focus only in a window that has
   the system focus, which a check window never has, so this state pretends it has),
   `skip` / `thump` (the demo side with a skip and a needle knock put in, found by
   Find skips and shown in the waveform close-up; the pictures in the README's Skip
@@ -242,7 +252,7 @@ these environment variables select other states, without which nothing changes:
 - [ ] Top bar, panel, table and footer at 1440 x 900, 960 x 600 and zoom 1.5 without
       clipping or shrunk text.
 - [ ] Start and end flags differ by direction; the selected track is visibly selected in the
-      waveform, the table and the Split panel.
+      waveform and the table.
 - [ ] Keyboard focus visible; Enter / Escape / Tab / arrow keys behave in the fields.
 - [ ] Empty, loading, error and busy states show an understandable message.
 - [ ] Tests and debug build run; `docs/ui-design.md` updated when the system changed.

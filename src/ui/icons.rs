@@ -43,7 +43,6 @@ pub const RESET: &str = "\u{E038}"; // arrow-counter-clockwise
 // with its last use.
 pub const VIEW: &str = "\u{E220}"; // eye
 pub const EXPORT: &str = "\u{E20C}"; // download-simple
-pub const LIST: &str = "\u{E6AA}"; // playlist
 pub const OK: &str = "\u{E184}"; // check-circle
 pub const KEY: &str = "\u{E2D6}"; // key
 pub const HAND: &str = "\u{E298}"; // hand

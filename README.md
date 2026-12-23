@@ -73,7 +73,7 @@ The compiled binary is written to `target/release/vinyl-slicer.exe`. On Windows,
 Launch `vinyl-slicer.exe` without arguments:
 
 1. Drag an audio file into the window, click **Open**, or click **Try the demo side** to explore a built-in synthetic vinyl side with surface noise and clicks.
-2. Review the detected tracks in the waveform and track table. Click the headphones icon on any row to audition 4 seconds before to 4 seconds after a track start.
+2. Review the detected tracks in the waveform and track table. Select a track and click **Play transition** (headphones) above the table to hear 4 seconds before to 4 seconds after its start.
 3. Adjust boundaries by dragging the teal start flags or orange end flags, double-clicking inside a track to split it, or right-clicking a start flag to join two tracks.
 4. Open **Titles & Discogs** in the right-hand inspector to fetch track titles, or load a `<name>-tracks.txt` file.
 5. Click **Save & export** to write `.cue` / `.txt` / `-proj.llc` cut lists next to the source file or export individual track files.
@@ -115,8 +115,8 @@ vinyl-slicer "Artist - Album - Side B.flac" --discogs 25004809 --split tracks
 
 - **Toolbar.** Open file, load demo side, transport controls (jump to music start, play/pause, position), zoom controls (in, out, fit), **Undo** / **Redo**, inspector toggle, and **Save & export**.
 - **Waveform and spectrogram.** Top overview bar for the full side with the display controls to its right, time ruler, flag strip, and main audio lane. One slider goes from **Wave** (waveform only) to **Spectrum** (spectrogram only), with both in between, as in iZotope RX; click a word to jump to that end, double-click the slider for the middle. The waveform shows knocks and clicks best, the spectrogram hum, crackle and where the music is. **Level** switches the overlay the tracks are split with. Each track has a right-pointing teal start flag and a left-pointing orange end flag; pauses between tracks are shaded. By default, the waveform is blended with an iZotope RX-style spectrogram (blue = quiet, red = loud) and overlaid with the click-proof level curve, groove-noise floor, and detection threshold.
-- **Track table.** Displays track number, editable title, start time, end time (`m:ss.cc`, `h:mm:ss`, or seconds), length, detection confidence, and row actions (play track, play transition, join with previous).
-- **Inspector (right panel).** Edits the selected track and groups five collapsible panels: **Track splitting**, **Skip repair**, **Titles & Discogs**, **Save & export**, and **Updates**.
+- **Track table.** Track number, title, start and end time (typed in place as `m:ss.cc`, `h:mm:ss`, or seconds) and length. A start after an unclear pause is marked **Check start**; click it to see the transition. **Play track**, **Play transition**, **Show track**, **Split at playhead** and **Join with previous** stand above the table and act on the selected track.
+- **Inspector (right panel).** Groups five collapsible panels: **Track splitting**, **Skip repair**, **Titles & Discogs**, **Save & export**, and **Updates**.
 
 ### Keyboard and mouse shortcuts
 
@@ -127,12 +127,13 @@ Keyboard shortcuts apply whenever no text input field is focused:
 | Play / pause | `Space` |
 | Jump to music start | `Home` |
 | Select previous / next track | `Up` / `Down`, or click a track in the waveform or table |
+| Fit a track into the waveform | Double-click its row, or **Show track** |
 | Split track | `M` at the playhead, or double-click inside a track |
 | Move track boundary | Drag a start (teal) or end (orange) flag, or type a time and press `Enter` |
 | Cancel flag drag / clear selection | `Esc` |
-| Join with previous track | `Delete`, right-click the track's start flag, or click **Join** in the row |
-| Audition transition | Click the headphones button (plays from 4 s before to 4 s after track start) |
-| Zoom / pan timeline | Mouse wheel to zoom; `Shift` + wheel, horizontal scroll, or overview bar to pan |
+| Join with previous track | `Delete`, right-click the track's start flag, or **Join with previous** |
+| Audition transition | **Play transition** (plays from 4 s before to 4 s after the track start) |
+| Zoom / pan timeline | Mouse wheel to zoom; drag the waveform, `Shift` + wheel, horizontal scroll, or the overview bar to pan |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`) |
 | Mark a fault | `Shift` + drag across the waveform, or **Mark at playhead** in **Skip repair** |
 | Adjust a fault | Drag its rose `[` start or `]` end bracket (zoom in for single milliseconds), or type the time |

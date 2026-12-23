@@ -1,11 +1,12 @@
 //! The window's state and the operations on it: loading, detection, track boundaries,
 //! Discogs and export. The window is drawn in `frame` (bars, strip, panel, dialogs),
-//! `panels` (panel contents, track table) and `wave` (waveform workspace), with the
+//! `panels` (panel contents), `table` (track table) and `wave` (waveform workspace), with the
 //! shared components of `crate::ui`.
 
 mod frame;
 mod panels;
 mod repairs;
+mod table;
 #[cfg(test)]
 mod ui_tests;
 mod updates;
@@ -25,10 +26,11 @@ use crate::faults::{self, Fault};
 use crate::history::History;
 use crate::player::Player;
 use crate::prefs;
-use crate::ui::widgets::Tone;
 use frame::About;
 
 const PEAK_BLOCK: usize = 256;
+/// Said when a time typed into the table cannot be read.
+const NOT_A_TIME: &str = "Type a time like 3:21.85";
 
 pub struct Peaks {
     data: Vec<[f32; 2]>,
@@ -373,7 +375,7 @@ pub struct SlicerApp {
     cutlist_result: Option<Result<String, String>>,
     /// The last export: how many tracks went to which folder, or why it stopped.
     export_result: Option<Result<(usize, PathBuf), String>>,
-    /// Give the Split panel's title field keyboard focus once (screenshot review).
+    /// Give the title field of the selected row keyboard focus once (screenshot review).
     focus_title_once: bool,
     /// Screenshot review only: egui paints keyboard focus only in a window that has the
     /// system focus, and the check window never has it. This pretends it has, so the
@@ -982,12 +984,15 @@ impl SlicerApp {
     fn set_start(&mut self, i: usize, t: Option<f64>) {
         self.start_overrides.remove(&i);
         let Some(t) = t else { return };
+        let n = self.cuts.len();
         if i == 0 {
             self.side_start = t;
         } else if let Some(c) = self.cuts.get_mut(i - 1) {
+            // The pause as recorded: a drag that went past it and came back leaves it there.
+            let recorded = self.history.current().filter(|d| d.cuts.len() == n).map(|d| d.cuts[i - 1].gap_start);
             c.manual |= c.pos != t;
             c.pos = t;
-            c.gap_start = c.gap_start.min(t);
+            c.gap_start = recorded.unwrap_or(c.gap_start).min(t);
         }
     }
 
@@ -1051,11 +1056,13 @@ impl SlicerApp {
         let mut doc = self.doc();
         if let Some(cur) = self.history.current() {
             doc.edited = cur.edited;
-            // A start that is back where it was was not set by hand in this drag.
+            // A start that is back where it was was not set by hand in this drag, and
+            // its pause is where it was.
             if doc.cuts.len() == cur.cuts.len() {
                 for (c, was) in doc.cuts.iter_mut().zip(&cur.cuts) {
                     if c.pos == was.pos {
                         c.manual = was.manual;
+                        c.gap_start = was.gap_start;
                     }
                 }
             }
@@ -1101,6 +1108,7 @@ impl SlicerApp {
         self.renumber_placeholders();
         self.edited = true;
         self.selected = Some(idx + 1);
+        self.scroll_table_to = self.selected;
         self.record(format!("Split at {}", fmt_time(t)));
     }
 
@@ -1140,6 +1148,7 @@ impl SlicerApp {
             self.edited = true;
             // The joined track stays selected.
             self.selected = Some(i);
+            self.scroll_table_to = self.selected;
             self.record(format!("Tracks {:02} and {:02} joined", i + 1, i + 2));
         }
     }
@@ -1331,47 +1340,22 @@ impl SlicerApp {
         self.clamp_view();
     }
 
-    /// How sure the start of track `i` is: tone, short text and an explanation.
-    /// The first track starts after the lead-in groove or at the file start; neither
-    /// is a guess. The others start after a detected pause or where the person put them.
-    fn track_status(&self, i: usize, start: f64) -> (Tone, String, &'static str) {
-        if i == 0 {
-            return if start > 0.05 {
-                (
-                    Tone::Success,
-                    format!("after lead-in ({})", fmt_time_short(start, 1.0)),
-                    "The groove before the music (lead-in) was found; the track starts where the music begins.",
-                )
-            } else {
-                (Tone::Success, "at file start".into(), "The file starts with the music (no lead-in groove in the file).")
-            };
-        }
-        match self.cuts.get(i - 1) {
-            Some(c) if c.manual => (Tone::Manual, "by hand".into(), "You set this start by hand."),
-            Some(c) if c.confidence >= 0.6 => (
-                Tone::Success,
-                format!("after pause ({:.0} %)", c.confidence * 100.0),
-                "A clear pause was found before this track.",
-            ),
-            Some(c) => (
-                Tone::Warning,
-                format!("check pause ({:.0} %)", c.confidence * 100.0),
-                "The pause before this track is unclear. Listen to the transition and move the start if needed.",
-            ),
-            None => (Tone::Neutral, String::new(), ""),
-        }
+    /// How sure the pause before track `i` is, if it is unclear enough to check. A start
+    /// set by hand is no guess, and neither is the first one.
+    fn unsure_start(&self, i: usize) -> Option<f32> {
+        let cut = self.cuts.get(i.checked_sub(1)?)?;
+        (!cut.manual && cut.confidence < 0.6).then_some(cut.confidence)
     }
 
     /// Track counts by how sure their start is (sure, to check, by hand); they add
     /// up to the track count.
     fn track_counts(&self) -> (usize, usize, usize) {
-        let sure = 1 + self.cuts.iter().filter(|c| !c.manual && c.confidence >= 0.6).count();
-        let unsure = self.cuts.iter().filter(|c| !c.manual && c.confidence < 0.6).count();
+        let unsure = (0..=self.cuts.len()).filter(|i| self.unsure_start(*i).is_some()).count();
         let manual = self.cuts.iter().filter(|c| c.manual).count();
-        (sure, unsure, manual)
+        (self.cuts.len() + 1 - unsure - manual, unsure, manual)
     }
 
-    /// Selects a track everywhere (waveform, table, Split panel). From the table the
+    /// Selects a track everywhere (waveform and table). From the table the
     /// waveform follows if the track start is out of view; from the waveform the
     /// table scrolls to the row.
     fn select_track(&mut self, i: Option<usize>, from_table: bool) {
@@ -1400,10 +1384,10 @@ impl SlicerApp {
         self.solved(About::Time);
     }
 
-    /// Applies a start time typed into the table or the Split panel.
+    /// Applies a start time typed into the table.
     fn type_start(&mut self, i: usize, text: &str) {
         let Some(t) = parse_time_input(text) else {
-            self.report(About::Time, format!("\"{text}\" is not a time"), "Use m:ss, h:mm:ss or seconds.");
+            self.toast(NOT_A_TIME);
             return;
         };
         self.solved_time();
@@ -1417,10 +1401,10 @@ impl SlicerApp {
         }
     }
 
-    /// Applies an end time typed into the table or the Split panel.
+    /// Applies an end time typed into the table.
     fn type_end(&mut self, i: usize, text: &str) {
         let Some(t) = parse_time_input(text) else {
-            self.report(About::Time, format!("\"{text}\" is not a time"), "Use m:ss, h:mm:ss or seconds.");
+            self.toast(NOT_A_TIME);
             return;
         };
         self.solved_time();
@@ -1578,7 +1562,8 @@ impl SlicerApp {
         egui::CentralPanel::default().frame(theme::canvas()).show(ui, |ui| {
             if self.audio.is_some() {
                 let low = ctx.content_rect().height() < metric::LOW_WINDOW;
-                let margin = egui::Margin { left: space::M as i8, right: space::M as i8, top: space::S as i8, bottom: 0 };
+                // The table keeps its own room on the right, for its scrollbar.
+                let margin = egui::Margin { left: space::M as i8, right: 0, top: space::S as i8, bottom: 0 };
                 egui::Panel::bottom("tracks")
                     .resizable(false)
                     .exact_size(if low { metric::TABLE_H_LOW } else { metric::TABLE_H })

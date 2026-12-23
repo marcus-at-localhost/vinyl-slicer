@@ -1,33 +1,17 @@
-//! The contents of the panels and dialogs as far as they are not rebuilt yet, the
-//! track table and the drop outline. Built from the shared components in `crate::ui`.
+//! The contents of the panels and dialogs as far as they are not rebuilt yet, and the
+//! drop outline. Built from the shared components in `crate::ui`.
 
 use eframe::egui::{
-    self, Align, Align2, Button, CornerRadius, DragValue, Id, Label, Layout, Rect, RichText, ScrollArea, Sense, Slider,
-    Stroke, TextEdit, Ui, UiBuilder, Vec2,
+    self, Align2, Button, CornerRadius, DragValue, Id, Label, RichText, Slider, Stroke, TextEdit, Ui,
 };
 
-use super::{ExportStatus, SlicerApp, fmt_time, is_lossy};
+use super::{ExportStatus, SlicerApp, is_lossy};
 use crate::detect::Settings;
 use crate::discogs;
 use crate::export::Format;
 use crate::ui::icons;
-use crate::ui::theme::{self, color, metric, space};
+use crate::ui::theme::{self, color, space};
 use crate::ui::widgets::{self as w, Kind, Tone};
-
-const SHORTCUTS: &str = "Waveform\n\
-    • Drag a start flag (pointing right) or an end flag (pointing left) to move it\n\
-    • Click: select the track and move the playhead\n\
-    • Double-click inside a track: split it there\n\
-    • Right-click a start flag: join the track with the one before\n\
-    • Mouse wheel: zoom · Shift/side wheel or drag: scroll\n\
-    • Shift+drag: mark a fault (skip) · drag its brackets [ ] to the exact millisecond\n\n\
-    Keys (when no text field is active)\n\
-    • Space: play / pause · Home: to the music start\n\
-    • M: split at the playhead · Delete: join the selected track with the one before\n\
-    • Delete with a fault selected: remove its mark (the audio is not touched)\n\
-    • Ctrl+Z: undo · Ctrl+Y or Ctrl+Shift+Z: redo\n\
-    • Esc while dragging a flag: put it back · Up / Down: select the previous / next track\n\
-    • Esc: clear the selection";
 
 impl SlicerApp {
     /// An outline over the whole window while files are dragged over it.
@@ -41,88 +25,6 @@ impl SlicerApp {
         painter.rect_filled(rect, CornerRadius::same(8), theme::alpha(color::CANVAS, 0.75));
         painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(2.0, color::ACCENT), egui::StrokeKind::Inside);
         painter.text(rect.center(), Align2::CENTER_CENTER, icons::label(icons::OPEN, "Drop to open the side"), theme::title(), color::TEXT);
-    }
-
-    pub(super) fn track_section(&mut self, ui: &mut Ui) {
-        let slices = self.slices();
-        let Some(i) = self.selected.filter(|i| *i < slices.len() && self.audio.is_some()) else {
-            w::section_title(ui, icons::LIST, "Track");
-            ui.add_space(space::XS);
-            if self.audio.is_none() {
-                w::note(ui, "Open a side or try the demo.");
-            } else {
-                w::note(ui, "Select a track to edit its title and times.");
-            }
-            return;
-        };
-        let (s, e) = slices[i];
-        ui.horizontal(|ui| {
-            w::section_title(ui, icons::LIST, &format!("Track {:02}", i + 1));
-            ui.label(RichText::new(format!("of {}", slices.len())).color(color::DIM));
-        });
-        let (tone, text, tip) = self.track_status(i, s);
-        w::status(ui, tone, &format!("Start {text}")).on_hover_text(tip);
-        ui.add_space(space::XS);
-
-        let focus_title = std::mem::take(&mut self.focus_title_once);
-        let mut title_edited = false;
-        w::property(ui, "Title", None, |ui| {
-            let r = ui.add(TextEdit::singleline(&mut self.titles[i]).id(Id::unique("track_title")).desired_width(f32::INFINITY));
-            if focus_title {
-                r.request_focus();
-                r.scroll_to_me(None);
-            }
-            // The title is part of the cut list: one history step when editing ends.
-            title_edited = r.lost_focus();
-        });
-        if title_edited {
-            self.record(format!("Title of track {:02} changed", i + 1));
-        }
-        let tip = "Type m:ss.cc, h:mm:ss or seconds. Enter applies, Esc cancels.";
-        let start = w::property(ui, "Start", Some(tip), |ui| {
-            let (_, v) = w::committed_field(ui, Id::unique(("track_start", i)), &fmt_time(s), 104.0, true);
-            v
-        });
-        let end = w::property(ui, "End", Some(tip), |ui| {
-            let (_, v) = w::committed_field(ui, Id::unique(("track_end", i)), &fmt_time(e), 104.0, true);
-            v
-        });
-        w::property(ui, "Length", None, |ui| {
-            ui.label(RichText::new(fmt_time(e - s)).font(theme::body()).color(color::TEXT));
-        });
-        if let Some(t) = start {
-            self.type_start(i, &t);
-        }
-        if let Some(t) = end {
-            self.type_end(i, &t);
-        }
-
-        ui.add_space(space::XS);
-        ui.horizontal_wrapped(|ui| {
-            if w::button(ui, Kind::Secondary, "Play track", "Play from the track start", None).clicked() {
-                self.player.play_range(s, None);
-            }
-            if i > 0 && w::button(ui, Kind::Secondary, "Transition", "Listen from 4 s before to 4 s after the start", None).clicked() {
-                self.player.play_range(s - 4.0, Some(s + 4.0));
-            }
-            if w::button(ui, Kind::Secondary, "Show", "Fit this track into the waveform view", None).clicked() {
-                let pad = ((e - s) * 0.04).max(0.5);
-                self.show_range(s - pad, e + pad);
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            let ph = self.player.position();
-            let can_split = ph > s + 0.2 && ph < e - 0.2;
-            let why = (!can_split).then_some("Put the playhead inside this track first");
-            if w::button(ui, Kind::Secondary, "Split at playhead", "Split this track at the playhead (M)", why).clicked() {
-                self.add_cut(ph);
-            }
-            if i > 0 {
-                if w::button(ui, Kind::Secondary, "Join with previous", "Join with the track before (Delete)", None).clicked() {
-                    self.join_with_previous(i);
-                }
-            }
-        });
     }
 
     pub(super) fn detection_section(&mut self, ui: &mut Ui) {
@@ -286,6 +188,12 @@ impl SlicerApp {
         if let Some(n) = set_count {
             self.settings.track_count = n as u32;
             self.redetect(&format!("Detected again for {n} tracks"));
+        }
+        // Until the Titles panel has its own way to take titles from a file.
+        ui.add_space(space::XS);
+        let why = (!self.audio.as_ref().is_some_and(|a| a.path.is_some())).then_some("Only for a side opened from a file");
+        if w::button(ui, Kind::Secondary, "Names from file", "Read the track names file beside the side", why).clicked() {
+            self.load_names_from_side();
         }
     }
 
@@ -495,247 +403,5 @@ impl SlicerApp {
             }
             None => {}
         }
-    }
-
-    // ------------------------------------------------------------------ track table
-
-    pub(super) fn track_table(&mut self, ui: &mut Ui) {
-        let has_file = self.audio.as_ref().is_some_and(|a| a.path.is_some());
-        let n = self.cuts.len() + 1;
-        let (_, unsure, _) = self.track_counts();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Tracks").font(theme::title()).color(color::TEXT));
-            ui.label(RichText::new(format!("{n}")).color(color::DIM));
-            if unsure > 0 {
-                w::status(ui, Tone::Warning, &format!("{unsure} to check"));
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add(Button::new(icons::label(icons::INFO, "Shortcuts")).frame_when_inactive(false).min_size(Vec2::new(0.0, metric::BUTTON_H)))
-                    .on_hover_text(SHORTCUTS);
-                let why = (!has_file).then_some("Only for a side opened from a file");
-                if w::button(ui, Kind::Secondary, "Names from file", "Read the track names file beside the side", why).clicked() {
-                    self.load_names_from_side();
-                }
-            });
-        });
-        ui.add_space(space::XS);
-
-        let width = ui.available_width();
-        let cols = Columns::new(width);
-        // Header.
-        let (head, _) = ui.allocate_exact_size(Vec2::new(width, metric::HEADER_ROW_H), Sense::hover());
-        let p = ui.painter();
-        let headers = [
-            (cols.num, "#", Align::Max),
-            (cols.title, "Title", Align::Min),
-            (cols.start, "Start", Align::Min),
-            (cols.end, "End", Align::Min),
-            (cols.length, "Length", Align::Min),
-            (cols.status, "Start found", Align::Min),
-        ];
-        for ((a, b), text, align) in headers {
-            if b - a < if text == "Start found" { 60.0 } else { 1.0 } {
-                continue;
-            }
-            let (x, anchor) = if align == Align::Max { (head.left() + b - 6.0, Align2::RIGHT_CENTER) } else { (head.left() + a + 5.0, Align2::LEFT_CENTER) };
-            p.text(egui::pos2(x, head.center().y), anchor, text, theme::small(), color::DIM);
-        }
-        p.line_segment([head.left_bottom(), head.right_bottom()], Stroke::new(1.0, color::LINE));
-
-        let slices = self.slices();
-        let mut select: Option<usize> = None;
-        let mut focus: Option<(f64, f64)> = None;
-        let mut play: Option<(f64, Option<f64>)> = None;
-        let mut join: Option<usize> = None;
-        let mut typed_start: Option<(usize, String)> = None;
-        let mut typed_end: Option<(usize, String)> = None;
-        let mut title_edited: Option<usize> = None;
-        let mut zoom: Option<(f64, f64)> = None;
-        let scroll_to = self.scroll_table_to.take();
-        let statuses: Vec<_> = slices.iter().enumerate().map(|(i, (s, _))| self.track_status(i, *s)).collect();
-
-        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let width = ui.available_width();
-            let cols = Columns::new(width);
-            for (i, (s, e)) in slices.iter().copied().enumerate() {
-                let (row, resp) = ui.allocate_exact_size(Vec2::new(width, metric::ROW_H), Sense::click());
-                let selected = self.selected == Some(i);
-                let hovered = ui.rect_contains_pointer(row);
-                if scroll_to == Some(i) {
-                    resp.scroll_to_me(None);
-                }
-                let p = ui.painter().clone();
-                if selected {
-                    p.rect_filled(row, CornerRadius::ZERO, color::HOVER);
-                    p.rect_filled(Rect::from_min_size(row.min, Vec2::new(3.0, row.height())), CornerRadius::ZERO, color::ACCENT);
-                } else if hovered {
-                    p.rect_filled(row, CornerRadius::ZERO, theme::alpha(color::BUTTON, 0.6));
-                }
-                p.line_segment([row.left_bottom(), row.right_bottom()], Stroke::new(1.0, color::LINE));
-                if resp.clicked() {
-                    select = Some(i);
-                }
-                if resp.double_clicked() {
-                    zoom = Some((s, e));
-                }
-                let cell = |r: (f32, f32)| Rect::from_x_y_ranges(row.left() + r.0..=row.left() + r.1, row.top() + 2.0..=row.bottom() - 2.0);
-                // `DIM` is too faint on the selected row's fill.
-                let quiet = if selected { color::LABEL } else { color::DIM };
-                let num_col = if selected { color::TEXT } else { color::DIM };
-                let num_rect = cell(cols.num);
-                p.text(egui::pos2(num_rect.right() - 6.0, row.center().y), Align2::RIGHT_CENTER, format!("{:02}", i + 1), theme::body(), num_col);
-
-                let framed = selected || hovered;
-                let mut child = ui.new_child(UiBuilder::new().id_salt(("row", i)).max_rect(cell(cols.title)).layout(Layout::left_to_right(Align::Center)));
-                let mut edit = TextEdit::singleline(&mut self.titles[i]).id(Id::unique(("title", i))).desired_width(f32::INFINITY).align(egui::Align2::LEFT_CENTER);
-                if !framed {
-                    edit = edit.frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(5, 4)));
-                }
-                let r = child.add_sized(child.available_size(), edit);
-                if r.gained_focus() {
-                    select = Some(i);
-                }
-                // A title typed here becomes one history step when the field is left.
-                if r.lost_focus() {
-                    title_edited = Some(i);
-                }
-
-                for (col, is_end) in [(cols.start, false), (cols.end, true)] {
-                    let mut child = ui.new_child(UiBuilder::new().id_salt(("time", i, is_end)).max_rect(cell(col)).layout(Layout::left_to_right(Align::Center)));
-                    let t = if is_end { e } else { s };
-                    let id = Id::unique(("table_time", i, is_end));
-                    let (r, v) = w::committed_field(&mut child, id, &fmt_time(t), col.1 - col.0, framed);
-                    let r = r.on_hover_text(if is_end { "End: type m:ss.cc, Enter applies, Esc cancels" } else { "Start: type m:ss.cc, Enter applies, Esc cancels" });
-                    if r.gained_focus() {
-                        select = Some(i);
-                    }
-                    if let Some(v) = v {
-                        if is_end {
-                            typed_end = Some((i, v));
-                        } else {
-                            typed_start = Some((i, v));
-                        }
-                    }
-                }
-                if cols.length.1 > cols.length.0 {
-                    let r = cell(cols.length);
-                    p.text(egui::pos2(r.left() + 5.0, row.center().y), Align2::LEFT_CENTER, fmt_time(e - s), theme::body(), quiet);
-                }
-
-                let (tone, text, tip) = &statuses[i];
-                let mut child = ui.new_child(UiBuilder::new().id_salt(("status", i)).max_rect(cell(cols.status)).layout(Layout::left_to_right(Align::Center)));
-                child.add_space(5.0);
-                // In a narrow status column the text loses its bracketed detail (the
-                // percentage); the tooltip and the Split panel keep all of it.
-                let shown = if cols.status_icon_only {
-                    String::new()
-                } else if cols.status.1 - cols.status.0 < 160.0 {
-                    text.split(" (").next().unwrap_or(text).to_owned()
-                } else {
-                    text.clone()
-                };
-                let r = child
-                    .add(Label::new(RichText::new(icons::label(tone.icon(), &shown)).color(if *tone == Tone::Neutral { quiet } else { tone.color() })).truncate().sense(Sense::click()))
-                    .on_hover_text(format!("{tip}\nClick: show the transition in the waveform."));
-                if r.clicked() {
-                    select = Some(i);
-                    focus = Some((s - 6.0, s + 6.0));
-                }
-
-                let mut child = ui.new_child(UiBuilder::new().id_salt(("actions", i)).max_rect(cell(cols.actions)).layout(Layout::left_to_right(Align::Center)));
-                child.spacing_mut().item_spacing.x = 2.0;
-                if w::row_icon_button(&mut child, icons::PLAY, "Play from the track start").clicked() {
-                    play = Some((s, None));
-                }
-                if i > 0 {
-                    if w::row_icon_button(&mut child, icons::LISTEN, "Listen to the transition (4 s before to 4 s after the start)").clicked() {
-                        play = Some((s - 4.0, Some(s + 4.0)));
-                    }
-                    if w::row_icon_button(&mut child, icons::JOIN, "Join with the previous track").clicked() {
-                        join = Some(i);
-                    }
-                }
-            }
-        });
-
-        if let Some((a, b)) = play {
-            self.player.play_range(a, b);
-        }
-        if let Some((i, t)) = typed_start {
-            self.type_start(i, &t);
-        }
-        if let Some((i, t)) = typed_end {
-            self.type_end(i, &t);
-        }
-        if let Some(i) = title_edited {
-            self.record(format!("Title of track {:02} changed", i + 1));
-        }
-        if let Some(i) = select {
-            self.select_track(Some(i), true);
-        }
-        if let Some(i) = join {
-            self.join_with_previous(i);
-        }
-        if let Some((a, b)) = focus {
-            self.show_range(a, b);
-        }
-        if let Some((a, b)) = zoom {
-            let pad = ((b - a) * 0.04).max(0.5);
-            self.show_range(a - pad, b + pad);
-        }
-    }
-}
-
-/// Column ranges (x from, x to) of the track table for a given width. The length
-/// column is dropped first when the table gets narrow; the title takes the rest.
-struct Columns {
-    num: (f32, f32),
-    title: (f32, f32),
-    start: (f32, f32),
-    end: (f32, f32),
-    length: (f32, f32),
-    status: (f32, f32),
-    actions: (f32, f32),
-    /// The status column is too narrow for text: only the symbol is shown.
-    status_icon_only: bool,
-}
-
-impl Columns {
-    fn new(width: f32) -> Self {
-        let gap = space::S;
-        let narrow = width < 780.0;
-        let num = 36.0;
-        let time = 100.0;
-        let length = if narrow { 0.0 } else { 84.0 };
-        let actions = 96.0;
-        let gaps = if narrow { 5.0 } else { 6.0 };
-        let min_title = 90.0;
-        let fixed = |status: f32| num + 2.0 * time + length + status + actions + gap * gaps;
-        // The title keeps at least `min_title` (it is edited here). Only when the table is
-        // too narrow for that, the status column gives way: first its text, then down to
-        // the symbol alone, so the last column is never clipped.
-        let full_status = if narrow { 156.0 } else { 184.0 };
-        let icon_only = 28.0;
-        let squeeze = ((fixed(full_status) + min_title) - width).max(0.0).min((full_status - icon_only).max(0.0));
-        let status = full_status - squeeze;
-        let status_icon_only = status < 60.0;
-        let title = (width - fixed(status)).max(60.0);
-        let mut x = 0.0;
-        let mut take = |w: f32| {
-            let r = (x, x + w);
-            if w > 0.0 {
-                x += w + gap;
-            }
-            r
-        };
-        let num = take(num);
-        let title = take(title);
-        let start = take(time);
-        let end = take(time);
-        let length = take(length);
-        let status = take(status);
-        let actions = take(actions);
-        Self { num, title, start, end, length, status, actions, status_icon_only }
     }
 }

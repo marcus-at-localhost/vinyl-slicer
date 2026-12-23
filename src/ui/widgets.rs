@@ -995,12 +995,19 @@ pub fn progress(ui: &mut Ui, share: f32, text: &str) -> bool {
 /// leaving the field); Escape cancels. While it has focus, the typed text is kept
 /// in memory, independent of `current`. Returns the field and the committed text.
 pub fn committed_field(ui: &mut Ui, id: Id, current: &str, width: f32, framed: bool) -> (Response, Option<String>) {
+    committed(ui, id, current, |ui, text| {
+        let mut edit = TextEdit::singleline(text).id(id).desired_width(width).align(egui::Align2::LEFT_CENTER);
+        if !framed {
+            edit = edit.frame(Frame::NONE.inner_margin(Margin::symmetric(5, 4)));
+        }
+        ui.add_sized(Vec2::new(width, metric::BUTTON_H), edit)
+    })
+}
+
+/// The field that `add` draws over the typed text, applied when editing ends.
+fn committed(ui: &mut Ui, id: Id, current: &str, add: impl FnOnce(&mut Ui, &mut String) -> Response) -> (Response, Option<String>) {
     let mut buf = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| current.to_owned());
-    let mut edit = TextEdit::singleline(&mut buf).id(id).desired_width(width).align(egui::Align2::LEFT_CENTER);
-    if !framed {
-        edit = edit.frame(Frame::NONE.inner_margin(Margin::symmetric(5, 4)));
-    }
-    let r = ui.add_sized(Vec2::new(width, metric::BUTTON_H), edit);
+    let r = add(ui, &mut buf);
     let mut out = None;
     if r.has_focus() {
         ui.data_mut(|d| d.insert_temp(id, buf));
@@ -1011,6 +1018,147 @@ pub fn committed_field(ui: &mut Ui, id: Id, current: &str, width: f32, framed: b
         ui.data_mut(|d| d.remove::<String>(id));
     }
     (r, out)
+}
+
+// ------------------------------------------------------------------ the table
+
+/// The room between the edge of a cell and its text, the same in a field and in plain
+/// text, so that the texts of a column stand under each other.
+pub const CELL_PAD: f32 = 3.0;
+
+/// The title bar of a table: its name and, beside it, the icon buttons that act on the
+/// selected row, at the size of panel icons.
+pub fn toolbar(ui: &mut Ui, title: &str, icons: impl FnOnce(&mut Ui)) {
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), metric::BUTTON_L), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_height(metric::BUTTON_L);
+        ui.spacing_mut().item_spacing.x = space::XS;
+        ui.add(Label::new(RichText::new(title).font(theme::title()).color(color::TEXT)));
+        let tagged = UiStackInfo::default().with_tag(PANEL_ICONS);
+        ui.scope_builder(UiBuilder::new().ui_stack_info(tagged).layout(Layout::left_to_right(Align::Center)), icons);
+    });
+}
+
+/// The column names over a table. Each is (x from the left edge of the head, name,
+/// whether that x is where the name ends).
+pub fn table_head(ui: &mut Ui, width: f32, names: &[(f32, &str, bool)]) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, metric::HEADER_ROW_H), Sense::hover());
+    let p = painter(ui);
+    for &(x, name, ends) in names {
+        let anchor = if ends { egui::Align2::RIGHT_CENTER } else { egui::Align2::LEFT_CENTER };
+        p.text(egui::pos2(rect.left() + x, rect.center().y), anchor, name, theme::small(), color::DIM);
+    }
+    p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, color::LINE));
+}
+
+/// One row of a table, to be filled with cells. `name` is what it is called.
+pub fn table_row(ui: &mut Ui, width: f32, name: &str, selected: bool) -> (Rect, Response) {
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(width, metric::ROW_H), Sense::click());
+    describe(&r, egui::Role::Button, name, Some(selected));
+    let p = ui.painter().clone();
+    if selected {
+        p.rect_filled(rect, 0.0, color::HOVER);
+        p.rect_filled(Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())), 0.0, color::ACCENT);
+    } else if ui.rect_contains_pointer(rect) {
+        p.rect_filled(rect, 0.0, color::BUTTON);
+    }
+    p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, color::LINE));
+    if r.has_focus() {
+        ring(ui, rect.shrink(RING + RING_W));
+    }
+    (rect, r)
+}
+
+/// Plain text in a cell, on the same line as the text of the fields beside it. `quiet`
+/// for what is only read; `ends` puts it against the right edge.
+pub fn cell_text(ui: &Ui, cell: Rect, text: &str, quiet: bool, selected: bool, ends: bool) {
+    // `DIM` is too faint on the selected row's fill.
+    let ink = match (quiet, selected) {
+        (false, _) => color::TEXT,
+        (true, true) => color::LABEL,
+        (true, false) => color::DIM,
+    };
+    let p = painter(ui);
+    let galley = p.layout_no_wrap(text.to_owned(), theme::body(), ink);
+    let x = if ends { cell.right() - CELL_PAD - galley.size().x } else { cell.left() + CELL_PAD };
+    p.galley(egui::pos2(x, cell.center().y - galley.size().y / 2.0), galley, ink);
+}
+
+/// The field of a cell: it fills `cell`, has a frame only when `framed` or focused, and
+/// its text stays where it is either way. A text too long for it ends in `…` until the
+/// field has the focus. `name` is its accessible name.
+pub fn cell_field(ui: &mut Ui, cell: Rect, id: Id, name: &str, text: &mut String, framed: bool) -> Response {
+    let focused = ui.memory(|m| m.has_focus(id));
+    let shown = framed || focused;
+    let edge = if shown { color::EDGE } else { color::CLEAR };
+    let frame = Frame::new()
+        .fill(if shown { color::FIELD } else { color::CLEAR })
+        .stroke(Stroke::new(1.0, edge))
+        .corner_radius(corner(metric::RADIUS))
+        .inner_margin(Margin::symmetric(CELL_PAD as i8 - 1, 0));
+    let mut elided = false;
+    let mut cut_short = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.as_str().to_owned(), theme::body(), color::TEXT);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        elided = galley.elided;
+        galley
+    };
+    let r = ui
+        .scope(|ui| {
+            // A field is at least as high as a control; in a row it is as high as its cell.
+            ui.spacing_mut().interact_size = Vec2::new(0.0, cell.height());
+            let mut edit = TextEdit::singleline(text)
+                .id(id)
+                .frame(frame)
+                .font(theme::body())
+                .text_color(color::TEXT)
+                .desired_width(cell.width())
+                .min_size(cell.size())
+                .align(egui::Align2::LEFT_CENTER);
+            if !focused {
+                edit = edit.layouter(&mut cut_short);
+            }
+            ui.put(cell, edit)
+        })
+        .inner;
+    ui.ctx().accesskit_node_builder(id, |node| node.set_label(name));
+    if r.has_focus() {
+        ring(ui, cell);
+    }
+    if elided {
+        r.on_hover_text(RichText::new(text.as_str()).font(theme::small()))
+    } else {
+        r
+    }
+}
+
+/// A cell field that applies its text like `committed_field`. Returns the committed text.
+pub fn cell_time(ui: &mut Ui, cell: Rect, id: Id, name: &str, current: &str, framed: bool, tip: &str) -> (Response, Option<String>) {
+    let (r, out) = committed(ui, id, current, |ui, text| cell_field(ui, cell, id, name, text, framed));
+    (tooltip(r, tip, None), out)
+}
+
+/// The mark of a row whose start the person should check: a warning and `name`, only
+/// the warning where there is no room for both.
+pub fn check_mark(ui: &mut Ui, cell: Rect, name: &str, tip: &str, icon_only: bool) -> Response {
+    let r = ui.interact(cell, ui.scope_id().with(("check", name)), Sense::click());
+    describe(&r, egui::Role::Button, name, None);
+    let (hovered, focused) = look(&r);
+    let p = painter(ui);
+    if hovered {
+        p.rect_filled(cell, corner(metric::RADIUS), color::BUTTON);
+    }
+    let y = cell.center().y;
+    let x = if icon_only { cell.center().x - metric::ICON / 2.0 } else { cell.left() + CELL_PAD };
+    p.text(egui::pos2(x, y), egui::Align2::LEFT_CENTER, icons::WARNING, theme::icon(metric::ICON), color::WARN);
+    if !icon_only {
+        p.text(egui::pos2(x + metric::ICON + space::XS, y), egui::Align2::LEFT_CENTER, name, theme::body(), color::WARN);
+    }
+    if focused {
+        ring(ui, cell);
+    }
+    let tip = if icon_only { format!("{name}\n{tip}") } else { tip.to_owned() };
+    tooltip(r, &tip, None)
 }
 
 // ------------------------------------------------------------------ old helpers
@@ -1051,17 +1199,11 @@ impl Tone {
     }
 }
 
-/// A quiet icon button for table rows. Goes with the track table (Task 7) and the
-/// fault list (Task 8).
+/// A quiet icon button for the rows of the fault list. Goes with it (Task 8).
 pub fn row_icon_button(ui: &mut Ui, icon: &str, name: &str) -> Response {
     let r = ui.add(egui::Button::new(RichText::new(icon).font(theme::icon(metric::ICON))).frame_when_inactive(false).min_size(Vec2::splat(26.0)));
     describe(&r, egui::Role::Button, name, None);
     r.on_hover_text(name)
-}
-
-/// A non-collapsible group title (the selected-track section). Goes with it (Task 7).
-pub fn section_title(ui: &mut Ui, icon: &str, title: &str) {
-    ui.label(RichText::new(icons::label(icon, title)).font(theme::title()).color(color::TEXT));
 }
 
 /// A small uppercase label inside a section. Goes with the panels (Tasks 8 to 11).
@@ -1071,7 +1213,7 @@ pub fn subheading(ui: &mut Ui, text: &str) {
 }
 
 /// A labelled row: fixed-width label column, then the control(s). Goes with the
-/// panels (Tasks 7 to 11).
+/// panels (Tasks 8 to 11).
 pub fn property<R>(ui: &mut Ui, label: &str, tip: Option<&str>, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
         let r = ui
@@ -1088,8 +1230,7 @@ pub fn property<R>(ui: &mut Ui, label: &str, tip: Option<&str>, add: impl FnOnce
     .inner
 }
 
-/// A status: symbol and text in the tone's color. Goes with the track table and the
-/// Split panel (Tasks 7 and 8).
+/// A status: symbol and text in the tone's color. Goes with the Split panel (Task 8).
 pub fn status(ui: &mut Ui, tone: Tone, text: &str) -> Response {
     ui.label(RichText::new(icons::label(tone.icon(), text)).color(tone.color()))
 }
