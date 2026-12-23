@@ -11,6 +11,7 @@ use super::frame::{About, Dialog, Dot, Problem, Tool};
 use super::{ExportStatus, Loaded, Peaks, SlicerApp, Spectro};
 use crate::export::Format;
 use crate::prefs::Window;
+use crate::ui::theme::{alpha, color};
 use crate::{audio, detect, faults};
 
 /// A window with the analysed demo side, as after loading a file.
@@ -735,4 +736,370 @@ fn another_side_closes_the_dialogs_and_ends_the_problems_of_the_one_before() {
         assert!(app.problem.is_none(), "{about:?}");
         assert_eq!(app.dialog, None);
     }
+}
+
+// ------------------------------------------------------------------ the waveform: mouse rules
+
+type Side = Harness<'static, SlicerApp>;
+
+/// The demo side in its window, as a waveform only: the spectrogram is slow to draw in a
+/// test build and no mouse rule depends on it.
+fn side() -> Side {
+    let mut app = demo_app();
+    app.spectro_mix = 0.0;
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(3);
+    w
+}
+
+/// Where the time `t` is in the waveform, in the flag strip or in the middle of the lane.
+fn at(w: &Side, t: f64, flags: bool) -> egui::Pos2 {
+    let r = w.get_by_label("Waveform").rect();
+    let x = r.left() + ((t - w.state().view_start) / w.state().view_len) as f32 * r.width();
+    egui::pos2(x, if flags { r.top() + 11.0 } else { r.center().y })
+}
+
+/// A press and a release in one frame, with the pointer already there.
+fn press_release(w: &mut Side, pos: egui::Pos2, button: egui::PointerButton) {
+    for pressed in [true, false] {
+        w.input_mut().events.push(egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::NONE });
+    }
+    w.step();
+}
+
+fn click(w: &mut Side, pos: egui::Pos2, button: egui::PointerButton) {
+    w.hover_at(pos);
+    w.step();
+    press_release(w, pos, button);
+}
+
+/// Press at `from`, hold until that is a drag, move to `to`; the button stays down. The
+/// window takes the place where a drag begins, so holding first makes it `from`.
+fn drag(w: &mut Side, from: egui::Pos2, to: egui::Pos2) {
+    w.hover_at(from);
+    w.step();
+    w.drag_at(from);
+    w.run_steps(6);
+    w.hover_at(to);
+    w.run_steps(2);
+}
+
+fn release(w: &mut Side, pos: egui::Pos2) {
+    w.drop_at(pos);
+    w.run_steps(3);
+}
+
+#[test]
+fn dragging_a_flag_moves_the_start_and_is_one_step() {
+    let mut w = side();
+    let before = w.state().slices()[1].0;
+    let from = at(&w, before, true) + egui::vec2(8.0, 0.0);
+    let to = from + egui::vec2(20.0, 0.0);
+    let wanted = w.state().view_len * f64::from(to.x - w.get_by_label("Waveform").rect().left()) / f64::from(w.get_by_label("Waveform").rect().width());
+    drag(&mut w, from, to);
+    release(&mut w, to);
+    let after = w.state().slices()[1].0;
+    assert!((after - wanted).abs() < 0.01, "{before} -> {after}, pointer at {wanted}");
+    assert_eq!(w.state().selected, Some(1));
+    w.state_mut().undo();
+    assert_eq!(toast_text(w.state()), "Undone: Start flag of track 02 moved");
+    assert_eq!(w.state().slices()[1].0, before);
+}
+
+#[test]
+fn a_boundary_line_is_dragged_in_the_lane() {
+    let mut w = side();
+    let before = w.state().slices()[1].1;
+    let from = at(&w, before, false) + egui::vec2(-3.0, 0.0);
+    let to = from - egui::vec2(30.0, 0.0);
+    drag(&mut w, from, to);
+    release(&mut w, to);
+    assert!(w.state().slices()[1].1 < before - 2.0, "{:?}", w.state().slices()[1]);
+}
+
+#[test]
+fn esc_puts_a_dragged_flag_back() {
+    let mut w = side();
+    let before = w.state().slices()[1].0;
+    let from = at(&w, before, true) + egui::vec2(8.0, 0.0);
+    drag(&mut w, from, from + egui::vec2(20.0, 0.0));
+    w.key_press(egui::Key::Escape);
+    w.run_steps(3);
+    assert_eq!(w.state().slices()[1].0, before);
+}
+
+#[test]
+fn shift_drag_marks_a_fault_and_a_plain_drag_pans() {
+    let mut w = side();
+    let (from, to) = (at(&w, 50.0, false), at(&w, 60.0, false));
+    w.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    drag(&mut w, from, to);
+    release(&mut w, to);
+    w.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    w.run_steps(2);
+    let f = &w.state().faults;
+    assert_eq!(f.len(), 1);
+    assert!((f[0].start - 50.0).abs() < 0.2 && (f[0].end - 60.0).abs() < 0.2, "{f:?}");
+
+    w.state_mut().show_range(40.0, 80.0);
+    w.run_steps(2);
+    let (from, to) = (at(&w, 70.0, false), at(&w, 65.0, false));
+    drag(&mut w, from, to);
+    release(&mut w, to);
+    assert!((w.state().view_start - 45.0).abs() < 0.5, "{}", w.state().view_start);
+    assert_eq!(w.state().faults.len(), 1);
+}
+
+#[test]
+fn a_bracket_is_dragged_and_wins_over_a_track_line() {
+    let mut w = side();
+    let line = w.state().slices()[1].0;
+    w.state_mut().add_fault(line, line + 10.0);
+    w.run_steps(2);
+    let from = at(&w, line, false) + egui::vec2(2.0, 0.0);
+    let to = from + egui::vec2(20.0, 0.0);
+    drag(&mut w, from, to);
+    release(&mut w, to);
+    assert_eq!(w.state().slices()[1].0, line, "the track line stays");
+    assert!(w.state().faults[0].start > line + 2.0, "{:?}", w.state().faults);
+    w.state_mut().undo();
+    assert_eq!(toast_text(w.state()), "Undone: Fault 01 start moved");
+}
+
+#[test]
+fn a_click_on_a_fault_selects_it_and_opens_repair() {
+    for tool in [Some(Tool::Split), Some(Tool::Titles), None] {
+        let mut w = side();
+        w.state_mut().add_fault(50.0, 60.0);
+        w.state_mut().selected_fault = None;
+        w.state_mut().tool = tool;
+        w.run_steps(3);
+        let p = at(&w, 55.0, false);
+        click(&mut w, p, egui::PointerButton::Primary);
+        w.run_steps(3);
+        assert_eq!(w.state().tool, Some(Tool::Repair), "{tool:?}");
+        assert_eq!(w.state().selected_fault, Some(0), "{tool:?}");
+        assert!((w.state().player.position() - 45.0).abs() < 0.01, "{}", w.state().player.position());
+    }
+}
+
+#[test]
+fn a_click_elsewhere_or_esc_ends_the_fault_selection() {
+    let mut w = side();
+    w.state_mut().add_fault(50.0, 60.0);
+    w.state_mut().select_fault(Some(0), false);
+    w.run_steps(2);
+    let p = at(&w, 80.0, false);
+    click(&mut w, p, egui::PointerButton::Primary);
+    w.run_steps(2);
+    assert_eq!(w.state().selected_fault, None);
+    assert_eq!(w.state().selected, Some(2), "the click selects the track there");
+    assert!((w.state().player.position() - 80.0).abs() < 0.2);
+    w.state_mut().select_fault(Some(0), false);
+    w.run_steps(2);
+    w.key_press(egui::Key::Escape);
+    w.run_steps(3);
+    assert_eq!(w.state().selected_fault, None);
+}
+
+#[test]
+fn a_click_on_a_flag_selects_its_track_and_goes_to_its_start() {
+    let mut w = side();
+    let (start, end) = w.state().slices()[3];
+    let p = at(&w, end, true) - egui::vec2(8.0, 0.0);
+    click(&mut w, p, egui::PointerButton::Primary);
+    w.run_steps(2);
+    assert_eq!(w.state().selected, Some(3));
+    assert!((w.state().player.position() - start).abs() < 0.01);
+}
+
+#[test]
+fn a_double_click_splits_the_track() {
+    let mut w = side();
+    let cuts = w.state().cuts.len();
+    let p = at(&w, 80.0, false);
+    click(&mut w, p, egui::PointerButton::Primary);
+    // The next frame, well within the time of a double click.
+    press_release(&mut w, p, egui::PointerButton::Primary);
+    w.run_steps(3);
+    assert_eq!(w.state().cuts.len(), cuts + 1);
+    assert!(w.state().cuts.iter().any(|c| c.manual && (c.pos - 80.0).abs() < 0.2));
+}
+
+#[test]
+fn a_right_click_on_a_start_flag_joins_the_tracks() {
+    let mut w = side();
+    let cuts = w.state().cuts.len();
+    let start = w.state().slices()[1].0;
+    let p = at(&w, start, true) + egui::vec2(8.0, 0.0);
+    click(&mut w, p, egui::PointerButton::Secondary);
+    w.run_steps(3);
+    assert_eq!(w.state().cuts.len(), cuts - 1);
+}
+
+#[test]
+fn the_wheel_zooms_around_the_pointer_and_scrolls_sideways() {
+    let mut w = side();
+    let p = at(&w, 80.0, false);
+    w.hover_at(p);
+    w.step();
+    let wheel = |w: &mut Side, delta: egui::Vec2| {
+        w.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE });
+        w.run_steps(10);
+    };
+    let len = w.state().view_len;
+    wheel(&mut w, egui::vec2(0.0, 200.0));
+    assert!(w.state().view_len < len * 0.8, "{}", w.state().view_len);
+    assert!((at(&w, 80.0, false).x - p.x).abs() < 2.0, "the time under the pointer stays");
+    let from = w.state().view_start;
+    wheel(&mut w, egui::vec2(-100.0, 0.0));
+    assert!(w.state().view_start > from, "{from} -> {}", w.state().view_start);
+}
+
+#[test]
+fn a_click_in_the_overview_moves_the_view() {
+    let mut w = side();
+    w.state_mut().show_range(0.0, 20.0);
+    w.run_steps(2);
+    let r = w.get_by_label("Overview").rect();
+    click(&mut w, egui::pos2(r.left() + r.width() * 0.5, r.center().y), egui::PointerButton::Primary);
+    w.run_steps(2);
+    let s = w.state();
+    let middle = s.view_start + s.view_len / 2.0;
+    assert!((middle - s.duration() / 2.0).abs() < 0.5, "{middle}");
+}
+
+// ------------------------------------------------------------------ the waveform: the picture
+
+/// Every shape of the last frame.
+fn shapes(w: &Side) -> Vec<egui::Shape> {
+    fn add(s: &egui::Shape, into: &mut Vec<egui::Shape>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| add(s, into)),
+            s => into.push(s.clone()),
+        }
+    }
+    let mut out = Vec::new();
+    w.output().shapes.iter().for_each(|c| add(&c.shape, &mut out));
+    out
+}
+
+/// The texts painted over the waveform and its flags, each with its rectangle.
+fn painted(w: &Side) -> Vec<(String, egui::Rect)> {
+    let area = w.get_by_label("Waveform").rect();
+    shapes(w)
+        .iter()
+        .filter_map(|s| match s {
+            egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.galley.rect.translate(t.pos.to_vec2()))),
+            _ => None,
+        })
+        .filter(|(_, r)| area.contains(r.center()))
+        .collect()
+}
+
+/// The filled rectangles of the last frame that have the color `fill`.
+fn filled(w: &Side, fill: egui::Color32) -> Vec<egui::Rect> {
+    shapes(w)
+        .iter()
+        .filter_map(|s| match s {
+            egui::Shape::Rect(r) if r.fill == fill => Some(r.rect),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The frames drawn with `color`, two points wide.
+fn frames(w: &Side) -> Vec<egui::Rect> {
+    shapes(w)
+        .iter()
+        .filter_map(|s| match s {
+            egui::Shape::Rect(r) if r.stroke.color == color::FOCUS && r.stroke.width == 2.0 => Some(r.rect),
+            _ => None,
+        })
+        .filter(|r| r.height() > 100.0)
+        .collect()
+}
+
+#[test]
+fn level_curve_labels_show_only_in_split_and_nothing_else_is_written_there() {
+    let mut w = side();
+    let has = |w: &Side, part: &str| painted(w).iter().any(|(t, _)| t.contains(part));
+    assert!(has(&w, "Threshold \u{2212}") && has(&w, "Groove noise \u{2212}"), "{:?}", painted(&w));
+    for gone in ["Hz", "Level (", "Track "] {
+        assert!(!has(&w, gone), "{gone}: {:?}", painted(&w));
+    }
+    // Each label sits on a dark backing.
+    for (text, r) in painted(&w).iter().filter(|(t, _)| t.starts_with("Threshold") || t.starts_with("Groove")) {
+        assert!(filled(&w, color::CANVAS).iter().any(|b| b.contains_rect(*r) && b.height() < 30.0), "{text}");
+    }
+    for (tool, on) in [(Some(Tool::Repair), true), (None, true), (Some(Tool::Split), false)] {
+        w.state_mut().tool = tool;
+        w.state_mut().level_on = on;
+        w.run_steps(3);
+        assert!(!has(&w, "Threshold") && !has(&w, "Groove"), "{tool:?} {on}");
+    }
+}
+
+#[test]
+fn flags_carry_the_track_number_and_the_selected_track_its_times() {
+    let mut w = side();
+    w.state_mut().selected = Some(2);
+    w.run_steps(2);
+    let texts: Vec<String> = painted(&w).into_iter().map(|(t, _)| t).collect();
+    assert_eq!(texts.iter().filter(|t| *t == "02").count(), 2, "start and end flag: {texts:?}");
+    let (start, end) = w.state().slices()[2];
+    for t in [start, end] {
+        let want = format!("03  {}", super::fmt_time(t));
+        assert!(texts.contains(&want), "{want}: {texts:?}");
+    }
+    // A track too narrow for both keeps the numbers only.
+    w.state_mut().add_cut(start + 1.0);
+    w.state_mut().selected = Some(2);
+    w.run_steps(2);
+    let texts: Vec<String> = painted(&w).into_iter().map(|(t, _)| t).collect();
+    assert!(!texts.iter().any(|t| t.starts_with("03  ")), "{texts:?}");
+}
+
+#[test]
+fn the_selection_is_a_tint_and_a_frame_and_dims_nothing_more() {
+    let mut w = side();
+    let dim = alpha(color::CANVAS, 0.6);
+    let tint = alpha(color::ACCENT, 0.2);
+    // Without the toast, which has a rectangle of its own.
+    w.state_mut().toast = None;
+    w.state_mut().selected = None;
+    w.run_steps(2);
+    let outside = filled(&w, dim);
+    assert!(!outside.is_empty(), "outside the tracks is dimmed");
+    assert!(frames(&w).is_empty());
+    w.state_mut().selected = Some(2);
+    w.run_steps(2);
+    assert_eq!(filled(&w, dim), outside);
+    let lane = |r: &egui::Rect| r.height() > 100.0;
+    assert_eq!(filled(&w, tint).iter().filter(|r| lane(r)).count(), 1);
+    let f = frames(&w);
+    assert_eq!(f.len(), 1);
+    let (start, end) = w.state().slices()[2];
+    assert!((f[0].left() - at(&w, start, false).x).abs() < 1.0 && (f[0].right() - at(&w, end, false).x).abs() < 1.0, "{f:?}");
+}
+
+#[test]
+fn a_selected_fault_is_framed_and_a_left_out_one_hatched() {
+    let mut w = side();
+    w.state_mut().toast = None;
+    w.state_mut().add_fault(50.0, 60.0);
+    w.state_mut().selected_fault = Some(0);
+    w.state_mut().tool = Some(Tool::Repair);
+    w.run_steps(3);
+    assert_eq!(filled(&w, alpha(color::ACCENT, 0.28)).len(), 1);
+    assert_eq!(frames(&w).len(), 1);
+    // The hatching: slanted lines in the text color.
+    let hatched = |w: &Side| {
+        shapes(w).iter().any(|s| matches!(s, egui::Shape::LineSegment { points: [a, b], stroke }
+            if stroke.color == color::TEXT && b.x - a.x > 100.0 && a.y - b.y > 100.0))
+    };
+    assert!(hatched(&w));
+    w.state_mut().faults[0].remove = false;
+    w.run_steps(2);
+    assert!(!hatched(&w));
 }

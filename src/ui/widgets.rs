@@ -42,6 +42,12 @@ fn tooltip(r: Response, tip: &str, why: Option<&str>) -> Response {
     }
 }
 
+/// A tooltip at the pointer, for a drawn area whose parts each say something else.
+pub fn pointer_tip(r: Response, tip: &str) -> Response {
+    limit("tooltip", tip);
+    r.on_hover_text_at_pointer(RichText::new(tip).font(theme::small()))
+}
+
 /// The painter for a shared control: at full strength also when disabled, because the
 /// disabled state has its own color.
 fn painter(ui: &Ui) -> Painter {

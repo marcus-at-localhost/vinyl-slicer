@@ -356,8 +356,8 @@ pub struct SlicerApp {
     ffmpeg: Option<PathBuf>,
 
     // Presentation state of the window (not saved, no effect on output).
-    /// Level curve, threshold and pause shading over the waveform.
-    show_level: bool,
+    /// The "Level curve" checkbox of Split: curve, threshold and groove noise.
+    level_on: bool,
     /// The tool whose panel is open.
     tool: Option<frame::Tool>,
     dialog: Option<frame::Dialog>,
@@ -394,6 +394,11 @@ pub struct SlicerApp {
     export_without_faults: bool,
     /// Check for updates: settings, the last answer and the running check.
     updates: updates::Updates,
+}
+
+/// The slider position asked for by VINYL_SLICER_SHOT_MIX; anything but 0 to 1 is ignored.
+fn shot_mix(value: Option<&str>) -> Option<f32> {
+    value?.trim().parse().ok().filter(|mix| (0.0..=1.0).contains(mix))
 }
 
 /// The demo side with damage for the pictures that explain Skip repair: at 0:50 the
@@ -455,7 +460,7 @@ impl SlicerApp {
             analysis: None,
             spectro: None,
             // The standard view (the middle of the Wave – Spectrum slider): the waveform blended with the
-            // spectrogram, with the detection overlay on it.
+            // spectrogram; fade-outs show even on a noisy side.
             spectro_mix: 0.5,
             settings: Settings::default(),
             applied: Settings::default(),
@@ -504,7 +509,7 @@ impl SlicerApp {
                 requested: false,
                 slot: Arc::new(Mutex::new(None)),
             }),
-            show_level: true,
+            level_on: true,
             tool: Some(frame::Tool::Split),
             dialog: None,
             meter: Default::default(),
@@ -543,8 +548,8 @@ impl SlicerApp {
 
     /// The demo state that `--screenshot` captures. For design review,
     /// VINYL_SLICER_SHOT_STATE picks other states (comma separated: empty, loading,
-    /// error, none, gap, detection, export, results, focus) and VINYL_SLICER_SHOT_ZOOM
-    /// an enlarged UI scale; see docs/ui-design.md. Without them nothing changes.
+    /// error, none, gap, detection, export, results, focus), VINYL_SLICER_SHOT_ZOOM an
+    /// enlarged UI scale and VINYL_SLICER_SHOT_MIX the Wave to Spectrum slider (0 to 1); see docs/ui-design.md. Without them nothing changes.
     fn screenshot_state(&mut self, ctx: &egui::Context) {
         let states = std::env::var("VINYL_SLICER_SHOT_STATE").unwrap_or_default().to_ascii_lowercase();
         let has = |s: &str| states.split(',').any(|x| x.trim() == s);
@@ -606,7 +611,7 @@ impl SlicerApp {
         }
         if has("detection") {
             self.tool = Some(frame::Tool::Split);
-            self.show_level = true;
+            self.level_on = true;
             self.spectro_mix = 0.5;
         }
         if has("export") {
@@ -637,7 +642,6 @@ impl SlicerApp {
             self.faults = found;
             self.history.reset(self.doc());
             self.tool = Some(frame::Tool::Repair);
-            self.show_level = false;
             self.spectro_mix = 0.0;
             let want_thump = has("thump");
             let i = self.faults.iter().position(|f| matches!(f.kind, faults::Kind::Thump { .. }) == want_thump);
@@ -653,6 +657,10 @@ impl SlicerApp {
             self.dialog = Some(frame::Dialog::Settings);
             self.updates.prefs.last_check = 1_796_720_400; // 2026-12-08 09:00 UTC
             self.updates.found = Some(updates::demo_found());
+        }
+        // Last, so that it wins over what the states above set. Nothing saves it.
+        if let Some(mix) = shot_mix(std::env::var("VINYL_SLICER_SHOT_MIX").ok().as_deref()) {
+            self.spectro_mix = mix;
         }
     }
 
@@ -1676,11 +1684,37 @@ mod tests {
     use super::ui_tests::demo_app;
 
     #[test]
-    fn a_new_window_starts_in_the_both_view_with_the_detection_overlay() {
+    fn the_first_start_is_blended() {
         let app = SlicerApp::fresh(None);
-        // The standard view lies strictly between waveform and spectrogram on the slider.
-        assert!(app.spectro_mix > 0.0 && app.spectro_mix < 1.0, "spectro_mix = {}", app.spectro_mix);
-        assert!(app.show_level, "the level curve, threshold and pauses belong to the standard view");
+        assert_eq!(app.spectro_mix, 0.5);
+        assert_eq!(app.tool, Some(super::frame::Tool::Split));
+        assert!(app.show_level(), "the level curve belongs to the first view");
+    }
+
+    #[test]
+    fn the_level_curve_belongs_to_split() {
+        use super::frame::Tool;
+        let mut app = SlicerApp::fresh(None);
+        app.tool = Some(Tool::Split);
+        assert!(app.show_level());
+        app.tool = Some(Tool::Repair);
+        assert!(!app.show_level());
+        app.tool = None;
+        assert!(!app.show_level());
+        app.tool = Some(Tool::Split);
+        app.level_on = false;
+        assert!(!app.show_level());
+    }
+
+    #[test]
+    fn the_screenshot_mix_takes_a_number_from_0_to_1() {
+        for (text, mix) in [("0", 0.0), (" 0.5 ", 0.5), ("1", 1.0)] {
+            assert_eq!(super::shot_mix(Some(text)), Some(mix), "{text}");
+        }
+        for text in ["", "half", "-0.1", "1.1", "NaN", "inf"] {
+            assert_eq!(super::shot_mix(Some(text)), None, "{text}");
+        }
+        assert_eq!(super::shot_mix(None), None);
     }
 
     #[test]

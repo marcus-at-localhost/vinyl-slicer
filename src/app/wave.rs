@@ -1,41 +1,58 @@
-//! The waveform workspace: overview, time ruler, boundary flags, the waveform /
-//! spectrogram lane with the optional detection overlay, and the track labels.
-//! Track starts are pennants pointing right, ends pennants pointing left, so they
-//! differ by shape and direction as well as colour.
+//! The waveform workspace: overview, time ruler, boundary flags and the waveform /
+//! spectrogram lane with the selection, the faults and Split's level curve. Track starts
+//! are pennants pointing right, ends pennants pointing left: they differ by direction.
+//! Lines over the picture have a dark outline and texts a dark backing, so both stay
+//! readable on every color of the spectrum.
+
+use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
+    self, Align2, Color32, CornerRadius, CursorIcon, Galley, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
+    Vec2,
 };
 
+use super::frame::Tool;
 use super::{Drag, Handle, PEAK_BLOCK, SPEC_HOP_S, SlicerApp, Spectro, fmt_ms, fmt_time, fmt_time_short};
 use crate::detect::HOP_S;
-use crate::ui::theme::{self, alpha, color};
-use crate::ui::widgets::Tone;
+use crate::ui::theme::{self, alpha, color, metric};
+use crate::ui::widgets::pointer_tip;
 
 const OVERVIEW_H: f32 = 34.0;
 const RULER_H: f32 = 18.0;
 const FLAG_STRIP_H: f32 = 22.0;
-const LABEL_STRIP_H: f32 = 26.0;
 /// Grab width of a flag, independent of its drawn size.
 const FLAG_W: f32 = 62.0;
 /// Grab distance around a boundary line.
 const LINE_GRAB: f32 = 6.0;
 /// Grab distance around a fault bracket (inside the lane).
 const BRACKET_GRAB: f32 = 7.0;
+/// Tint of the selected track and of the selected fault.
+const TRACK_TINT: f32 = 0.2;
+const FAULT_TINT: f32 = 0.28;
+/// How much of the picture outside all tracks is covered.
+const OUTSIDE_DIM: f32 = 0.6;
+/// Width of a selection frame.
+const FRAME_W: f32 = 2.0;
+/// Distance of the hatching lines.
+const HATCH_STEP: f32 = 14.0;
+/// Room around a text on its backing.
+const TAG_PAD: Vec2 = Vec2::new(5.0, 2.0);
+/// Width of a flag beside its text, and of its point.
+const PENNANT_PAD: f32 = 8.0;
+const PENNANT_TIP: f32 = 5.0;
 
 impl SlicerApp {
     pub(super) fn wave_area(&mut self, ui: &mut Ui) {
         let full = ui.available_rect_before_wrap();
         ui.allocate_rect(full, Sense::hover());
         let painter = ui.painter_at(full);
-        painter.rect_filled(full, 0.0, color::CANVAS);
+        painter.rect_filled(full, CornerRadius::ZERO, color::CANVAS);
 
         let inner = full.shrink2(Vec2::new(12.0, 10.0));
         let overview = Rect::from_min_size(inner.min, Vec2::new(inner.width(), OVERVIEW_H));
         let ruler = Rect::from_min_size(Pos2::new(inner.left(), overview.bottom() + 8.0), Vec2::new(inner.width(), RULER_H));
         let flags = Rect::from_min_size(Pos2::new(inner.left(), ruler.bottom()), Vec2::new(inner.width(), FLAG_STRIP_H));
-        let labels = Rect::from_min_max(Pos2::new(inner.left(), (inner.bottom() - LABEL_STRIP_H).max(flags.bottom() + 40.0)), inner.max);
-        let lane = Rect::from_min_max(Pos2::new(inner.left(), flags.bottom()), Pos2::new(inner.right(), labels.top()));
+        let lane = Rect::from_min_max(Pos2::new(inner.left(), flags.bottom()), inner.max);
 
         let dur = self.duration();
         self.overview_ui(ui, overview, dur);
@@ -44,69 +61,13 @@ impl SlicerApp {
         let x_of = |t: f64| lane.left() + ((t - t0) / (t1 - t0)) as f32 * lane.width();
         let t_of = |x: f32| t0 + ((x - lane.left()) / lane.width()) as f64 * (t1 - t0);
 
-        // Ruler and faint grid.
         let px_per_s = lane.width() as f64 / (t1 - t0);
-        let step = [0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0]
-            .into_iter()
-            .find(|s| s * px_per_s >= 90.0)
-            .unwrap_or(1200.0);
-        painter.rect_filled(lane, CornerRadius::same(4), color::CANVAS);
-        let mut t = (t0 / step).ceil() * step;
-        while t <= t1 {
-            let x = x_of(t);
-            painter.line_segment([Pos2::new(x, ruler.bottom() - 5.0), Pos2::new(x, ruler.bottom())], Stroke::new(1.0, color::EDGE));
-            painter.text(Pos2::new(x + 4.0, ruler.center().y - 2.0), Align2::LEFT_CENTER, fmt_time_short(t, step), theme::small(), color::DIM);
-            painter.line_segment([Pos2::new(x, lane.top()), Pos2::new(x, lane.bottom())], Stroke::new(1.0, alpha(color::TEXT, 0.035)));
-            t += step;
-        }
-
         let slices = self.slices();
-        // The selected track is tinted; pauses and the parts outside the music are shaded.
-        if let Some((s, e)) = self.selected.and_then(|i| slices.get(i)).copied() {
-            let (a, b) = (x_of(s).max(lane.left()), x_of(e).min(lane.right()));
-            if b > a {
-                painter.rect_filled(Rect::from_x_y_ranges(a..=b, lane.y_range()), 0.0, alpha(color::ACCENT, 0.07));
-                painter.rect_filled(Rect::from_x_y_ranges(a..=b, labels.y_range()), CornerRadius::same(3), alpha(color::ACCENT, 0.10));
-            }
-        }
-        let mut outside = vec![(0.0, self.side_start), (self.side_end, dur)];
-        outside.extend(slices.windows(2).map(|w| (w[0].1, w[1].0)));
-        for (a, b) in outside {
-            let (xa, xb) = (x_of(a).max(lane.left()), x_of(b).min(lane.right()));
-            if xb > xa {
-                painter.rect_filled(Rect::from_x_y_ranges(xa..=xb, lane.y_range()), 0.0, alpha(Color32::BLACK, 0.38));
-            }
-        }
-        if self.show_level {
-            // Detected pauses (from where the pause begins to the cut), by how sure they are.
-            for (k, c) in self.cuts.iter().enumerate() {
-                if c.manual {
-                    continue;
-                }
-                let (xa, xb) = (x_of(c.gap_start).max(lane.left()), x_of(c.pos).min(lane.right()));
-                if xb > xa {
-                    let tone = self.track_status(k + 1, c.pos).0;
-                    painter.rect_filled(Rect::from_x_y_ranges(xa..=xb, lane.y_range()), 0.0, alpha(tone.color(), 0.16));
-                }
-            }
-        }
 
-        // Waveform and spectrogram, blended by the slider of the footer, and the level overlay.
-        // Left half of the slider fades the spectrogram in, right half the wave out.
-        if self.spectro_mix > 0.0 {
-            self.draw_spectro(ui, lane, t0, t1, (self.spectro_mix * 2.0).min(1.0));
-        }
-        if self.spectro_mix < 1.0 {
-            self.draw_wave(&painter, lane, t0, t1, 1.0 - self.spectro_mix);
-        }
-        if self.show_level {
-            self.draw_level(&painter, lane, t0, t1);
-        }
-        self.draw_fault_areas(ui, lane, t0, t1);
-
-        // Interaction over flags, lane and labels.
-        let area = Rect::from_min_max(flags.min, labels.max);
+        // Interaction over flags and lane.
+        let area = Rect::from_min_max(flags.min, lane.max);
         let resp = ui.interact(area, ui.scope_id().with("wave"), Sense::click_and_drag());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Waveform"));
         let handles: Vec<(Handle, f64)> = slices.iter().enumerate().flat_map(|(i, r)| [(Handle::Start(i), r.0), (Handle::End(i), r.1)]).collect();
         // Start flags hang right of their line, end flags left, so close markers can
         // each be grabbed by their own flag.
@@ -159,22 +120,24 @@ impl SlicerApp {
         let hover_bracket = resp.hover_pos().and_then(near_bracket);
         let hover = if hover_bracket.is_some() { None } else { resp.hover_pos().and_then(near) };
         if let Some(h) = hover {
+            let by_hand = |yes: bool| if yes { ", set by hand" } else { "" };
             let tip = match h {
-                Handle::Start(0) => "Start of track 01 – drag to move".to_string(),
-                Handle::Start(i) => format!("Start of track {:02} – drag to move, right-click to join it with track {:02}", i + 1, i),
-                Handle::End(i) => format!("End of track {:02} – drag to move", i + 1),
+                Handle::Start(0) => "Start of track 01: drag to move".to_string(),
+                Handle::Start(i) if self.cuts.get(i - 1).is_some_and(|c| c.manual) => {
+                    format!("Track {:02} start, set by hand: drag, right-click joins", i + 1)
+                }
+                Handle::Start(i) => format!("Start of track {:02}: drag to move, right-click to join", i + 1),
+                Handle::End(i) => {
+                    format!("End of track {:02}{}: drag to move", i + 1, by_hand(self.end_overrides.contains_key(&i)))
+                }
             };
-            resp.clone().on_hover_text_at_pointer(tip);
+            pointer_tip(resp.clone(), &tip);
         }
         if let Some((i, end)) = hover_bracket {
-            let tip = format!(
-                "{} of fault {:02} – drag to adjust; zoom in with the mouse wheel for single milliseconds",
-                if end { "End" } else { "Start" },
-                i + 1
-            );
-            resp.clone().on_hover_text_at_pointer(tip);
+            let tip = format!("{} of fault {:02}: drag to adjust, wheel to zoom", if end { "End" } else { "Start" }, i + 1);
+            pointer_tip(resp.clone(), &tip);
         } else if let Some(i) = hover.is_none().then(|| resp.hover_pos().and_then(fault_at)).flatten() {
-            resp.clone().on_hover_text_at_pointer(format!("Fault {:02} – click: select it and put the playhead 5 s before it", i + 1));
+            pointer_tip(resp.clone(), &format!("Fault {:02}: click to select and repair", i + 1));
         }
         if hover.is_some() || hover_bracket.is_some() || matches!(self.drag, Some(Drag::Handle(_) | Drag::Bracket { .. })) {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
@@ -311,98 +274,149 @@ impl SlicerApp {
             }
         }
 
-        // Boundaries, flags, labels and the playhead on top, with the view after input.
+        self.draw_timeline(ui, &painter, ruler, flags, lane, hover, hover_bracket);
+        // Time under the pointer.
+        if let Some(p) = resp.hover_pos().filter(|p| lane.contains(*p)) {
+            let t = self.view_start + ((p.x - lane.left()) / lane.width()) as f64 * self.view_len;
+            let at = Pos2::new(p.x + 8.0, lane.top() + 6.0);
+            Tag::new(&painter, at, Align2::LEFT_TOP, fmt_time(t), color::TEXT, color::CANVAS).paint(&painter);
+        }
+    }
+
+    /// The level curve, threshold and groove noise belong to Split, which alone uses them.
+    pub(super) fn show_level(&self) -> bool {
+        self.tool == Some(Tool::Split) && self.level_on
+    }
+
+    /// Ruler, picture and everything on it, in the view as it is after the input.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_timeline(
+        &self, ui: &mut Ui, painter: &Painter, ruler: Rect, flags: Rect, lane: Rect,
+        hover: Option<Handle>, hover_bracket: Option<(usize, bool)>,
+    ) {
         let (t0, t1) = (self.view_start, self.view_start + self.view_len);
         let x_of = |t: f64| lane.left() + ((t - t0) / (t1 - t0)) as f32 * lane.width();
         let slices = self.slices();
-        let sel = self.selected;
         let in_view = |x: f32| (lane.left() - 0.5..=lane.right() + 0.5).contains(&x);
-        // Unselected flags first, so the selected track's flags with times stay on top.
-        let mut order: Vec<(Handle, f64)> = slices.iter().enumerate().flat_map(|(i, r)| [(Handle::Start(i), r.0), (Handle::End(i), r.1)]).collect();
-        order.sort_by_key(|(h, _)| {
-            let i = match h {
-                Handle::Start(i) | Handle::End(i) => *i,
-            };
-            (sel == Some(i)) as u8 * 2 + (hover == Some(*h)) as u8
-        });
-        for (h, t) in order {
+        // The part of the lane between two times, if any of it is in view.
+        let span = |a: f64, b: f64| {
+            let (xa, xb) = (x_of(a).max(lane.left()), x_of(b).min(lane.right()));
+            (xb > xa).then(|| Rect::from_x_y_ranges(xa..=xb, lane.y_range()))
+        };
+
+        // Ruler and faint grid.
+        let px_per_s = lane.width() as f64 / (t1 - t0);
+        let step = [0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0]
+            .into_iter()
+            .find(|s| s * px_per_s >= 90.0)
+            .unwrap_or(1200.0);
+        let mut t = (t0 / step).ceil() * step;
+        while t <= t1 {
             let x = x_of(t);
-            if !in_view(x) {
-                continue;
-            }
+            painter.line_segment([Pos2::new(x, ruler.bottom() - 5.0), Pos2::new(x, ruler.bottom())], Stroke::new(1.0, color::EDGE));
+            painter.text(Pos2::new(x + 4.0, ruler.center().y - 2.0), Align2::LEFT_CENTER, fmt_time_short(t, step), theme::small(), color::DIM);
+            painter.line_segment([Pos2::new(x, lane.top()), Pos2::new(x, lane.bottom())], Stroke::new(1.0, alpha(color::TEXT, 0.035)));
+            t += step;
+        }
+
+        // Waveform and spectrogram, blended by the slider of the footer: the left half of
+        // the slider fades the spectrogram in, the right half the wave out.
+        if self.spectro_mix > 0.0 {
+            self.draw_spectro(ui, lane, t0, t1, (self.spectro_mix * 2.0).min(1.0));
+        }
+        if self.spectro_mix < 1.0 {
+            self.draw_wave(painter, lane, t0, t1, 1.0 - self.spectro_mix);
+        }
+
+        // Dimmed outside all tracks; the selected track is tinted, never the others dimmed.
+        let mut outside = vec![(0.0, self.side_start), (self.side_end, self.duration())];
+        outside.extend(slices.windows(2).map(|w| (w[0].1, w[1].0)));
+        for r in outside.into_iter().filter_map(|(a, b)| span(a, b)) {
+            painter.rect_filled(r, CornerRadius::ZERO, alpha(color::CANVAS, OUTSIDE_DIM));
+        }
+        let selected = self.selected.and_then(|i| slices.get(i)).copied();
+        if let Some(r) = selected.and_then(|(s, e)| span(s, e)) {
+            painter.rect_filled(r, CornerRadius::ZERO, alpha(color::ACCENT, TRACK_TINT));
+        }
+
+        // Texts are painted last, so that no line runs through them.
+        let mut tags = Vec::new();
+        self.draw_fault_areas(painter, lane, &x_of, &mut tags);
+        if self.show_level() {
+            self.draw_level(painter, lane, t0, t1, &mut tags);
+        }
+
+        // Boundary lines, the selected track's on top.
+        let mut handles: Vec<(Handle, f64)> =
+            slices.iter().enumerate().flat_map(|(i, r)| [(Handle::Start(i), r.0), (Handle::End(i), r.1)]).collect();
+        let index = |h: Handle| match h {
+            Handle::Start(i) | Handle::End(i) => i,
+        };
+        handles.sort_by_key(|(h, _)| (self.selected == Some(index(*h))) as u8 * 2 + (hover == Some(*h)) as u8);
+        handles.retain(|(_, t)| in_view(x_of(*t)));
+        let hot = |h: Handle| hover == Some(h) || matches!(self.drag, Some(Drag::Handle(d)) if d == h);
+        let flag_color = |h: Handle| if self.selected == Some(index(h)) { color::FOCUS } else { color::LABEL };
+        for &(h, t) in &handles {
+            let x = x_of(t);
+            let width = if self.selected == Some(index(h)) || hot(h) { 2.0 } else { 1.0 };
+            let points = [Pos2::new(x, flags.top() + 3.0), Pos2::new(x, lane.bottom())];
+            outlined_line(painter, points, Stroke::new(width, flag_color(h)));
+        }
+
+        // The frames of the selection, over the lines that share their sides.
+        let frame = |a: f64, b: f64| {
+            let inside = lane.shrink(FRAME_W);
+            let (xa, xb) = (x_of(a), x_of(b));
+            (xb >= lane.left() && xa <= lane.right()).then(|| {
+                let xa = xa.clamp(inside.left(), inside.right());
+                Rect::from_x_y_ranges(xa..=xb.min(inside.right()).max(xa + 2.0 * FRAME_W), inside.y_range())
+            })
+        };
+        if let Some(r) = selected.and_then(|(s, e)| frame(s, e)) {
+            selection_frame(painter, r);
+        }
+        if let Some(r) = self.selected_fault.and_then(|i| self.faults.get(i)).and_then(|f| frame(f.start, f.end)) {
+            selection_frame(painter, r);
+        }
+
+        // Flags with the track number; the selected track's and the hovered one with their
+        // time. A track too narrow for both of its flags keeps the numbers only.
+        for &(h, t) in &handles {
             let (i, start) = match h {
                 Handle::Start(i) => (i, true),
                 Handle::End(i) => (i, false),
             };
-            let col = color::LABEL;
-            let selected = sel == Some(i);
-            let hot = hover == Some(h) || matches!(self.drag, Some(Drag::Handle(d)) if d == h);
-            let line_w = if selected || hot { 2.0 } else { 1.0 };
-            let line_col = if selected || hot { col } else { alpha(col, 0.7) };
-            painter.line_segment([Pos2::new(x, flags.top() + 3.0), Pos2::new(x, lane.bottom())], Stroke::new(line_w, line_col));
-            let text = (selected || hot).then(|| fmt_time(t));
-            pennant(&painter, x, flags, start, col, text, hot);
+            let timed = format!("{:02}  {}", i + 1, fmt_time(t));
+            let room = slices.get(i).map_or(0.0, |(s, e)| x_of(*e) - x_of(*s));
+            let fits = || {
+                let w = painter.layout_no_wrap(timed.clone(), theme::small(), color::CANVAS).size().x;
+                room >= 2.0 * (w + PENNANT_PAD + PENNANT_TIP)
+            };
+            let text = if hot(h) || self.selected == Some(i) && fits() { timed } else { format!("{:02}", i + 1) };
+            pennant(painter, x_of(t), flags, start, flag_color(h), text, hot(h));
         }
 
-        self.draw_brackets(&painter, lane, x_of, hover_bracket);
-
-        // Track number and title below the waveform; the symbol says how sure the start is.
-        for (i, (s, e)) in slices.iter().enumerate() {
-            let lx = x_of(*s).max(lane.left());
-            let rx = x_of(*e).min(lane.right());
-            if rx - lx < 12.0 || lx > lane.right() - 20.0 {
-                continue;
-            }
-            let selected = sel == Some(i);
-            let chip = Rect::from_min_size(Pos2::new(lx + 3.0, labels.center().y - 9.0), Vec2::new(26.0, 18.0));
-            let (fill, text_col) = if selected { (color::ACCENT, color::CANVAS) } else { (color::BUTTON, color::TEXT) };
-            painter.rect_filled(chip, CornerRadius::same(3), fill);
-            painter.text(chip.center(), Align2::CENTER_CENTER, format!("{:02}", i + 1), theme::small(), text_col);
-            let (tone, _, _) = self.track_status(i, *s);
-            let mut x = chip.right() + 6.0;
-            if matches!(tone, Tone::Warning | Tone::Manual) && rx - x > 16.0 {
-                painter.text(Pos2::new(x, labels.center().y), Align2::LEFT_CENTER, tone.icon(), theme::small(), tone.color());
-                x += 16.0;
-            }
-            let room = rx - x - 6.0;
-            if room > 24.0 {
-                let title = self.titles.get(i).cloned().unwrap_or_default();
-                let col = if selected { color::TEXT } else { color::DIM };
-                let mut job = egui::text::LayoutJob::simple_singleline(title, theme::small(), col);
-                job.wrap = egui::text::TextWrapping::truncate_at_width(room);
-                let g = ui.painter().layout_job(job);
-                painter.galley(Pos2::new(x, labels.center().y - g.size().y / 2.0), g, col);
-            }
-        }
+        self.draw_brackets(painter, lane, &x_of, hover_bracket, &mut tags);
 
         // Playhead.
         let x = x_of(self.player.position());
         if in_view(x) {
-            painter.line_segment([Pos2::new(x, flags.top()), Pos2::new(x, lane.bottom())], Stroke::new(1.5, color::TEXT));
+            outlined_line(painter, [Pos2::new(x, flags.top()), Pos2::new(x, lane.bottom())], Stroke::new(1.0, color::TEXT));
             let y = ruler.bottom();
             painter.add(Shape::convex_polygon(
                 vec![Pos2::new(x - 5.0, y - 7.0), Pos2::new(x + 5.0, y - 7.0), Pos2::new(x, y)],
                 color::TEXT,
-                Stroke::NONE,
+                Stroke::new(1.0, color::CANVAS),
             ));
         }
-        // Time under the pointer.
-        if let Some(p) = resp.hover_pos().filter(|p| lane.contains(*p)) {
-            let text = fmt_time(t_of(p.x));
-            let g = ui.painter().layout_no_wrap(text, theme::small(), color::TEXT);
-            let r = Rect::from_min_size(Pos2::new(p.x + 8.0, lane.top() + 6.0), g.size() + Vec2::new(10.0, 4.0));
-            painter.rect_filled(r, CornerRadius::same(3), alpha(color::CANVAS, 0.85));
-            painter.galley(r.min + Vec2::new(5.0, 2.0), g, color::TEXT);
-        }
-        if self.show_level {
-            painter.text(Pos2::new(lane.right() - 8.0, lane.bottom() - 6.0), Align2::RIGHT_BOTTOM, "Level (click-proof)", theme::small(), color::DIM);
+        for tag in tags {
+            tag.paint(painter);
         }
     }
 
-    /// The faults in the lane: a part left out is tinted and hatched, a part only
-    /// marked is a faint tint; the brackets come later, on top.
-    fn draw_fault_areas(&self, ui: &Ui, lane: Rect, t0: f64, t1: f64) {
-        let x_of = |t: f64| lane.left() + ((t - t0) / (t1 - t0)) as f32 * lane.width();
+    /// What lies on the faults' parts of the lane: the tint of the selected one, hatching
+    /// on a part left out and the turns of a selected skip. Brackets come later, on top.
+    fn draw_fault_areas(&self, painter: &Painter, lane: Rect, x_of: &impl Fn(f64) -> f32, tags: &mut Vec<Tag>) {
         for (i, f) in self.faults.iter().enumerate() {
             let (xa, xb) = (x_of(f.start).max(lane.left()), x_of(f.end).min(lane.right()));
             if xb < lane.left() || xa > lane.right() {
@@ -410,37 +424,33 @@ impl SlicerApp {
             }
             let r = Rect::from_x_y_ranges(xa..=xb.max(xa + 2.0), lane.y_range());
             let sel = self.selected_fault == Some(i);
-            let fill = match (f.remove, sel) {
-                (true, true) => alpha(color::TEXT, 0.30),
-                (true, false) => alpha(color::TEXT, 0.20),
-                (false, _) => alpha(color::TEXT, 0.07),
-            };
-            let p = ui.painter_at(r);
-            p.rect_filled(r, 0.0, fill);
+            let p = painter.with_clip_rect(r);
+            if sel {
+                p.rect_filled(r, CornerRadius::ZERO, alpha(color::ACCENT, FAULT_TINT));
+            }
             if f.remove {
-                // Diagonal hatching: "this part is cut out", not only by colour.
+                // Diagonal hatching: "this part is cut out". All outlines first, so that
+                // no outline cuts into a neighbor line.
                 let h = r.height();
-                let mut x = r.left() - h;
-                while x < r.right() {
-                    p.line_segment([Pos2::new(x, r.bottom()), Pos2::new(x + h, r.top())], Stroke::new(1.0, alpha(color::TEXT, 0.35)));
-                    x += 10.0;
+                let count = ((r.width() + h) / HATCH_STEP) as usize + 1;
+                for stroke in [Stroke::new(1.0 + 2.0, color::CANVAS), Stroke::new(1.0, color::TEXT)] {
+                    for k in 0..count {
+                        let x = r.left() - h + k as f32 * HATCH_STEP;
+                        p.line_segment([Pos2::new(x, r.bottom()), Pos2::new(x + h, r.top())], stroke);
+                    }
                 }
             }
             // The selected skip: a dashed line at every turn, from the first play (one turn
             // before the mark) to its end, so the repeating stretches can be compared.
             if let (true, Some(lag)) = (sel, f.lag()) {
                 let n = (f.len() / lag).round() as usize;
-                let lp = ui.painter_at(lane);
+                let lp = painter.with_clip_rect(lane);
                 let mut prev_x = None;
                 for k in 0..=n + 1 {
                     let t = f.start + (k as f64 - 1.0) * lag;
                     let x = x_of(t);
                     if (lane.left()..=lane.right()).contains(&x) {
-                        let mut y = lane.top();
-                        while y < lane.bottom() {
-                            lp.line_segment([Pos2::new(x, y), Pos2::new(x, (y + 5.0).min(lane.bottom()))], Stroke::new(1.0, alpha(color::TEXT, 0.55)));
-                            y += 9.0;
-                        }
+                        dashed(&lp, [Pos2::new(x, lane.top()), Pos2::new(x, lane.bottom())], 1.0, 5.0, 4.0);
                     }
                     if let Some(px) = prev_x.filter(|_| k <= n + 1) {
                         let label = match k {
@@ -451,71 +461,70 @@ impl SlicerApp {
                         };
                         let cx = (px + x) / 2.0;
                         if (lane.left() + 20.0..=lane.right() - 20.0).contains(&cx) && x - px > 50.0 {
-                            lp.text(Pos2::new(cx, lane.top() + 6.0), Align2::CENTER_TOP, label, theme::small(), color::TEXT);
+                            // Below the two rows of the brackets' times.
+                            let at = Pos2::new(cx, lane.top() + 50.0);
+                            tags.push(Tag::new(painter, at, Align2::CENTER_TOP, label, color::TEXT, color::CANVAS));
                         }
                     }
                     prev_x = Some(x);
                 }
             }
-            if r.width() > 30.0 {
-                let chip = Rect::from_min_size(Pos2::new(r.left() + 4.0, r.bottom() - 22.0), Vec2::new(26.0, 18.0));
-                p.rect_filled(chip, CornerRadius::same(3), if sel { color::TEXT } else { color::BUTTON });
-                p.text(chip.center(), Align2::CENTER_CENTER, format!("{:02}", i + 1), theme::small(), if sel { color::CANVAS } else { color::TEXT });
-            }
         }
     }
 
-    /// Fault brackets: "[" at the start and "]" at the end, over the full lane height.
-    /// The selected fault and the hovered or dragged bracket show their time to the
-    /// millisecond. A fault being marked with Shift+drag is shown with its length.
-    fn draw_brackets(&self, painter: &egui::Painter, lane: Rect, x_of: impl Fn(f64) -> f32, hover: Option<(usize, bool)>) {
+    /// Fault brackets: "[" at the start and "]" at the end, over the full lane height,
+    /// with the fault's number at the bottom. The selected fault and the hovered or dragged
+    /// bracket show their time to the millisecond. A fault being marked with Shift+drag is
+    /// shown with its length.
+    fn draw_brackets(&self, painter: &Painter, lane: Rect, x_of: &impl Fn(f64) -> f32, hover: Option<(usize, bool)>, tags: &mut Vec<Tag>) {
         let in_view = |x: f32| (lane.left() - 0.5..=lane.right() + 0.5).contains(&x);
-        let mut tags = Vec::new();
         for (i, f) in self.faults.iter().enumerate() {
             let sel = self.selected_fault == Some(i);
+            let (xa, xb) = (x_of(f.start).max(lane.left()), x_of(f.end).min(lane.right()));
+            if xb - xa > 30.0 {
+                let (text, back) = if sel { (color::CANVAS, color::FOCUS) } else { (color::TEXT, color::CANVAS) };
+                let at = Pos2::new(xa + 4.0, lane.bottom() - 6.0);
+                tags.push(Tag::new(painter, at, Align2::LEFT_BOTTOM, format!("{:02}", i + 1), text, back));
+            }
             for (t, end) in [(f.start, false), (f.end, true)] {
                 let x = x_of(t);
                 if !in_view(x) {
                     continue;
                 }
                 let hot = hover == Some((i, end)) || matches!(self.drag, Some(Drag::Bracket { i: d, end: e }) if d == i && e == end);
-                let col = if f.remove || sel || hot { color::TEXT } else { alpha(color::TEXT, 0.7) };
                 let width = if hot || sel { 2.5 } else { 1.5 };
                 let dir = if end { -1.0 } else { 1.0 };
                 let (top, bottom) = (lane.top() + 1.0, lane.bottom() - 1.0);
                 let serif = if hot || sel { 9.0 } else { 6.0 };
-                let stroke = Stroke::new(width, col);
-                painter.line_segment([Pos2::new(x, top), Pos2::new(x, bottom)], stroke);
-                painter.line_segment([Pos2::new(x, top), Pos2::new(x + dir * serif, top)], stroke);
-                painter.line_segment([Pos2::new(x, bottom), Pos2::new(x + dir * serif, bottom)], stroke);
+                let points = vec![
+                    Pos2::new(x + dir * serif, top),
+                    Pos2::new(x, top),
+                    Pos2::new(x, bottom),
+                    Pos2::new(x + dir * serif, bottom),
+                ];
+                outlined_path(painter, points, Stroke::new(width, if sel { color::FOCUS } else { color::TEXT }));
                 if hot || sel {
-                    let g = painter.layout_no_wrap(fmt_ms(t), theme::small(), color::CANVAS);
-                    let w = g.size().x + 10.0;
+                    let mut tag = Tag::new(painter, Pos2::ZERO, Align2::LEFT_TOP, fmt_ms(t), color::TEXT, color::CANVAS);
+                    let w = tag.rect.width();
                     // Inside the region; on a fault narrower than the tag, the end's time
                     // goes outside, right of its bracket, so it never covers the start's.
                     let narrow = x_of(f.end) - x_of(f.start) < w + 4.0;
-                    let left = if !end { x + 2.0 } else if narrow { x + 2.0 } else { x - w - 2.0 };
+                    let left = if !end || narrow { x + 2.0 } else { x - w - 2.0 };
                     // The end's time sits one row lower, so both stay readable on a short fault.
                     let y = if end { top + 26.0 } else { top + 4.0 };
-                    let tag = Rect::from_min_size(Pos2::new(left, y), Vec2::new(w, g.size().y + 4.0));
-                    tags.push((tag, g));
+                    tag.rect = tag.rect.translate(Vec2::new(left, y));
+                    tags.push(tag);
                 }
             }
-        }
-        // The time tags last, so no bracket line runs through them.
-        for (tag, g) in tags {
-            painter.rect_filled(tag, CornerRadius::same(3), color::TEXT);
-            painter.galley(tag.min + Vec2::new(5.0, 2.0), g, color::CANVAS);
         }
         if let Some(Drag::NewFault { anchor, to }) = self.drag {
             let (a, b) = (x_of(anchor.min(to)), x_of(anchor.max(to)));
             let r = Rect::from_x_y_ranges(a.max(lane.left())..=b.min(lane.right()).max(a + 1.0), lane.y_range());
-            painter.rect_filled(r, 0.0, alpha(color::TEXT, 0.25));
-            painter.rect_stroke(r, 0.0, Stroke::new(1.5, color::TEXT), StrokeKind::Inside);
-            let g = painter.layout_no_wrap(format!("{:.3} s", (to - anchor).abs()), theme::small(), color::CANVAS);
-            let tag = Rect::from_min_size(Pos2::new(r.left() + 2.0, lane.top() + 4.0), g.size() + Vec2::new(10.0, 4.0));
-            painter.rect_filled(tag, CornerRadius::same(3), color::TEXT);
-            painter.galley(tag.min + Vec2::new(5.0, 2.0), g, color::CANVAS);
+            painter.rect_filled(r, CornerRadius::ZERO, alpha(color::ACCENT, FAULT_TINT));
+            selection_frame(painter, r.shrink2(Vec2::new(0.0, FRAME_W)));
+            let at = Pos2::new(r.left() + 4.0, lane.top() + 4.0);
+            let length = format!("{:.3} s", (to - anchor).abs());
+            tags.push(Tag::new(painter, at, Align2::LEFT_TOP, length, color::TEXT, color::CANVAS));
         }
     }
 
@@ -529,7 +538,8 @@ impl SlicerApp {
         }
         let cols = rect.width().max(1.0) as usize;
         let rows = rect.height().max(1.0) as usize;
-        let mut pixels = vec![Color32::TRANSPARENT; cols * rows];
+        // The default color is transparent.
+        let mut pixels: Vec<Color32> = vec![Default::default(); cols * rows];
         for px in 0..cols {
             let ta = t0 + (t1 - t0) * px as f64 / cols as f64;
             let tb = t0 + (t1 - t0) * (px + 1) as f64 / cols as f64;
@@ -552,16 +562,12 @@ impl SlicerApp {
         let texture = ui.ctx().load_texture("spectrogram", image, egui::TextureOptions::NEAREST);
         let uv = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
         let painter = ui.painter_at(rect);
-        painter.image(texture.id(), rect, uv, Color32::WHITE.gamma_multiply(opacity));
-        if opacity > 0.4 {
-            painter.text(Pos2::new(rect.left() + 6.0, rect.bottom() - 4.0), Align2::LEFT_BOTTOM, "100 Hz", theme::small(), color::TEXT);
-            painter.text(Pos2::new(rect.left() + 6.0, rect.top() + 4.0), Align2::LEFT_TOP, "10 kHz", theme::small(), color::TEXT);
-        }
+        painter.image(texture.id(), rect, uv, theme::image_tint(opacity));
     }
 
     fn overview_ui(&mut self, ui: &mut Ui, rect: Rect, dur: f64) {
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, CornerRadius::same(4), color::CANVAS);
+        painter.rect_filled(rect, CornerRadius::same(metric::RADIUS), color::CANVAS);
         let Some(peaks) = &self.peaks else { return };
         let n = peaks.data.len();
         let cols = rect.width().max(1.0) as usize;
@@ -569,7 +575,7 @@ impl SlicerApp {
         let h = rect.height() / 2.0 - 3.0;
         let x_of = |t: f64| rect.left() + (t / dur) as f32 * rect.width();
         if let Some((s, e)) = self.selected.and_then(|i| self.slices().get(i).copied()) {
-            painter.rect_filled(Rect::from_x_y_ranges(x_of(s)..=x_of(e), rect.y_range()), 0.0, alpha(color::ACCENT, 0.14));
+            painter.rect_filled(Rect::from_x_y_ranges(x_of(s)..=x_of(e), rect.y_range()), CornerRadius::ZERO, alpha(color::ACCENT, TRACK_TINT));
         }
         for px in 0..cols {
             let b0 = px * n / cols;
@@ -587,18 +593,20 @@ impl SlicerApp {
         }
         for f in &self.faults {
             let (a, b) = (x_of(f.start), x_of(f.end).max(x_of(f.start) + 2.0));
-            painter.rect_filled(Rect::from_x_y_ranges(a..=b, rect.bottom() - 10.0..=rect.bottom() - 1.0), 0.0, color::TEXT);
+            painter.rect_filled(Rect::from_x_y_ranges(a..=b, rect.bottom() - 10.0..=rect.bottom() - 1.0), CornerRadius::ZERO, color::TEXT);
         }
         for (s, _) in self.slices() {
             let x = x_of(s);
             painter.line_segment([Pos2::new(x, rect.top() + 2.0), Pos2::new(x, rect.bottom() - 2.0)], Stroke::new(1.0, alpha(color::LABEL, 0.8)));
         }
         let view = Rect::from_x_y_ranges(x_of(self.view_start)..=x_of(self.view_start + self.view_len).max(x_of(self.view_start) + 3.0), rect.y_range());
-        painter.rect_filled(view, CornerRadius::same(3), alpha(color::TEXT, 0.06));
-        painter.rect_stroke(view, CornerRadius::same(3), Stroke::new(1.0, color::ACCENT), StrokeKind::Inside);
+        painter.rect_filled(view, CornerRadius::same(metric::RADIUS), alpha(color::TEXT, 0.06));
+        painter.rect_stroke(view, CornerRadius::same(metric::RADIUS), Stroke::new(1.0, color::ACCENT), StrokeKind::Inside);
         let px = x_of(self.player.position());
-        painter.line_segment([Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())], Stroke::new(1.0, color::TEXT));
-        let resp = ui.interact(rect, ui.scope_id().with("overview"), Sense::click_and_drag()).on_hover_text("Click or drag to move the view");
+        outlined_line(&painter, [Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())], Stroke::new(1.0, color::TEXT));
+        let resp = ui.interact(rect, ui.scope_id().with("overview"), Sense::click_and_drag());
+        let resp = pointer_tip(resp, "Click or drag to move the view");
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Overview"));
         if resp.clicked() || resp.dragged() {
             if let Some(p) = resp.interact_pointer_pos() {
                 let t = ((p.x - rect.left()) / rect.width()) as f64 * dur;
@@ -656,8 +664,10 @@ impl SlicerApp {
         }
     }
 
-    fn draw_level(&self, painter: &egui::Painter, rect: Rect, t0: f64, t1: f64) {
+    /// The level curve (solid), the threshold (dashed) and the groove noise (dotted).
+    fn draw_level(&self, painter: &Painter, rect: Rect, t0: f64, t1: f64, tags: &mut Vec<Tag>) {
         let Some(an) = &self.analysis else { return };
+        let painter = &painter.with_clip_rect(rect);
         let lo = an.floor_db - 8.0;
         let hi = (an.music_db + 12.0).max(lo + 30.0);
         let y_of = |db: f32| rect.bottom() - ((db - lo) / (hi - lo)).clamp(0.0, 1.0) * rect.height();
@@ -674,25 +684,81 @@ impl SlicerApp {
             let v = an.db[ia..ib].iter().copied().fold(f32::MIN, f32::max);
             pts.push(Pos2::new(rect.left() + px as f32 + 0.5, y_of(v)));
         }
-        painter.add(Shape::line(pts, Stroke::new(1.5, color::TEXT)));
+        outlined_path(painter, pts, Stroke::new(1.5, color::TEXT));
+        let db = |v: f32| format!("{v:.0} dB").replace('-', "\u{2212}");
+        let across = |y: f32| [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)];
         let yf = y_of(an.floor_db);
-        painter.extend(Shape::dashed_line(&[Pos2::new(rect.left(), yf), Pos2::new(rect.right(), yf)], Stroke::new(1.0, color::DIM), 4.0, 4.0));
-        painter.text(Pos2::new(rect.left() + 70.0, yf - 2.0), Align2::LEFT_BOTTOM, format!("Groove noise {:.0} dB", an.floor_db), theme::small(), color::DIM);
+        dashed(painter, across(yf), 2.0, 2.0, 4.0);
+        let at = Pos2::new(rect.left() + 8.0, yf + 4.0);
+        let text = format!("Groove noise {}", db(an.floor_db));
+        tags.push(Tag::new(painter, at, Align2::LEFT_TOP, text, color::TEXT, color::CANVAS));
         let yt = y_of(self.threshold_db);
-        painter.line_segment([Pos2::new(rect.left(), yt), Pos2::new(rect.right(), yt)], Stroke::new(1.5, color::TEXT));
-        painter.text(Pos2::new(rect.left() + 70.0, yt - 2.0), Align2::LEFT_BOTTOM, format!("Threshold {:.0} dB", self.threshold_db), theme::small(), color::TEXT);
+        dashed(painter, across(yt), 1.5, 9.0, 5.0);
+        let at = Pos2::new(rect.left() + 8.0, yt - 4.0);
+        let text = format!("Threshold {}", db(self.threshold_db));
+        tags.push(Tag::new(painter, at, Align2::LEFT_BOTTOM, text, color::TEXT, color::CANVAS));
+    }
+}
+
+/// A line over the picture: on a dark line that is a point wider on both sides.
+fn outlined_line(p: &Painter, points: [Pos2; 2], stroke: Stroke) {
+    p.line_segment(points, Stroke::new(stroke.width + 2.0, color::CANVAS));
+    p.line_segment(points, stroke);
+}
+
+/// Like `outlined_line` for a line with corners: the whole outline first and then the
+/// whole line, so that no segment cuts into the one before.
+fn outlined_path(p: &Painter, points: Vec<Pos2>, stroke: Stroke) {
+    p.add(Shape::line(points.clone(), Stroke::new(stroke.width + 2.0, color::CANVAS)));
+    p.add(Shape::line(points, stroke));
+}
+
+/// An outlined line in the text color, broken into dashes (or, when short, dots).
+fn dashed(p: &Painter, [from, to]: [Pos2; 2], width: f32, dash: f32, gap: f32) {
+    let length = from.distance(to);
+    let along = (to - from) / length.max(1.0);
+    for k in 0..(length / (dash + gap)).ceil() as usize {
+        let a = k as f32 * (dash + gap);
+        outlined_line(p, [from + along * a, from + along * (a + dash).min(length)], Stroke::new(width, color::TEXT));
+    }
+}
+
+/// The frame of the selection, with a dark outline so that it shows on every color.
+fn selection_frame(p: &Painter, rect: Rect) {
+    for stroke in [Stroke::new(FRAME_W + 2.0, color::CANVAS), Stroke::new(FRAME_W, color::FOCUS)] {
+        p.rect_stroke(rect, CornerRadius::ZERO, stroke, StrokeKind::Middle);
+    }
+}
+
+/// A text over the picture, on a dark (or selection colored) backing.
+struct Tag {
+    rect: Rect,
+    galley: Arc<Galley>,
+    text: Color32,
+    back: Color32,
+}
+
+impl Tag {
+    fn new(p: &Painter, at: Pos2, align: Align2, text: String, color: Color32, back: Color32) -> Self {
+        let galley = p.layout_no_wrap(text, theme::small(), color);
+        let rect = align.anchor_size(at, galley.size() + 2.0 * TAG_PAD);
+        Self { rect, galley, text: color, back }
+    }
+
+    fn paint(self, p: &Painter) {
+        p.rect_filled(self.rect, CornerRadius::ZERO, self.back);
+        p.galley(self.rect.min + TAG_PAD, self.galley, self.text);
     }
 }
 
 /// A boundary flag in the flag strip: a pennant attached to the boundary line,
-/// pointing right (into the track) for a start and left for an end. With `text`
-/// (selected track or hovered flag) it widens to show the time.
-fn pennant(painter: &egui::Painter, x: f32, strip: Rect, start: bool, col: Color32, text: Option<String>, hot: bool) {
+/// pointing right (into the track) for a start and left for an end, with `text` in it.
+fn pennant(painter: &Painter, x: f32, strip: Rect, start: bool, col: Color32, text: String, hot: bool) {
     let (y0, y1) = (strip.top() + 3.0, strip.bottom() - 3.0);
     let ym = (y0 + y1) / 2.0;
-    let galley = text.map(|t| painter.layout_no_wrap(t, theme::small(), color::CANVAS));
-    let body = galley.as_ref().map(|g| g.size().x + 12.0).unwrap_or(9.0);
-    let tip = 5.0;
+    let galley = painter.layout_no_wrap(text, theme::small(), color::CANVAS);
+    let body = galley.size().x + PENNANT_PAD;
+    let tip = PENNANT_TIP;
     let pts = if start {
         vec![Pos2::new(x, y0), Pos2::new(x + body, y0), Pos2::new(x + body + tip, ym), Pos2::new(x + body, y1), Pos2::new(x, y1)]
     } else {
@@ -700,8 +766,45 @@ fn pennant(painter: &egui::Painter, x: f32, strip: Rect, start: bool, col: Color
     };
     let stroke = if hot { Stroke::new(1.5, color::TEXT) } else { Stroke::NONE };
     painter.add(Shape::convex_polygon(pts, col, stroke));
-    if let Some(g) = galley {
-        let left = if start { x + 6.0 } else { x - body + 6.0 };
-        painter.galley(Pos2::new(left, ym - g.size().y / 2.0), g, color::CANVAS);
+    let left = if start { x } else { x - body } + PENNANT_PAD / 2.0;
+    painter.galley(Pos2::new(left, ym - galley.size().y / 2.0), galley, color::CANVAS);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `add` paints.
+    fn paint(add: impl Fn(&egui::Painter)) -> Vec<Shape> {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(Default::default(), |ui| add(ui.painter()));
+        out.textures_delta.clear();
+        out.shapes.into_iter().map(|c| c.shape).collect()
+    }
+
+    #[test]
+    fn a_frame_has_a_dark_outline() {
+        let rect = Rect::from_min_size(Pos2::new(10.0, 10.0), Vec2::new(100.0, 50.0));
+        let strokes: Vec<(Color32, f32, Rect)> = paint(|p| selection_frame(p, rect))
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Rect(r) if r.stroke.width > 0.0 => Some((r.stroke.color, r.stroke.width, r.rect)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(strokes, [(color::CANVAS, 4.0, rect), (color::FOCUS, 2.0, rect)]);
+    }
+
+    #[test]
+    fn a_line_has_a_dark_outline_of_a_point_on_both_sides() {
+        let points = [Pos2::new(10.0, 10.0), Pos2::new(10.0, 90.0)];
+        let lines: Vec<(Color32, f32)> = paint(|p| outlined_line(p, points, Stroke::new(1.5, color::TEXT)))
+            .iter()
+            .filter_map(|s| match s {
+                Shape::LineSegment { stroke, .. } => Some((stroke.color, stroke.width)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines, [(color::CANVAS, 3.5), (color::TEXT, 1.5)]);
     }
 }

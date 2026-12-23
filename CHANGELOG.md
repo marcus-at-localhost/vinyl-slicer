@@ -26,6 +26,11 @@ not for developers.
   token and updates) open as dialogs.
 - Results show as short messages over the waveform that go away by themselves.
   Problems say what to do and stay in a bar above it until solved or dismissed.
+- A calmer waveform: the selected track or fault has a frame and a tint while the
+  other tracks keep their full picture. Lines and labels stay readable on the
+  spectrum. Flags carry the track number; the titles below the waveform and the
+  frequency labels are gone. The level curve, threshold and groove noise show only
+  while Split is open.
 - A new look: neutral dark grays with a sky blue accent, the Inter font with
   digits of equal width, and new icons.
 - Buttons, checkboxes and choices look and work alike. Buttons show text or an

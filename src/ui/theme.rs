@@ -288,6 +288,11 @@ pub fn alpha(c: Color32, a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
+/// The tint that paints a picture (the spectrogram) at `opacity`, its colors unchanged.
+pub fn image_tint(opacity: f32) -> Color32 {
+    Color32::WHITE.gamma_multiply(opacity)
+}
+
 /// The contrast ratio of two opaque colors (WCAG 2), from 1 to 21.
 #[allow(dead_code)] // The palette test checks with it; a later task of the redesign does too.
 pub fn contrast(a: Color32, b: Color32) -> f32 {

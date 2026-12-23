@@ -39,8 +39,8 @@ Preserve the CLI as an independent, supported way to use the same engine.
   the selected track; Repair the fault list and the selected fault; Titles the Discogs
   release; File info format and length. It shows once a side is open.
 - **Workspace**: overview of the whole side with the visible range, time ruler, flag
-  strip, waveform lane and track labels underneath; the track table below, 244 high
-  (180 in a window under 760).
+  strip and waveform lane; the track table below, 244 high (180 in a window under
+  760). Track titles are in the table only.
 - **Footer** (36): format (not in a window under 1200), output meter and clip light;
   "No changes" while there is nothing to undo; the Wave to Spectrum slider (clicking a
   word jumps to that end, double-click = middle), zoom out, the factor, zoom in and
@@ -55,20 +55,27 @@ Preserve the CLI as an independent, supported way to use the same engine.
 
 - One dark theme; the color roles, type scale and metrics are listed in
   [DESIGN.md](DESIGN.md), section 4, and live in `src/ui/theme.rs`. Waveform, level
-  curve, flags, faults and playhead are neutral; shape tells them apart.
+  curve, flags, faults and playhead are neutral; the selection is `ACCENT` (tint) and
+  `FOCUS` (frame, flags, brackets).
+- The picture (`src/app/wave.rs`): every line over it has a `CANVAS` outline
+  (`outlined_line`, `outlined_path`), every text a `CANVAS` backing (`Tag`, painted
+  last). The part outside all tracks is dimmed; the selected track is tinted and
+  framed (`selection_frame`), the others stay as they are. The level curve (solid),
+  threshold (dashed) and groove noise (dotted) show only while Split is open and its
+  checkbox is on (`SlicerApp::show_level`).
 - Status colours always come with a symbol and a text (`widgets::Tone` + `status` /
   `note`), never with colour alone. `Tone::Update` (accent and the download symbol)
   marks a newer version of the program.
-- A fault (skip) is a second kind of region, never a cut: neutral (`color::TEXT`), with a `[`
-  bracket at its start and a `]` bracket at its end over the whole lane height. A part
-  left out is tinted and hatched, a part only marked is a faint tint, so the state is
-  shown by pattern, not by colour alone. Its number chip sits at the bottom of the region;
+- A fault (skip) is a second kind of region, never a cut: a `[` bracket at its start
+  and a `]` bracket at its end over the whole lane height, in `TEXT`. A part left out is
+  also hatched, so the state is shown by pattern, not by color alone; the selected
+  fault is tinted and framed like a track. Its number sits at the bottom of the region;
   the selected fault and a hovered or dragged bracket show their time to the millisecond
   (the end one row lower than the start). The overview shows faults as marks along its bottom.
-- A track start is a pennant pointing right, a track end a pennant pointing left: they
-  differ by shape and direction, not by colour alone. The selected track's flags and
-  the hovered flag show their time; the Split panel shows the prominent times of the
-  selected track. Not every analysis annotation is drawn over the waveform by default.
+- A track start is a pennant pointing right, a track end a pennant pointing left, each
+  with the track number: they differ by direction. The selected track's flags (when
+  the track is wide enough for both) and the hovered flag also show their time. A start
+  set by hand says so in its tooltip.
 - Type scale (`theme::title` / `heading` / `body` / `small`): Inter, 15 and 13 SemiBold,
   13 and 12 Regular; times and numbers use the same faces, whose digits are tabular.
   Text is never shrunk to make it fit; a narrow column drops secondary detail
@@ -125,8 +132,11 @@ Preserve the CLI as an independent, supported way to use the same engine.
 - Flags have a 62 px grab area and boundary lines a 6 px one, independent of their
   drawn size. Fault brackets are grabbed inside the lane within 7 px and win over a track
   line there; Shift+drag in the lane marks a new fault (crosshair cursor, its length shown
-  while dragging). A click on a fault selects it and puts the playhead 5 s before it; a
-  click elsewhere clears the fault selection, Esc too.
+  while dragging). A click on a fault selects it, opens Repair and puts the playhead 5 s
+  before it; a click elsewhere clears the fault selection, Esc too. A click on a flag or
+  in a track selects the track, a double-click splits it, a right-click on a start joins
+  it with the one before, the wheel zooms at the pointer (sideways: scrolls), a drag on
+  the picture pans. `ui_tests.rs` covers each through the window.
 - Faults belong to the edit history like the cut list: found, marked, moved (one step
   per drag), typed, left out / kept, deleted and loaded are steps; a crossfade drag is one.
 - Listening to a fault: "From 5 s before" plays it as recorded (5 s before to 2 s after);
@@ -187,10 +197,12 @@ these environment variables select other states, without which nothing changes:
 
 - `VINYL_SLICER_SHOT_SIZE=960x600` (minimum window)
 - `VINYL_SLICER_SHOT_ZOOM=1.5` (enlarged UI zoom; 0.5-3)
+- `VINYL_SLICER_SHOT_MIX=0.5` (the Wave to Spectrum slider, 0 to 1; anything else is
+  ignored, nothing is saved)
 - `VINYL_SLICER_SHOT_STATE` (comma separated): `empty`, `loading`, `error`, `none`
   (no selection), `gap` (timeline zoomed onto the longest pause, playhead in the
   gap, the track after it selected), `detection` (Split panel; level curve and
-  spectrogram on, which is the standard view since 2026-12-07), `export` (Export dialog,
+  blended spectrogram, which is the standard view), `export` (Export dialog,
   export running), `results` (Export dialog with a cut list error and a finished
   export), `history` (a start flag moved and undone again: Undo and Redo enabled; the
   "Undone: …" toast is in the picture only if it is taken within its 3.5 s),
@@ -225,7 +237,7 @@ these environment variables select other states, without which nothing changes:
 - [ ] Icons from the bundled Phosphor subset, with labels on important actions.
 - [ ] Top bar, panel, table and footer at 1440 x 900, 960 x 600 and zoom 1.5 without
       clipping or shrunk text.
-- [ ] Start and end flags differ by shape; the selected track is visibly selected in the
+- [ ] Start and end flags differ by direction; the selected track is visibly selected in the
       waveform, the table and the Split panel.
 - [ ] Keyboard focus visible; Enter / Escape / Tab / arrow keys behave in the fields.
 - [ ] Empty, loading, error and busy states show an understandable message.
