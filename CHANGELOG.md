@@ -14,8 +14,9 @@ not for developers.
 ### Changed
 
 - Messages that were still German are now English: a file that cannot be opened,
-  an unsupported or empty file, missing sound output, the name of the demo side
-  and the closing line of the command line.
+  read or decoded, an unsupported or empty file, a failed FLAC export, an
+  unreadable time in a marker list, missing sound output, the name of the demo
+  side and the closing line of the command line.
 
 ## [0.7.0] - 2026-12-20
 

@@ -67,15 +67,15 @@ fn load_native(path: &Path) -> Result<AudioData, String> {
     }
     let mut format = symphonia::default::get_probe()
         .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
-        .map_err(|e| format!("Audioformat nicht erkannt: {e}"))?;
+        .map_err(|e| format!("Can't recognize the audio format: {e}"))?;
     let track = format
         .default_track(TrackType::Audio)
-        .ok_or("Keine Audiospur in der Datei gefunden")?;
+        .ok_or("The file has no audio track")?;
     let params = track
         .codec_params
         .as_ref()
         .and_then(|p| p.audio())
-        .ok_or("Keine Audiospur in der Datei gefunden")?
+        .ok_or("The file has no audio track")?
         .clone();
     let track_id = track.id;
     let mut decoder = symphonia::default::get_codecs()
@@ -93,7 +93,7 @@ fn load_native(path: &Path) -> Result<AudioData, String> {
             Ok(None) => break,
             Err(e) => {
                 if samples.is_empty() {
-                    return Err(format!("Lesefehler: {e}"));
+                    return Err(format!("Can't read the file: {e}"));
                 }
                 break;
             }
@@ -112,7 +112,7 @@ fn load_native(path: &Path) -> Result<AudioData, String> {
             Err(Error::DecodeError(_)) => {}
             Err(e) => {
                 if samples.is_empty() {
-                    return Err(format!("Dekodierfehler: {e}"));
+                    return Err(format!("Can't decode the audio: {e}"));
                 }
                 break;
             }
@@ -261,7 +261,22 @@ mod tests {
     #[test]
     fn messages_are_english() {
         assert_eq!(demo().name, "Demo side");
-        let e = load(Path::new("no-such-file.wav")).err().unwrap();
+        // The built-in decoder only: `load` would go on to look for ffmpeg on this machine.
+        let error = |path: &Path| load_native(path).err().unwrap();
+        let e = error(Path::new("no-such-file.wav"));
         assert!(e.starts_with("Can't open the file"), "{e}");
+
+        let dir = std::env::temp_dir().join(format!("vinyl-slicer-messages-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let junk = dir.join("junk.wav");
+        std::fs::write(&junk, [0x55u8; 4096]).unwrap();
+        let e = error(&junk);
+        assert!(e.starts_with("Can't recognize the audio format"), "{e}");
+
+        let empty = dir.join("empty.wav");
+        let spec = hound::WavSpec { channels: 2, sample_rate: 44_100, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        hound::WavWriter::create(&empty, spec).unwrap().finalize().unwrap();
+        assert_eq!(error(&empty), "The file contains no audio");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

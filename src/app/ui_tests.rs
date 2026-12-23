@@ -5,6 +5,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
 use super::{Loaded, Peaks, SlicerApp, Spectro};
+use crate::ui::icons;
 use crate::{audio, detect};
 
 /// A window with the analysed demo side, as after loading a file.
@@ -20,7 +21,8 @@ pub(super) fn demo_app() -> SlicerApp {
 pub(super) fn window(app: SlicerApp, size: [f32; 2]) -> Harness<'static, SlicerApp> {
     Harness::builder()
         .with_size(size)
-        // The text fields have no accessible names yet; the harness would panic on them.
+        // Off while the text fields have no accessible names (the harness would panic);
+        // Task 12 of the redesign turns it on.
         .with_accessibility_check(false)
         .with_context_setup(crate::ui::theme::apply)
         .build_ui_state(|ui, app: &mut SlicerApp| app.draw(ui), app)
@@ -40,6 +42,16 @@ fn a_click_on_a_label_reaches_the_app() {
     w.get_by_label("Zoom in (mouse wheel)").click();
     w.run_steps(3);
     assert!(w.state().view_len < before, "view_len stayed {before}");
+}
+
+#[test]
+fn a_click_on_play_starts_playing() {
+    let mut w = window(demo_app(), [1440.0, 900.0]);
+    assert!(!w.state().player.is_playing());
+    w.get_by_label(&icons::label(icons::PLAY, "Play")).click();
+    // Single steps: the window keeps repainting while it plays.
+    w.run_steps(3);
+    assert!(w.state().player.is_playing());
 }
 
 #[test]

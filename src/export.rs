@@ -155,7 +155,7 @@ pub fn write_slice(
             );
             let mut stream =
                 flacenc::encode_with_fixed_block_size(&config, source, config.block_size)
-                    .map_err(|e| format!("FLAC-Kodierung fehlgeschlagen: {e:?}"))?;
+                    .map_err(|e| format!("Can't encode FLAC: {e:?}"))?;
             let tags = match tags {
                 // Discogs tags: multi-values become repeated fields.
                 Some(t) => {
@@ -242,7 +242,7 @@ pub fn parse_rx_markers(text: &str) -> Result<Vec<(f64, f64)>, String> {
         if c.len() < 2 || c[1].trim().is_empty() {
             continue;
         }
-        let a = parse_rx_time(c[1]).ok_or_else(|| format!("Zeit nicht lesbar: {}", line.trim()))?;
+        let a = parse_rx_time(c[1]).ok_or_else(|| format!("Can't read the time: {}", line.trim()))?;
         let b = c
             .get(2)
             .filter(|x| !x.trim().is_empty())
@@ -425,6 +425,13 @@ pub fn write_track_names(path: &Path, titles: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unreadable_marker_time_is_reported_in_english() {
+        let text = "Marker file version: 1\nTime format: Time\nRegion 1\tsoon\t\t\n";
+        let e = parse_rx_markers(text).unwrap_err();
+        assert!(e.starts_with("Can't read the time: Region 1"), "{e}");
+    }
 
     #[test]
     fn a_track_file_leaves_out_the_marked_faults_and_nothing_else() {

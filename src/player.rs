@@ -62,7 +62,8 @@ impl Player {
     }
 
     fn ensure_stream(&mut self) -> bool {
-        if self.stream.is_some() {
+        // Tests never open a sound device; playing, position and loop still change.
+        if cfg!(test) || self.stream.is_some() {
             return true;
         }
         match open_stream(self.shared.clone()) {
@@ -264,6 +265,16 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playing_in_a_test_opens_no_sound_device() {
+        // Without audio, so even a stream that did open would be silent.
+        let mut p = Player::new();
+        p.play_loop(1.0, 2.0);
+        assert!(p.stream.is_none(), "no sound device");
+        assert!(p.is_playing() && p.error.is_none());
+        assert_eq!(p.position(), 1.0);
+    }
 
     #[test]
     fn playback_jumps_over_a_part_like_the_export_cuts_it() {
