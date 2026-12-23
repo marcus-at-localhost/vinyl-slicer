@@ -4,8 +4,11 @@ Read `E:\WEB\AGENTS\AGENTS-GLOBAL.md` when available.
 
 User-facing text is US English: the window, command line, README, and changelog.
 
-Before UI work, read [docs/ui-design.md](docs/ui-design.md) and follow it. Keep
-audio and command-line behavior unchanged during presentation work. Inspect
+Required before any UI change: read [docs/DESIGN.md](docs/DESIGN.md) and follow
+it. It covers text, layout, controls, colors and keyboard use.
+[docs/ui-design.md](docs/ui-design.md) describes the code behind the window,
+the mouse and edit rules, and the check screenshots. Where the two differ,
+DESIGN.md wins. Keep audio and command-line behavior unchanged during presentation work. Inspect
 meaningful UI changes visually and report checks that were not run.
 
 If the UI changed, refresh the README screenshots from the demo side before

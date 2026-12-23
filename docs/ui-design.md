@@ -1,5 +1,8 @@
 # Vinyl Slicer UI design contract
 
+The design rules are now in [DESIGN.md](DESIGN.md), which wins where the two differ.
+This file describes the window up to 0.7.0 until the new design is built.
+
 Status: implemented on 2026-12-07. The workstation layout is the live interface, built
 from the shared components in `src/ui/` (theme, icons, widgets). New features reuse them
 and follow the review checklist at the end. `design/vinyl-slicer-ui.html` in the
