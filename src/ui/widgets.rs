@@ -133,10 +133,31 @@ pub fn button_wide(ui: &mut Ui, kind: Kind, text: &str, tip: &str, why: Option<&
 /// Marks the icons of a panel header, which are smaller than those of the bars.
 const PANEL_ICONS: &str = "panel-icons";
 
+/// What the dot on an icon button stands for. The button's name says it in words.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dot {
+    /// Something is missing.
+    Bad,
+    /// Something was changed, or there is news.
+    Changed,
+}
+
+fn paint_dot(p: &Painter, rect: Rect, dot: Dot) {
+    let ink = match dot {
+        Dot::Bad => color::BAD,
+        Dot::Changed => color::FOCUS,
+    };
+    p.circle_filled(rect.right_top() + Vec2::new(-7.0, 7.0), 3.5, ink);
+}
+
 fn square_button(ui: &mut Ui, icon: &str, name: &str, on: Option<bool>) -> Response {
     let in_panel = ui.stack().iter().any(|s| s.tags().contains(PANEL_ICONS));
     let size = if in_panel { metric::ICON } else { metric::ICON_BAR };
-    let (rect, r) = ui.allocate_exact_size(Vec2::splat(metric::BUTTON_L), Sense::click());
+    sized_button(ui, metric::BUTTON_L, size, icon, name, on)
+}
+
+fn sized_button(ui: &mut Ui, side: f32, size: f32, icon: &str, name: &str, on: Option<bool>) -> Response {
+    let (rect, r) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
     describe(&r, egui::Role::Button, name, on);
     let (hovered, focused) = look(&r);
     let ink = match (r.enabled(), hovered || on == Some(true)) {
@@ -161,7 +182,196 @@ pub fn icon_button(ui: &mut Ui, icon: &str, name: &str, tip: &str, why: Option<&
     tooltip(r, tip, why)
 }
 
-/// An on/off icon of a toolbar; `name` is its tooltip and accessible name.
+/// An icon button with a dot; `name` includes what the dot says and is the tooltip too.
+pub fn dot_button(ui: &mut Ui, icon: &str, name: &str, dot: Option<Dot>, why: Option<&str>) -> Response {
+    let r = gated(ui, why, |ui| {
+        let r = square_button(ui, icon, name, None);
+        if let Some(dot) = dot {
+            paint_dot(&painter(ui), r.rect, dot);
+        }
+        r
+    });
+    tooltip(r, name, why)
+}
+
+/// A tool of the strip, selected while its panel is open. `name` is the tooltip too.
+pub fn strip_button(ui: &mut Ui, icon: &str, name: &str, on: bool, dot: Option<Dot>, why: Option<&str>) -> Response {
+    let r = gated(ui, why, |ui| {
+        let r = sized_button(ui, metric::STRIP_ICON, metric::ICON_STRIP, icon, name, Some(on));
+        if let Some(dot) = dot {
+            paint_dot(&painter(ui), r.rect, dot);
+        }
+        r
+    });
+    tooltip(r, name, why)
+}
+
+/// Save and, beside it, the arrow that picks what it writes. Returns both.
+pub fn save_button(ui: &mut Ui, text: &str, tip: &str, arrow: &str, why: Option<&str>) -> (Response, Response) {
+    const ARROW_W: f32 = 24.0;
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), theme::heading(), Color32::PLACEHOLDER);
+    let main_w = galley.size().x + 2.0 * space::M;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(main_w + 1.0 + ARROW_W, metric::BUTTON_L), Sense::hover());
+    let main = Rect::from_min_size(rect.min, Vec2::new(main_w, rect.height()));
+    let side = Rect::from_min_max(egui::pos2(main.right() + 1.0, rect.top()), rect.max);
+    let enabled = ui.is_enabled() && why.is_none();
+    let part = |ui: &mut Ui, at: Rect, name: &str, radius: CornerRadius| {
+        let sense = if enabled { Sense::click() } else { Sense::hover() };
+        let r = ui.interact(at, ui.scope_id().with(("save", name)), sense);
+        r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, enabled, name));
+        let (hovered, focused) = look(&r);
+        let fill = match (enabled, hovered) {
+            (false, _) => color::BUTTON,
+            (true, false) => color::ACCENT,
+            (true, true) => color::ACCENT_HOVER,
+        };
+        painter(ui).rect_filled(at, radius, fill);
+        if focused {
+            ring(ui, at);
+        }
+        r
+    };
+    let n = metric::RADIUS;
+    let main_r = part(ui, main, text, CornerRadius { nw: n, sw: n, ne: 0, se: 0 });
+    let side_r = part(ui, side, arrow, CornerRadius { nw: 0, sw: 0, ne: n, se: n });
+    let ink = if enabled { color::CANVAS } else { color::OFF };
+    let p = painter(ui);
+    p.galley(main.center() - galley.size() / 2.0, galley, ink);
+    p.text(side.center(), egui::Align2::CENTER_CENTER, icons::CHEVRON_DOWN, theme::icon(metric::ICON), ink);
+    (tooltip(main_r, tip, why), tooltip(side_r, arrow, why))
+}
+
+/// The name of the opened side in the room that is left, the full one as tooltip.
+pub fn side_name(ui: &mut Ui, name: &str) {
+    let text = RichText::new(name).font(theme::heading()).color(color::TEXT);
+    ui.add(Label::new(text).truncate().show_tooltip_when_elided(false))
+        .on_hover_text(RichText::new(name).font(theme::small()));
+}
+
+/// The playhead and, dimmed, the length behind it, centered in `width`.
+pub fn time_display(ui: &mut Ui, position: &str, length: &str, width: f32) {
+    let layout = |ui: &Ui, text: String| ui.painter().layout_no_wrap(text, theme::body(), Color32::PLACEHOLDER);
+    let (a, b) = (layout(ui, position.to_owned()), layout(ui, format!(" / {length}")));
+    let all = a.size().x + b.size().x;
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(width.max(all), metric::BUTTON_H), Sense::hover());
+    r.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, format!("{position} / {length}")));
+    let at = egui::pos2(rect.center().x - all / 2.0, rect.center().y - a.size().y / 2.0);
+    let second = at + Vec2::new(a.size().x, 0.0);
+    let p = painter(ui);
+    p.galley(at, a, color::TEXT);
+    p.galley(second, b, color::DIM);
+    tooltip(r, "Playhead and length of the side", None);
+}
+
+/// A state shown in the footer.
+pub fn footer_text(ui: &mut Ui, text: &str) {
+    ui.add(Label::new(RichText::new(text).font(theme::small()).color(color::DIM)).extend());
+}
+
+/// The same in a field of fixed width, so that nothing moves when it changes.
+pub fn footer_value(ui: &mut Ui, text: &str, width: f32) {
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(width, metric::BUTTON_H), Sense::hover());
+    r.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, text));
+    painter(ui).text(rect.center(), egui::Align2::CENTER_CENTER, text, theme::small(), color::DIM);
+}
+
+/// The output level of the two channels over a scale from `floor` to 0 dB, `OK` below
+/// -12, `WARN` from there and `BAD` from -3, with the louder value beside it.
+pub fn meter(ui: &mut Ui, db: [f32; 2], floor: f32, width: f32) {
+    const VALUE_W: f32 = 48.0;
+    const BAR_H: f32 = 5.0;
+    let peak = db[0].max(db[1]);
+    let value = if peak > floor { format!("{:.0} dB", peak).replace('-', "\u{2212}") } else { "\u{2013}".into() };
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(width + VALUE_W, metric::BUTTON_L), Sense::hover());
+    r.widget_info(|| {
+        let mut info = WidgetInfo::labeled(egui::Role::ProgressIndicator, true, "Output level");
+        info.current_text_value = Some(value.clone());
+        info
+    });
+    let x = |db: f32| rect.left() + ((db - floor) / -floor).clamp(0.0, 1.0) * width;
+    let p = painter(ui);
+    for (channel, level) in db.into_iter().enumerate() {
+        let top = rect.top() + 3.0 + channel as f32 * (BAR_H + 1.0);
+        let row = |from: f32, to: f32| Rect::from_min_max(egui::pos2(x(from), top), egui::pos2(x(to), top + BAR_H));
+        p.rect_filled(row(floor, 0.0), 0.0, color::FIELD);
+        for (from, to, ink) in [(floor, -12.0, color::OK), (-12.0, -3.0, color::WARN), (-3.0, 0.0, color::BAD)] {
+            if level > from {
+                p.rect_filled(row(from, level.min(to)), 0.0, ink);
+            }
+        }
+    }
+    // The scale: a label that would run into the one before is left out.
+    let y = rect.top() + 15.0;
+    let mut free = rect.left();
+    for mark in [floor, -24.0, -12.0, 0.0] {
+        let galley = p.layout_no_wrap(format!("{mark:.0}").replace('-', "\u{2212}"), theme::small(), color::DIM);
+        let left = (x(mark) - galley.size().x / 2.0).clamp(rect.left(), rect.left() + width - galley.size().x);
+        p.line_segment([egui::pos2(x(mark), y), egui::pos2(x(mark), y + 2.0)], Stroke::new(1.0, color::TRACK));
+        if left >= free {
+            free = left + galley.size().x + space::XS;
+            p.galley(egui::pos2(left, y + 2.0), galley, color::DIM);
+        }
+    }
+    let at = egui::pos2(rect.right(), rect.center().y);
+    p.text(at, egui::Align2::RIGHT_CENTER, value, theme::small(), color::DIM);
+}
+
+/// The clip indicator: lit until clicked.
+pub fn clip_light(ui: &mut Ui, clipped: bool) -> Response {
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(34.0, 24.0), Sense::click());
+    describe(&r, egui::Role::Button, if clipped { "Clip, clipped" } else { "Clip" }, None);
+    let (hovered, focused) = look(&r);
+    let p = painter(ui);
+    let ink = if clipped {
+        p.rect_filled(rect, corner(metric::RADIUS), color::BAD);
+        color::CANVAS
+    } else {
+        if hovered {
+            p.rect_filled(rect, corner(metric::RADIUS), color::HOVER);
+        }
+        color::DIM
+    };
+    p.text(rect.center(), egui::Align2::CENTER_CENTER, "Clip", theme::small(), ink);
+    if focused {
+        ring(ui, rect);
+    }
+    tooltip(r, if clipped { "Clip, click to clear" } else { "Clip, lights up at full scale" }, None)
+}
+
+/// The slider from the waveform (0) to the spectrum (1); double-click for the middle.
+pub fn mix_slider(ui: &mut Ui, mix: &mut f32, width: f32) -> Response {
+    let r = ui
+        .scope(|ui| {
+            ui.spacing_mut().slider_width = width;
+            ui.add(egui::Slider::new(mix, 0.0..=1.0).show_value(false).trailing_fill(false))
+        })
+        .inner;
+    ui.ctx().accesskit_node_builder(r.id, |node| node.set_label("Wave to Spectrum"));
+    let mut r = tooltip(r, "Wave to Spectrum, double-click for both", None);
+    if r.double_clicked() {
+        *mix = 0.5;
+        r.mark_changed();
+    }
+    r
+}
+
+/// A dialog with a title, its content and Close. True when it is to be closed.
+pub fn dialog(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui)) -> bool {
+    let screen = ctx.content_rect().size();
+    let modal = egui::Modal::new(Id::unique("dialog")).frame(theme::dialog()).show(ctx, |ui| {
+        ui.set_width(metric::DIALOG_W.min(screen.x - 4.0 * space::XL));
+        ui.add(Label::new(RichText::new(title).font(theme::title()).color(color::TEXT)));
+        let room = (screen.y - 160.0).max(120.0);
+        // Up to `room` at once: an area only offers the height it had the frame before.
+        egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, body);
+        let row = Vec2::new(ui.available_width(), metric::BUTTON_H);
+        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| button(ui, Kind::Secondary, "Close", "", None).clicked()).inner
+    });
+    modal.inner || modal.should_close()
+}
+
+/// An on/off icon of a bar or panel header; `name` is its tooltip and accessible name.
+#[allow(dead_code)] // Bypass in the Repair panel of the redesign (Task 8).
 pub fn icon_toggle(ui: &mut Ui, on: &mut bool, icon: &str, name: &str, why: Option<&str>) -> Response {
     let mut r = gated(ui, why, |ui| square_button(ui, icon, name, Some(*on)));
     if r.clicked() {
@@ -601,7 +811,6 @@ pub fn slider(ui: &mut Ui, spec: &SliderSpec, value: &mut f64, why: Option<&str>
 }
 
 /// A fact: label left, value right. A long value is cut with `…`.
-#[allow(dead_code)] // The Repair and File info panels of the redesign (Tasks 8 and 9).
 pub fn value_row(ui: &mut Ui, label: &str, value: &str, tip: &str) {
     ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 24.0), Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_height(24.0);
@@ -636,7 +845,6 @@ pub fn field_row(ui: &mut Ui, id: Id, label: &str, value: &str) -> Option<String
 
 /// The head of a panel: its title and, on the right, the icon buttons for the whole
 /// panel. `icons` adds them from the right edge inwards: the first is the rightmost.
-#[allow(dead_code)] // The panels of the redesign (Task 5).
 pub fn panel_header(ui: &mut Ui, title: &str, icons: impl FnOnce(&mut Ui)) {
     ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), metric::BUTTON_L), Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_height(metric::BUTTON_L);
@@ -652,7 +860,6 @@ pub fn panel_header(ui: &mut Ui, title: &str, icons: impl FnOnce(&mut Ui)) {
 
 /// One step of a panel: divided from the one above by a line, unless it is the first;
 /// `heading` only if the content needs a name.
-#[allow(dead_code)] // The panels of the redesign (Task 8).
 pub fn section(ui: &mut Ui, first: bool, heading: Option<&str>, body: impl FnOnce(&mut Ui)) {
     if !first {
         ui.add_space(metric::PANEL_Y - ui.spacing().item_spacing.y);
@@ -700,14 +907,24 @@ pub fn note(ui: &mut Ui, text: &str) {
 
 /// A problem the person must solve: what went wrong and, if it helps, what to do.
 pub fn problem(ui: &mut Ui, what: &str, fix: &str) {
+    problem_with(ui, what, fix, "");
+}
+
+/// A problem whose tooltip holds the `cause` as the system told it.
+fn problem_with(ui: &mut Ui, what: &str, fix: &str, cause: &str) {
+    let explained = |r: Response| {
+        if !cause.is_empty() {
+            r.on_hover_text(RichText::new(cause).font(theme::small()));
+        }
+    };
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = space::XS;
         ui.add(Label::new(RichText::new(icons::WARNING).font(theme::icon(metric::ICON)).color(color::BAD)));
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            ui.add(Label::new(RichText::new(what).color(color::TEXT)).wrap());
+            explained(ui.add(Label::new(RichText::new(what).color(color::TEXT)).wrap()));
             if !fix.is_empty() {
-                ui.add(Label::new(RichText::new(fix).font(theme::small()).color(color::LABEL)).wrap());
+                explained(ui.add(Label::new(RichText::new(fix).font(theme::small()).color(color::LABEL)).wrap()));
             }
         });
     });
@@ -715,13 +932,13 @@ pub fn problem(ui: &mut Ui, what: &str, fix: &str) {
 
 /// The bar for a problem of the whole window: what went wrong, how to fix it, and a
 /// button to dismiss it. True when that was clicked.
-pub fn problem_bar(ui: &mut Ui, what: &str, fix: &str) -> bool {
+pub fn problem_bar(ui: &mut Ui, what: &str, fix: &str, cause: &str) -> bool {
     let mut dismissed = false;
     Frame::new().fill(color::CHROME).inner_margin(Margin::symmetric(space::M as i8, space::S as i8)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                 dismissed = icon_button(ui, icons::CLOSE, "Dismiss", "Dismiss", None).clicked();
-                ui.with_layout(Layout::left_to_right(Align::Min), |ui| problem(ui, what, fix));
+                ui.with_layout(Layout::left_to_right(Align::Min), |ui| problem_with(ui, what, fix, cause));
             });
         });
     });
@@ -836,43 +1053,6 @@ pub fn row_icon_button(ui: &mut Ui, icon: &str, name: &str) -> Response {
     r.on_hover_text(name)
 }
 
-/// Header of a collapsible inspector group, with a short summary on the right. Goes
-/// with the inspector (Task 5).
-pub fn section_header(ui: &mut Ui, open: &mut bool, icon: &str, title: &str, summary: Option<RichText>) -> Response {
-    let w = ui.available_width();
-    let (rect, r) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::click());
-    if r.clicked() {
-        *open = !*open;
-    }
-    describe(&r, egui::Role::Button, title, Some(*open));
-    let p = ui.painter();
-    if r.hovered() {
-        p.rect_filled(rect, corner(metric::RADIUS), color::BUTTON);
-    }
-    if r.has_focus() {
-        p.rect_stroke(rect.shrink(1.0), corner(metric::RADIUS), Stroke::new(RING_W, color::FOCUS), StrokeKind::Inside);
-    }
-    let y = rect.center().y;
-    let chev = if *open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
-    p.text(egui::pos2(rect.left() + space::XS, y), egui::Align2::LEFT_CENTER, chev, theme::icon(metric::ICON), color::DIM);
-    p.text(egui::pos2(rect.left() + 26.0, y), egui::Align2::LEFT_CENTER, icon, theme::icon(metric::ICON), color::DIM);
-    let title_g = p.layout_no_wrap(title.to_owned(), theme::heading(), color::TEXT);
-    let title_w = title_g.size().x;
-    p.galley(egui::pos2(rect.left() + 48.0, y - title_g.size().y / 2.0), title_g, color::TEXT);
-    if let Some(s) = summary {
-        let room = rect.right() - space::S - (rect.left() + 48.0 + title_w + space::M);
-        if room > 24.0 {
-            let job = egui::WidgetText::from(s).into_layout_job(ui.style(), egui::FontSelection::FontId(theme::small()), Align::Center);
-            let mut job = (*job).clone();
-            job.wrap = egui::text::TextWrapping::truncate_at_width(room);
-            let g = ui.painter().layout_job(job);
-            let pos = egui::pos2(rect.right() - space::S - g.size().x, y - g.size().y / 2.0);
-            ui.painter().galley(pos, g, color::DIM);
-        }
-    }
-    r
-}
-
 /// A non-collapsible group title (the selected-track section). Goes with it (Task 7).
 pub fn section_title(ui: &mut Ui, icon: &str, title: &str) {
     ui.label(RichText::new(icons::label(icon, title)).font(theme::title()).color(color::TEXT));
@@ -921,11 +1101,6 @@ pub fn busy(ui: &mut Ui, text: &str) {
         ui.add(egui::Spinner::new().size(16.0).color(color::ACCENT));
         ui.label(RichText::new(text).color(color::DIM));
     });
-}
-
-/// A thin vertical divider between toolbar groups. Goes with the toolbar (Task 5).
-pub fn toolbar_divider(ui: &mut Ui) {
-    ui.add(egui::Separator::default().vertical().spacing(space::M));
 }
 
 #[cfg(test)]
@@ -1159,10 +1334,10 @@ mod tests {
     fn checkbox_toggle_and_segments_change_their_value() {
         let mut w = harness((false, false, 0u8, 0u32), |ui, s| {
             checkbox(ui, &mut s.0, "Fade cuts", "", None);
-            icon_toggle(ui, &mut s.1, icons::INSPECTOR, "Inspector", None);
+            icon_toggle(ui, &mut s.1, icons::POWER, "Bypass", None);
             s.3 += u32::from(segmented(ui, "Format", &mut s.2, &[(0, "FLAC", ""), (1, "WAV", "")]));
         });
-        for name in ["Fade cuts", "Inspector", "WAV", "WAV"] {
+        for name in ["Fade cuts", "Bypass", "WAV", "WAV"] {
             w.get_by_label(name).click();
             w.run_steps(3);
         }

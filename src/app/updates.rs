@@ -1,14 +1,14 @@
-//! "Check for updates": the Updates group of the inspector, the announcement in the
-//! status bar and the background check (see `crate::update`). Nothing here blocks the
+//! "Check for updates": the Updates part of Settings, the version to announce on the
+//! Settings button and the background check (see `crate::update`). Nothing here blocks the
 //! window: the check runs on its own thread and wakes the window when GitHub answered.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Button, RichText, Ui, Vec2};
+use eframe::egui::{self, RichText, Ui};
 
 use super::SlicerApp;
-use crate::ui::icons;
+use super::frame::About;
 use crate::ui::theme::{self, color, metric, space};
 use crate::ui::widgets::{self as w, Kind, Tone};
 use crate::update::{self, Found, NoteLine, Prefs};
@@ -32,17 +32,15 @@ pub(super) struct Updates {
     pub offline: bool,
     /// The automatic check does not try again before this moment.
     pub next_auto: Instant,
-    /// Show and scroll to the Updates group once (status bar announcement clicked).
-    pub scroll_to: bool,
 }
 
 impl Updates {
     pub fn new(offline: bool) -> Self {
         let (prefs, found) = if offline { (Prefs::default(), None) } else { (Prefs::load(), update::cached()) };
-        Self { prefs, found, job: None, error: None, manual_done: false, offline, next_auto: Instant::now(), scroll_to: false }
+        Self { prefs, found, job: None, error: None, manual_done: false, offline, next_auto: Instant::now() }
     }
 
-    /// The newer version to announce in the status bar (not one the person skipped).
+    /// The newer version to announce on Settings (not one the person skipped).
     pub fn announced(&self) -> Option<&update::Release> {
         self.found.as_ref()?.newest().filter(|r| self.prefs.announces(r))
     }
@@ -86,7 +84,7 @@ impl SlicerApp {
                     self.updates.prefs.save();
                     self.updates.manual_done = c.manual;
                     // A background check that found something new says so once in a
-                    // toast too; the announcement in the status bar stays.
+                    // toast too; the dot on Settings stays.
                     if !c.manual {
                         if let Some(r) = self.updates.announced().filter(|r| Some(r.version) != before) {
                             let text = format!("Version {} available", r.version);
@@ -107,35 +105,6 @@ impl SlicerApp {
         if !u.offline && u.job.is_none() && Instant::now() >= u.next_auto && u.prefs.due(update::now_s()) {
             self.updates.next_auto = Instant::now() + RETRY_AFTER;
             self.start_update_check(ctx, false);
-        }
-    }
-
-    /// The announcement on the right of the status bar: shown only when a newer version
-    /// was found and not skipped. A click opens the Updates group.
-    /// Returns true when it was clicked; then call `show_updates`.
-    pub(super) fn update_badge(&self, ui: &mut Ui) -> bool {
-        let Some(r) = self.updates.announced() else { return false };
-        let text = RichText::new(icons::label(Tone::Update.icon(), &format!("Version {} available", r.version))).font(theme::small()).color(Tone::Update.color());
-        ui.add(Button::new(text).frame_when_inactive(false).min_size(Vec2::new(0.0, 22.0)))
-            .on_hover_text("A newer version of Vinyl Slicer is published. Click to see what changed and to download it.")
-            .clicked()
-    }
-
-    /// Opens the inspector at the Updates group.
-    pub(super) fn show_updates(&mut self) {
-        self.show_inspector = true;
-        self.open_updates = true;
-        self.updates.scroll_to = true;
-    }
-
-    /// The summary on the right of the Updates group header.
-    pub(super) fn updates_summary(&self) -> RichText {
-        if self.updates.job.is_some() {
-            RichText::new("checking …")
-        } else if let Some(r) = self.updates.found.as_ref().and_then(|f| f.newest()) {
-            RichText::new(format!("{} available", r.version)).color(Tone::Update.color())
-        } else {
-            RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
         }
     }
 
@@ -200,7 +169,7 @@ impl SlicerApp {
                 let skipped = !self.updates.prefs.announces(&newest);
                 ui.horizontal_wrapped(|ui| {
                     if skipped {
-                        w::note(ui, "Skipped: no note in the status bar for this version.");
+                        w::note(ui, "Skipped: not announced on Settings.");
                         if w::button(ui, Kind::Secondary, "Remind me again", "", None).clicked() {
                             self.updates.prefs.skip.clear();
                             self.updates.prefs.save();
@@ -228,7 +197,7 @@ impl SlicerApp {
     /// Opens a web address in the browser; a failure is a problem.
     pub(super) fn open_link(&mut self, url: &str) {
         if let Err(e) = update::open_in_browser(url) {
-            self.report("Can't open the browser", e);
+            self.report(About::Browser, "Can't open the browser", e);
         }
     }
 
@@ -279,7 +248,7 @@ fn notes(ui: &mut Ui, releases: &[update::Release]) {
         .inner_margin(egui::Margin::same(space::S as i8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            // The inspector scrolls; the five newest versions are enough to read here.
+            // The dialog scrolls; the five newest versions are enough to read here.
             for (i, r) in releases.iter().take(5).enumerate() {
                 if i > 0 {
                     ui.add_space(space::S);

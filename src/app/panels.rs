@@ -1,5 +1,5 @@
-//! Toolbar, inspector, track table, status bar and the empty state of the
-//! workstation layout. Built from the shared components in `crate::ui`.
+//! The contents of the panels and dialogs as far as they are not rebuilt yet, the
+//! track table and the drop outline. Built from the shared components in `crate::ui`.
 
 use eframe::egui::{
     self, Align, Align2, Button, CornerRadius, DragValue, Id, Label, Layout, Rect, RichText, ScrollArea, Sense, Slider,
@@ -29,171 +29,7 @@ const SHORTCUTS: &str = "Waveform\n\
     • Esc while dragging a flag: put it back · Up / Down: select the previous / next track\n\
     • Esc: clear the selection";
 
-/// The tooltip of Undo or Redo: what the step changes, its name cut to fit, then the key.
-fn step_tip(name: &str, step: Option<&str>, key: &str) -> String {
-    let Some(step) = step else { return format!("{name} ({key})") };
-    let room = 60usize.saturating_sub(format!("{name}:  ({key})").chars().count());
-    let step = if step.chars().count() > room {
-        format!("{}…", step.chars().take(room - 1).collect::<String>())
-    } else {
-        step.to_owned()
-    };
-    format!("{name}: {step} ({key})")
-}
-
 impl SlicerApp {
-    // ------------------------------------------------------------------ toolbar
-
-    pub(super) fn toolbar(&mut self, ui: &mut Ui) {
-        // Narrow windows (the 960 px minimum, also when the UI zoom is enlarged) drop the
-        // labels of the view controls before anything is clipped.
-        let width = ui.available_width();
-        let (compact, tight) = (width < 1040.0, width < 820.0);
-        ui.horizontal_centered(|ui| {
-            let tip = "Open a vinyl side";
-            let open = if tight { w::icon_button(ui, icons::OPEN, "Open", tip, None) } else { w::button(ui, Kind::Secondary, "Open", tip, None) };
-            if open.clicked() {
-                self.open_dialog();
-            }
-            let tip = "Demo side with crackle, to try the program";
-            let demo = if tight { w::icon_button(ui, icons::DEMO, "Demo", tip, None) } else { w::button(ui, Kind::Secondary, "Demo", tip, None) };
-            if demo.clicked() {
-                self.load_demo();
-            }
-            w::toolbar_divider(ui);
-
-            let has = self.audio.is_some();
-            let closed = (!has).then_some("Open a side first");
-            ui.add_enabled_ui(has, |ui| {
-                if w::icon_button(ui, icons::TO_START, "Go to music start", "Go to music start (Home)", closed).clicked() {
-                    self.player.seek(self.side_start);
-                }
-                let playing = self.player.is_playing();
-                let (icon, name, tip) = if playing { (icons::PAUSE, "Pause", "Pause (Space)") } else { (icons::PLAY, "Play", "Play (Space)") };
-                if w::icon_button(ui, icon, name, tip, closed).clicked() {
-                    self.player.toggle();
-                }
-                // Fixed width as well; compact shows the position only (the length is in
-                // the status bar).
-                let (pos, w) = match (has, compact) {
-                    (true, false) => (format!("{} / {}", fmt_time(self.player.position()), fmt_time(self.duration())), 176.0),
-                    (true, true) => (fmt_time(self.player.position()), 96.0),
-                    (false, false) => ("–:––.–– / –:––.––".into(), 176.0),
-                    (false, true) => ("–:––.––".into(), 96.0),
-                };
-                ui.add_sized(Vec2::new(w, metric::BUTTON_H), Label::new(RichText::new(pos).font(theme::body()).color(color::TEXT)))
-                    .on_hover_text("Playhead / length of the side");
-            });
-            w::toolbar_divider(ui);
-            let mid = self.view_start + self.view_len / 2.0;
-            if w::icon_button(ui, icons::ZOOM_OUT, "Zoom out", "Zoom out, or use the mouse wheel", closed).clicked() {
-                self.zoom_at(mid, 2.0);
-            }
-            if w::icon_button(ui, icons::ZOOM_IN, "Zoom in", "Zoom in, or use the mouse wheel", closed).clicked() {
-                self.zoom_at(mid, 0.5);
-            }
-            let tip = "Fit: show the whole side";
-            let fit = if compact { w::icon_button(ui, icons::FIT, "Fit", tip, closed) } else { w::button(ui, Kind::Secondary, "Fit", tip, closed) };
-            if fit.clicked() {
-                self.show_range(0.0, self.duration());
-            }
-
-            // Undo / redo: every change to the cut list is a step (see history.rs).
-            let can_undo = has && self.history.can_undo();
-            let can_redo = has && self.history.can_redo();
-            let undo_tip = step_tip("Undo", self.history.undo_label(), "Ctrl+Z");
-            let redo_tip = step_tip("Redo", self.history.redo_label(), "Ctrl+Y");
-            let why = (!can_undo).then_some(if has { "Nothing to undo yet" } else { "Open a side first" });
-            if w::icon_button(ui, icons::UNDO, "Undo", &undo_tip, why).clicked() {
-                self.undo();
-            }
-            if w::icon_button(ui, icons::REDO_STEP, "Redo", &redo_tip, (!can_redo).then_some("Nothing to redo")).clicked() {
-                self.redo();
-            }
-            w::toolbar_divider(ui);
-
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if w::button(ui, Kind::Primary, "Save & export", "Cut lists and track files", closed).clicked() {
-                    self.show_inspector = true;
-                    self.open_save = true;
-                    self.scroll_to_save = true;
-                }
-                w::icon_toggle(ui, &mut self.show_inspector, icons::INSPECTOR, "Inspector", None);
-            });
-        });
-    }
-
-    // ------------------------------------------------------------------ status bar
-
-    pub(super) fn status_bar(&mut self, ui: &mut Ui) {
-        let busy = self.loading.is_some() || self.export_job.is_some() || self.discogs_job.is_some();
-        let running = if let Some((name, _)) = &self.loading {
-            Some(format!("Loading and analysing {name} …"))
-        } else {
-            self.export_job.as_ref().map(|j| format!("Exporting {} tracks …", j.lock().unwrap().total))
-        };
-        let info = self.audio.as_ref().map(|a| format!("{} · {} Hz · {} bit · {} ch · {}", a.name, a.rate, a.bits, a.channels, fmt_time(a.duration())));
-        let mut badge = false;
-        egui::Sides::new().height(28.0).truncate().show(
-            ui,
-            |ui| {
-                if busy {
-                    ui.add(egui::Spinner::new().size(14.0).color(color::ACCENT));
-                }
-                if let Some(text) = &running {
-                    ui.add(Label::new(RichText::new(text).color(color::DIM).font(theme::small())).truncate());
-                }
-            },
-            |ui| {
-                if let Some(info) = info {
-                    ui.add(Label::new(RichText::new(info).font(theme::small()).color(color::DIM)).truncate());
-                }
-                // A newer version, found by the check: left of the file facts.
-                badge = self.update_badge(ui);
-            },
-        );
-        if badge {
-            self.show_updates();
-        }
-    }
-
-    // ------------------------------------------------------------------ empty state
-
-    pub(super) fn empty_state(&mut self, ui: &mut Ui) {
-        let full = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(full, 0.0, color::CANVAS);
-        let size = Vec2::new(440.0f32.min(full.width() - 32.0), 300.0f32.min(full.height()));
-        let inner = Rect::from_center_size(full.center(), size);
-        ui.scope_builder(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Center)), |ui| {
-            if let Some((name, _)) = &self.loading {
-                ui.add_space(space::XL);
-                ui.add(egui::Spinner::new().size(32.0).color(color::ACCENT));
-                ui.add_space(space::M);
-                ui.label(RichText::new("Loading and analysing").font(theme::title()).color(color::TEXT));
-                ui.label(RichText::new(name).color(color::DIM));
-                ui.add_space(space::S);
-                w::note(ui, "A whole side takes a few seconds.");
-                return;
-            }
-            ui.label(RichText::new(icons::WAVEFORM).font(theme::icon(metric::ICON_HERO)).color(color::DIM));
-            ui.add_space(space::S);
-            ui.label(RichText::new("Drop a vinyl side here").font(theme::title()).color(color::TEXT));
-            w::note(ui, "WAV, FLAC, AIFF, MP3, Opus and more.");
-            if let Some(e) = self.load_error.clone() {
-                ui.add_space(space::S);
-                w::problem(ui, "Could not open the file", &e);
-            }
-            ui.add_space(space::L);
-            if w::button(ui, Kind::Primary, "Open side…", "", None).clicked() {
-                self.open_dialog();
-            }
-            ui.add_space(space::XS);
-            if w::button(ui, Kind::Secondary, "Try demo side", "Artificial vinyl side with crackle", None).clicked() {
-                self.load_demo();
-            }
-        });
-    }
-
     /// An outline over the whole window while files are dragged over it.
     pub(super) fn drop_overlay(&self, ctx: &egui::Context) {
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
@@ -207,82 +43,7 @@ impl SlicerApp {
         painter.text(rect.center(), Align2::CENTER_CENTER, icons::label(icons::OPEN, "Drop to open the side"), theme::title(), color::TEXT);
     }
 
-    // ------------------------------------------------------------------ inspector
-
-    pub(super) fn inspector(&mut self, ui: &mut Ui) {
-        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.set_width(ui.available_width() - space::S);
-            ui.add_space(space::M);
-            self.track_section(ui);
-            ui.add_space(space::M);
-            ui.separator();
-
-            let summary = if self.audio.is_some() {
-                let (_, unsure, _) = self.track_counts();
-                let n = self.cuts.len() + 1;
-                let tracks = if n == 1 { "1 track".to_string() } else { format!("{n} tracks") };
-                let t = if unsure > 0 { format!("{tracks} · {unsure} to check") } else { tracks };
-                Some(RichText::new(t).color(if unsure > 0 { color::WARN } else { color::DIM }))
-            } else {
-                None
-            };
-            w::section_header(ui, &mut self.open_detect, icons::SETTINGS, "Track splitting", summary);
-            if self.open_detect {
-                self.detection_section(ui);
-                ui.add_space(space::M);
-            }
-            ui.separator();
-
-            // Skips and other faults: a second kind of region, never a cut.
-            let summary = self.faults_summary();
-            let r = w::section_header(ui, &mut self.open_faults, icons::WARNING, "Skip repair", summary);
-            if std::mem::take(&mut self.scroll_to_faults) && self.open_faults {
-                r.scroll_to_me(Some(Align::Min));
-            }
-            if self.open_faults {
-                self.faults_section(ui);
-                ui.add_space(space::M);
-            }
-            ui.separator();
-
-            let summary = match (&self.discogs, self.discogs_job.is_some()) {
-                (_, true) => Some(RichText::new("loading …")),
-                (Some(d), _) => Some(RichText::new(&d.album)),
-                (None, _) => Some(RichText::new("no release")),
-            };
-            w::section_header(ui, &mut self.open_discogs, icons::TAGS, "Titles & Discogs", summary);
-            if self.open_discogs {
-                self.discogs_section(ui);
-                ui.add_space(space::M);
-            }
-            ui.separator();
-
-            let summary = self.audio.as_ref().map(|a| RichText::new(self.format.ext(a.path.as_deref()).to_ascii_uppercase()));
-            let r = w::section_header(ui, &mut self.open_save, icons::EXPORT, "Save & export", summary);
-            if self.scroll_to_save {
-                self.scroll_to_save = false;
-                r.scroll_to_me(Some(Align::Min));
-            }
-            if self.open_save {
-                self.save_section(ui);
-                ui.add_space(space::M);
-            }
-            ui.separator();
-
-            // The program itself: version and "Check for updates".
-            let summary = Some(self.updates_summary());
-            let r = w::section_header(ui, &mut self.open_updates, icons::INFO, "Updates", summary);
-            if std::mem::take(&mut self.updates.scroll_to) {
-                r.scroll_to_me(Some(Align::Min));
-            }
-            if self.open_updates {
-                self.updates_section(ui);
-            }
-            ui.add_space(space::L);
-        });
-    }
-
-    fn track_section(&mut self, ui: &mut Ui) {
+    pub(super) fn track_section(&mut self, ui: &mut Ui) {
         let slices = self.slices();
         let Some(i) = self.selected.filter(|i| *i < slices.len() && self.audio.is_some()) else {
             w::section_title(ui, icons::LIST, "Track");
@@ -306,9 +67,10 @@ impl SlicerApp {
         let focus_title = std::mem::take(&mut self.focus_title_once);
         let mut title_edited = false;
         w::property(ui, "Title", None, |ui| {
-            let r = ui.add(TextEdit::singleline(&mut self.titles[i]).id(Id::unique("inspector_title")).desired_width(f32::INFINITY));
+            let r = ui.add(TextEdit::singleline(&mut self.titles[i]).id(Id::unique("track_title")).desired_width(f32::INFINITY));
             if focus_title {
                 r.request_focus();
+                r.scroll_to_me(None);
             }
             // The title is part of the cut list: one history step when editing ends.
             title_edited = r.lost_focus();
@@ -318,11 +80,11 @@ impl SlicerApp {
         }
         let tip = "Type m:ss.cc, h:mm:ss or seconds. Enter applies, Esc cancels.";
         let start = w::property(ui, "Start", Some(tip), |ui| {
-            let (_, v) = w::committed_field(ui, Id::unique(("inspector_start", i)), &fmt_time(s), 104.0, true);
+            let (_, v) = w::committed_field(ui, Id::unique(("track_start", i)), &fmt_time(s), 104.0, true);
             v
         });
         let end = w::property(ui, "End", Some(tip), |ui| {
-            let (_, v) = w::committed_field(ui, Id::unique(("inspector_end", i)), &fmt_time(e), 104.0, true);
+            let (_, v) = w::committed_field(ui, Id::unique(("track_end", i)), &fmt_time(e), 104.0, true);
             v
         });
         w::property(ui, "Length", None, |ui| {
@@ -337,7 +99,7 @@ impl SlicerApp {
 
         ui.add_space(space::XS);
         ui.horizontal_wrapped(|ui| {
-            if w::button(ui, Kind::Secondary, "Play", "Play from the track start", None).clicked() {
+            if w::button(ui, Kind::Secondary, "Play track", "Play from the track start", None).clicked() {
                 self.player.play_range(s, None);
             }
             if i > 0 && w::button(ui, Kind::Secondary, "Transition", "Listen from 4 s before to 4 s after the start", None).clicked() {
@@ -363,8 +125,8 @@ impl SlicerApp {
         });
     }
 
-    fn detection_section(&mut self, ui: &mut Ui) {
-        let slider_w = |ui: &mut Ui| ui.spacing_mut().slider_width = (ui.available_width() - 72.0).max(80.0);
+    pub(super) fn detection_section(&mut self, ui: &mut Ui) {
+        let slider_w = |ui: &mut Ui| ui.spacing_mut().slider_width = (ui.available_width() - 72.0).max(40.0);
         w::property(
             ui,
             "Track count",
@@ -440,7 +202,7 @@ impl SlicerApp {
 
     // ------------------------------------------------------------------ Discogs
 
-    fn discogs_section(&mut self, ui: &mut Ui) {
+    pub(super) fn discogs_section(&mut self, ui: &mut Ui) {
         w::note(ui, "Track titles and tags from a Discogs release.");
         ui.add_space(space::XS);
         let busy = self.discogs_job.is_some();
@@ -461,7 +223,6 @@ impl SlicerApp {
         if busy {
             w::busy(ui, "Loading the release …");
         }
-        self.token_ui(ui);
         if !self.discogs_error.is_empty() {
             w::problem(ui, &self.discogs_error, "");
         }
@@ -530,7 +291,7 @@ impl SlicerApp {
 
     /// The Discogs API token: saved in the Windows user environment (DISCOGS_TOKEN), the
     /// same place vinylpipe reads it from. It is shown masked only.
-    fn token_ui(&mut self, ui: &mut Ui) {
+    pub(super) fn token_ui(&mut self, ui: &mut Ui) {
         match self.token.clone() {
             Some(tok) => {
                 let mut remove = false;
@@ -562,7 +323,7 @@ impl SlicerApp {
                     );
                     let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let has = !self.token_input.trim().is_empty();
-                    let clicked = w::button(ui, Kind::Secondary, "Save", "Save the token", (!has).then_some("Paste a token first")).clicked();
+                    let clicked = w::button(ui, Kind::Secondary, "Save token", "Save the token", (!has).then_some("Paste a token first")).clicked();
                     save = (clicked || enter) && has;
                 });
                 if save {
@@ -588,7 +349,7 @@ impl SlicerApp {
 
     // ------------------------------------------------------------------ save & export
 
-    fn save_section(&mut self, ui: &mut Ui) {
+    pub(super) fn save_section(&mut self, ui: &mut Ui) {
         let has_audio = self.audio.is_some();
         let src = self.audio.as_ref().and_then(|a| a.path.clone());
         let has_file = src.is_some();
@@ -863,7 +624,7 @@ impl SlicerApp {
                 let mut child = ui.new_child(UiBuilder::new().id_salt(("status", i)).max_rect(cell(cols.status)).layout(Layout::left_to_right(Align::Center)));
                 child.add_space(5.0);
                 // In a narrow status column the text loses its bracketed detail (the
-                // percentage); the tooltip and the inspector keep all of it.
+                // percentage); the tooltip and the Split panel keep all of it.
                 let shown = if cols.status_icon_only {
                     String::new()
                 } else if cols.status.1 - cols.status.0 < 160.0 {

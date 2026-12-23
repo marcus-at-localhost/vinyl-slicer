@@ -1,7 +1,7 @@
 //! The window's state and the operations on it: loading, detection, track boundaries,
-//! Discogs and export. The workstation layout itself is drawn in `panels` (toolbar,
-//! inspector, track table, status bar) and `wave` (waveform workspace), with the shared
-//! components of `crate::ui`.
+//! Discogs and export. The window is drawn in `frame` (bars, strip, panel, dialogs),
+//! `panels` (panel contents, track table) and `wave` (waveform workspace), with the
+//! shared components of `crate::ui`.
 
 mod frame;
 mod panels;
@@ -26,6 +26,7 @@ use crate::history::History;
 use crate::player::Player;
 use crate::prefs;
 use crate::ui::widgets::Tone;
+use frame::About;
 
 const PEAK_BLOCK: usize = 256;
 
@@ -352,31 +353,25 @@ pub struct SlicerApp {
     /// ffmpeg for cutting without re-encoding (None = not found).
     ffmpeg: Option<PathBuf>,
 
-    // Presentation state of the workstation layout (not saved, no effect on output).
+    // Presentation state of the window (not saved, no effect on output).
     /// Level curve, threshold and pause shading over the waveform.
     show_level: bool,
-    show_inspector: bool,
-    open_detect: bool,
-    open_discogs: bool,
-    open_save: bool,
-    /// Scroll the inspector to the save group once (toolbar "Save & export").
-    scroll_to_save: bool,
+    /// The tool whose panel is open.
+    tool: Option<frame::Tool>,
+    dialog: Option<frame::Dialog>,
+    meter: frame::Meter,
     /// Scroll the track table to this row once (selection made in the waveform).
     scroll_table_to: Option<usize>,
     /// Settings were changed after hand edits; detection waits for "Split again".
     settings_pending: bool,
-    /// Why the last file could not be opened.
-    load_error: Option<String>,
     cutlist_result: Option<Result<String, String>>,
     export_result: Option<Result<String, String>>,
-    /// Give the inspector's title field keyboard focus once (screenshot review).
+    /// Give the Split panel's title field keyboard focus once (screenshot review).
     focus_title_once: bool,
     /// Screenshot review only: egui paints keyboard focus only in a window that has the
     /// system focus, and the check window never has it. This pretends it has, so the
     /// focus outline and cursor can be inspected in a picture.
     emulate_focus: bool,
-    /// The Updates group is open.
-    open_updates: bool,
 
     /// Faults (skips) of this side: left out while playing (if wanted) and when exporting.
     faults: Vec<Fault>,
@@ -388,8 +383,6 @@ pub struct SlicerApp {
     skip_playback: bool,
     /// A fault being listened to (from 5 s before, or looped without it).
     audition: Option<repairs::Audition>,
-    open_faults: bool,
-    scroll_to_faults: bool,
     /// What the last search, load or save of the fault list did.
     faults_msg: Option<Result<String, String>>,
     /// The list as last loaded or saved (to show "not saved").
@@ -450,7 +443,8 @@ impl SlicerApp {
     fn fresh(screenshot: Option<PathBuf>) -> Self {
         // Tests must not depend on this machine: no saved settings, token or ffmpeg.
         let isolated = cfg!(test);
-        // The review picture never goes on the network and ignores saved update state.
+        // The review picture never goes on the network, ignores saved update state and
+        // shows no token of this machine.
         let offline = screenshot.is_some() || isolated;
         Self {
             audio: None,
@@ -492,8 +486,8 @@ impl SlicerApp {
             discogs_job: None,
             discogs: None,
             discogs_error: String::new(),
-            token: if isolated { None } else { discogs::env_token() },
-            token_in_user_env: !isolated && discogs::user_token().is_some(),
+            token: if offline { None } else { discogs::env_token() },
+            token_in_user_env: !offline && discogs::user_token().is_some(),
             token_input: String::new(),
             token_msg: String::new(),
             tag_opts: if isolated { Default::default() } else { discogs::load_options() },
@@ -507,26 +501,20 @@ impl SlicerApp {
                 slot: Arc::new(Mutex::new(None)),
             }),
             show_level: true,
-            show_inspector: true,
-            open_detect: false,
-            open_discogs: false,
-            open_save: true,
-            scroll_to_save: false,
+            tool: Some(frame::Tool::Split),
+            dialog: None,
+            meter: Default::default(),
             scroll_table_to: None,
             settings_pending: false,
-            load_error: None,
             cutlist_result: None,
             export_result: None,
             focus_title_once: false,
             emulate_focus: false,
-            open_updates: false,
             faults: Vec::new(),
             selected_fault: None,
             fault_job: None,
             skip_playback: true,
             audition: None,
-            open_faults: false,
-            scroll_to_faults: false,
             faults_msg: None,
             faults_saved: Vec::new(),
             export_without_faults: true,
@@ -567,9 +555,15 @@ impl SlicerApp {
             return;
         }
         if has("error") {
-            let e = "Side A.mp4: no audio track found that can be decoded.".to_string();
-            self.open_failed("Side A.mp4", &e);
-            self.load_error = Some(e);
+            // What the decoder really says about a file that is no audio, without ffmpeg.
+            let dir = std::env::temp_dir().join(format!("vinyl-slicer-shot-{}", std::process::id()));
+            let path = dir.join("Side B.opus");
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(&path, [0x55u8; 4096]);
+            if let Err(e) = audio::load_with(&path, |_| Err("ffmpeg not found".into())) {
+                self.open_failed("Side B.opus", &e);
+            }
+            let _ = std::fs::remove_dir_all(&dir);
             return;
         }
         let damaged = has("skip") || has("thump");
@@ -599,7 +593,7 @@ impl SlicerApp {
         }
         if has("history") {
             // A moved start flag, taken back: a toast says so and both
-            // toolbar steps are available.
+            // steps of the top bar are available.
             let s = self.slices().get(2).map(|r| r.0).unwrap_or(41.3);
             self.set_start(2, Some(s + 0.4));
             self.edited = true;
@@ -607,20 +601,16 @@ impl SlicerApp {
             self.undo();
         }
         if has("detection") {
-            self.open_detect = true;
-            self.open_discogs = true;
-            self.open_save = false;
+            self.tool = Some(frame::Tool::Split);
             self.show_level = true;
             self.spectro_mix = 0.5;
         }
         if has("export") {
-            self.open_save = true;
-            self.scroll_to_save = true;
+            self.dialog = Some(frame::Dialog::Export);
             self.export_job = Some(Arc::new(Mutex::new(ExportStatus { done: 2, total: 5, ..Default::default() })));
         }
         if has("results") {
-            self.open_save = true;
-            self.scroll_to_save = true;
+            self.dialog = Some(frame::Dialog::Export);
             self.cutlist_result = Some(Err("Demo.cue: access denied".into()));
             self.export_result = Some(Ok("5 tracks saved in D:\\Music\\Demo".into()));
         }
@@ -635,7 +625,6 @@ impl SlicerApp {
                 Fault { start: 60.95, end: 61.32, kind: faults::Kind::Manual, remove: false, xfade_ms: 10.0, score: 0.0 },
             ];
             self.history.reset(self.doc());
-            self.open_save = false;
             self.select_fault(Some(0), true);
         }
         if damaged {
@@ -643,8 +632,7 @@ impl SlicerApp {
             // a close-up of the waveform, the way the person checks it.
             self.faults = found;
             self.history.reset(self.doc());
-            self.open_save = false;
-            self.open_detect = false;
+            self.tool = Some(frame::Tool::Repair);
             self.show_level = false;
             self.spectro_mix = 0.0;
             let want_thump = has("thump");
@@ -656,11 +644,9 @@ impl SlicerApp {
             }
         }
         if has("update") {
-            // A newer version was found by the background check: the note in the status
-            // bar and the open Updates group with its release notes (no network).
-            self.open_save = false;
-            self.open_updates = true;
-            self.updates.scroll_to = true;
+            // A newer version was found by the background check: the dot on Settings and
+            // the open dialog with its release notes (no network).
+            self.dialog = Some(frame::Dialog::Settings);
             self.updates.prefs.last_check = 1_796_720_400; // 2026-12-08 09:00 UTC
             self.updates.found = Some(updates::demo_found());
         }
@@ -679,7 +665,6 @@ impl SlicerApp {
             });
             *out.lock().unwrap() = Some(r);
         });
-        self.load_error = None;
         self.loading = Some((name, slot));
     }
 
@@ -701,19 +686,29 @@ impl SlicerApp {
             let spectro = Spectro::build(&a);
             *out.lock().unwrap() = Some(Ok(Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a }));
         });
-        self.load_error = None;
         self.loading = Some(("Demo".into(), slot));
     }
 
+    /// `error` as `audio::load` gives it: what the built-in decoder found and, after a
+    /// semicolon, what ffmpeg said (which can hold the whole path), or the advice to
+    /// install it.
     fn open_failed(&mut self, name: &str, error: &str) {
-        let why = error.strip_prefix(name).and_then(|e| e.strip_prefix(": ")).unwrap_or(error);
-        let mut rest = why.chars();
-        let why: String = rest.next().map(char::to_uppercase).into_iter().flatten().chain(rest).collect();
-        self.report(format!("Can't open {name}"), why);
+        // The decoder's words for "no format of mine" help nobody: say what to do.
+        let unknown = error.starts_with("Can't recognize") || error.starts_with("This audio format");
+        let fix = match error.split_once("; ") {
+            Some(_) if unknown => "The file may be damaged or not audio. Try another file.".to_string(),
+            Some((found, _)) => format!("{found}. Try another file."),
+            None if unknown => "This format needs ffmpeg. Install ffmpeg, then open the side again.".to_string(),
+            None => error.to_string(),
+        };
+        let cause = if fix == error { "" } else { error };
+        self.report(About::Open, format!("Can't open {name}"), fix).cause = cause.into();
     }
 
     fn set_loaded(&mut self, l: Loaded) {
-        self.solved("Can't open");
+        // Another side ends what was about the one before.
+        self.problem.take_if(|p| matches!(p.about, About::Open | About::Time | About::Repeat { .. }));
+        self.meter = Default::default();
         let a = Arc::new(l.audio);
         self.player.set_audio(a.samples.clone(), a.channels, a.rate);
         self.view_start = 0.0;
@@ -721,7 +716,6 @@ impl SlicerApp {
         self.titles.clear();
         self.edited = false;
         self.selected = None;
-        self.load_error = None;
         self.cutlist_result = None;
         self.export_result = None;
         self.album = a
@@ -742,7 +736,7 @@ impl SlicerApp {
         self.analysis = Some(l.analysis);
         self.spectro = Some(Arc::new(l.spectro));
         self.redetect("Detected");
-        // The file's facts stand on the right of the status bar; this says what was found.
+        // The file's facts stand in the footer; this says what was found.
         let tracks = self.cuts.len() + 1;
         let (_, unsure, _) = self.track_counts();
         let mut names_read = 0;
@@ -779,10 +773,7 @@ impl SlicerApp {
             let name = self.loading.take().map(|(name, _)| name).unwrap_or_default();
             match r {
                 Ok(l) => self.set_loaded(l),
-                Err(e) => {
-                    self.open_failed(&name, &e);
-                    self.load_error = Some(e);
-                }
+                Err(e) => self.open_failed(&name, &e),
             }
         }
         let finished = self.export_job.as_ref().map(|j| {
@@ -796,9 +787,12 @@ impl SlicerApp {
                 None => Ok(format!("{total} tracks saved in {}", folder.display())),
             };
             match err {
-                Some(e) => self.report("Export stopped", e),
+                Some(e) => {
+                    let fix = "Check the target folder and free space, then export again.";
+                    self.report(About::Export, "Export stopped", fix).cause = e;
+                }
                 None => {
-                    self.solved("Export stopped");
+                    self.solved(About::Export);
                     let files = if total == 1 { "file" } else { "files" };
                     self.toast(format!("Exported, {total} {ext} {files}"));
                 }
@@ -1133,11 +1127,15 @@ impl SlicerApp {
             Ok(names) => {
                 let n = names.len().min(self.titles.len());
                 self.titles[..n].clone_from_slice(&names[..n]);
-                self.solved("No track names");
+                self.solved(About::Names);
                 self.toast(format!("{n} track names read"));
                 self.record("Track names from file");
             }
-            Err(e) => self.report("No track names read", e),
+            Err(e) => {
+                let file = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let fix = format!("Put one name per line in {file}, then try again.");
+                self.report(About::Names, "No track names read", fix).cause = e;
+            }
         }
     }
 
@@ -1198,12 +1196,15 @@ impl SlicerApp {
         };
         match &result {
             Ok(_) => {
-                self.solved("Cut list not saved");
+                self.solved(About::CutList);
                 self.toast("Cut list saved");
             }
-            Err(e) => self.report("Cut list not saved", e.clone()),
+            Err(e) => {
+                let fix = "Check that the folder of the side can be written to, then save again.";
+                self.report(About::CutList, "Cut list not saved", fix).cause = e.clone();
+            }
         }
-        self.cutlist_result = Some(result);
+        self.cutlist_result = Some(result.map_err(|e| without_folder(&e, &path)));
     }
 
     fn start_export(&mut self) {
@@ -1253,13 +1254,13 @@ impl SlicerApp {
                 s.finished = true;
             };
             if let Err(e) = std::fs::create_dir_all(&folder) {
-                return fail(format!("Folder {} cannot be created: {e}", folder.display()));
+                return fail(format!("The target folder cannot be created: {e}"));
             }
             let total = slices.len();
             for (i, s) in slices.iter().enumerate() {
                 let path = folder.join(&names[i]);
                 if let Err(e) = export::write_slice(&a, s, i + 1, total, format, fade, tags[i].as_ref(), &path, &removals) {
-                    return fail(format!("{}: {e}", path.display()));
+                    return fail(format!("{}: {e}", names[i]));
                 }
                 status.lock().unwrap().done = i + 1;
             }
@@ -1335,7 +1336,7 @@ impl SlicerApp {
         (sure, unsure, manual)
     }
 
-    /// Selects a track everywhere (waveform, table, inspector). From the table the
+    /// Selects a track everywhere (waveform, table, Split panel). From the table the
     /// waveform follows if the track start is out of view; from the waveform the
     /// table scrolls to the row.
     fn select_track(&mut self, i: Option<usize>, from_table: bool) {
@@ -1361,13 +1362,13 @@ impl SlicerApp {
 
     /// A time could be read: the problem about one that could not is over.
     fn solved_time(&mut self) {
-        self.problem.take_if(|p| p.what.ends_with("is not a time"));
+        self.solved(About::Time);
     }
 
-    /// Applies a start time typed into the table or the inspector.
+    /// Applies a start time typed into the table or the Split panel.
     fn type_start(&mut self, i: usize, text: &str) {
         let Some(t) = parse_time_input(text) else {
-            self.report(format!("\"{text}\" is not a time"), "Use m:ss, h:mm:ss or seconds.");
+            self.report(About::Time, format!("\"{text}\" is not a time"), "Use m:ss, h:mm:ss or seconds.");
             return;
         };
         self.solved_time();
@@ -1381,10 +1382,10 @@ impl SlicerApp {
         }
     }
 
-    /// Applies an end time typed into the table or the inspector.
+    /// Applies an end time typed into the table or the Split panel.
     fn type_end(&mut self, i: usize, text: &str) {
         let Some(t) = parse_time_input(text) else {
-            self.report(format!("\"{text}\" is not a time"), "Use m:ss, h:mm:ss or seconds.");
+            self.report(About::Time, format!("\"{text}\" is not a time"), "Use m:ss, h:mm:ss or seconds.");
             return;
         };
         self.solved_time();
@@ -1410,8 +1411,8 @@ impl SlicerApp {
         if let Some(p) = dropped.into_iter().next() {
             self.start_loading(p);
         }
-        // Never take keys away from a text field or another focused control.
-        if self.audio.is_none() || ctx.memory(|m| m.focused().is_some()) {
+        // Never take keys away from a dialog, a text field or another focused control.
+        if self.audio.is_none() || self.dialog.is_some() || ctx.memory(|m| m.focused().is_some()) {
             return;
         }
         let (space, del, m, home, up, down, esc, undo, redo) = ctx.input(|i| {
@@ -1507,8 +1508,7 @@ impl eframe::App for SlicerApp {
 impl SlicerApp {
     /// One frame of the whole window; tests draw through this without eframe.
     fn draw(&mut self, ui: &mut egui::Ui) {
-        use crate::ui::theme::{color, metric};
-        use egui::{Frame, Margin};
+        use crate::ui::theme::{self, metric, space};
         let ctx = ui.ctx().clone();
         if self.emulate_focus {
             ctx.input_mut(|i| i.focused = true);
@@ -1518,46 +1518,42 @@ impl SlicerApp {
         self.poll_faults();
         self.sync_detection();
         self.handle_input(&ctx);
-
-        egui::Panel::top("toolbar")
-            .exact_size(48.0)
-            .frame(Frame::new().fill(color::CHROME).inner_margin(Margin::symmetric(12, 0)))
-            .show(ui, |ui| self.toolbar(ui));
-        self.problem_bar(ui);
-        egui::Panel::bottom("status")
-            .exact_size(28.0)
-            .frame(Frame::new().fill(color::CHROME).inner_margin(Margin::symmetric(12, 0)))
-            .show(ui, |ui| self.status_bar(ui));
-        if self.show_inspector {
-            egui::Panel::right("inspector")
-                .resizable(true)
-                .default_size(metric::INSPECTOR_W)
-                .size_range(metric::INSPECTOR_MIN_W..=metric::INSPECTOR_MAX_W)
-                .frame(Frame::new().fill(color::CHROME).inner_margin(Margin { left: 12, right: 4, top: 0, bottom: 0 }))
-                .show(ui, |ui| self.inspector(ui));
+        // The meter reads while playing and then falls until it rests.
+        let playing = self.player.is_playing();
+        if playing || self.meter.moving() {
+            let peaks = if playing { self.player.take_peaks() } else { [0.0; 2] };
+            self.meter.read(peaks, ctx.input(|i| i.stable_dt).min(0.1));
         }
-        egui::CentralPanel::no_frame().show(ui, |ui| {
+
+        self.top_bar(ui);
+        self.problem_bar(ui);
+        self.footer(ui);
+        self.strip(ui);
+        self.panel(ui);
+        egui::CentralPanel::default().frame(theme::canvas()).show(ui, |ui| {
             if self.audio.is_some() {
+                let low = ctx.content_rect().height() < metric::LOW_WINDOW;
+                let margin = egui::Margin { left: space::M as i8, right: space::M as i8, top: space::S as i8, bottom: 0 };
                 egui::Panel::bottom("tracks")
-                    .resizable(true)
-                    .default_size(260.0)
-                    .size_range(140.0..=640.0)
-                    .frame(Frame::new().fill(color::CHROME).inner_margin(Margin { left: 12, right: 12, top: 6, bottom: 0 }))
+                    .resizable(false)
+                    .exact_size(if low { metric::TABLE_H_LOW } else { metric::TABLE_H })
+                    .frame(theme::chrome(margin))
                     .show(ui, |ui| self.track_table(ui));
             }
             // What is left is the waveform (or the empty start); the toast floats over it.
             let lane = ui.available_rect_before_wrap();
-            if self.audio.is_some() {
+            if self.audio.is_some() && self.loading.is_none() {
                 self.wave_area(ui);
             } else {
-                self.empty_state(ui);
+                self.start_screen(ui);
             }
             self.show_toast(&ctx, lane);
         });
+        self.dialog_window(&ctx);
         self.drop_overlay(&ctx);
         self.route_links(&ctx);
 
-        if self.player.is_playing() || self.loading.is_some() || self.export_job.is_some() || self.discogs_job.is_some() || self.updates.job.is_some() || self.fault_job.is_some() {
+        if self.player.is_playing() || self.meter.moving() || self.loading.is_some() || self.export_job.is_some() || self.discogs_job.is_some() || self.updates.job.is_some() || self.fault_job.is_some() {
             ctx.request_repaint();
         }
         self.screenshot_step(&ctx);
@@ -1631,6 +1627,14 @@ fn found_text(tracks: usize, unsure: usize, names: usize, faults: usize) -> Stri
         }
     }
     text
+}
+
+/// An error about a file beside `side`, without the folder of the side in it.
+fn without_folder(error: &str, side: &Path) -> String {
+    match side.parent().filter(|d| !d.as_os_str().is_empty()) {
+        Some(dir) => error.replace(&format!("{}{}", dir.display(), std::path::MAIN_SEPARATOR), ""),
+        None => error.to_string(),
+    }
 }
 
 /// Lossy formats by file extension.

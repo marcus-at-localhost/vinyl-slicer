@@ -9,7 +9,6 @@ use eframe::egui::{
 
 use super::{Drag, Handle, PEAK_BLOCK, SPEC_HOP_S, SlicerApp, Spectro, fmt_ms, fmt_time, fmt_time_short};
 use crate::detect::HOP_S;
-use crate::ui::icons;
 use crate::ui::theme::{self, alpha, color};
 use crate::ui::widgets::Tone;
 
@@ -17,8 +16,6 @@ const OVERVIEW_H: f32 = 34.0;
 const RULER_H: f32 = 18.0;
 const FLAG_STRIP_H: f32 = 22.0;
 const LABEL_STRIP_H: f32 = 26.0;
-/// Width of the display controls (wave ↔ spectrum slider and the level toggle).
-const DISPLAY_CTRL_W: f32 = 280.0;
 /// Grab width of a flag, independent of its drawn size.
 const FLAG_W: f32 = 62.0;
 /// Grab distance around a boundary line.
@@ -34,10 +31,7 @@ impl SlicerApp {
         painter.rect_filled(full, 0.0, color::CANVAS);
 
         let inner = full.shrink2(Vec2::new(12.0, 10.0));
-        // The display controls sit right of the overview, at the picture they change.
-        let ctrl_w = DISPLAY_CTRL_W.min(inner.width() * 0.5);
-        let overview = Rect::from_min_size(inner.min, Vec2::new(inner.width() - ctrl_w - 10.0, OVERVIEW_H));
-        let controls = Rect::from_min_size(Pos2::new(overview.right() + 10.0, inner.top()), Vec2::new(ctrl_w, OVERVIEW_H));
+        let overview = Rect::from_min_size(inner.min, Vec2::new(inner.width(), OVERVIEW_H));
         let ruler = Rect::from_min_size(Pos2::new(inner.left(), overview.bottom() + 8.0), Vec2::new(inner.width(), RULER_H));
         let flags = Rect::from_min_size(Pos2::new(inner.left(), ruler.bottom()), Vec2::new(inner.width(), FLAG_STRIP_H));
         let labels = Rect::from_min_max(Pos2::new(inner.left(), (inner.bottom() - LABEL_STRIP_H).max(flags.bottom() + 40.0)), inner.max);
@@ -45,7 +39,6 @@ impl SlicerApp {
 
         let dur = self.duration();
         self.overview_ui(ui, overview, dur);
-        self.display_controls(ui, controls);
         self.clamp_view();
         let (t0, t1) = (self.view_start, self.view_start + self.view_len);
         let x_of = |t: f64| lane.left() + ((t - t0) / (t1 - t0)) as f32 * lane.width();
@@ -98,7 +91,7 @@ impl SlicerApp {
             }
         }
 
-        // Waveform and spectrogram, blended by the slider above, and the level overlay.
+        // Waveform and spectrogram, blended by the slider of the footer, and the level overlay.
         // Left half of the slider fades the spectrogram in, right half the wave out.
         if self.spectro_mix > 0.0 {
             self.draw_spectro(ui, lane, t0, t1, (self.spectro_mix * 2.0).min(1.0));
@@ -529,45 +522,6 @@ impl SlicerApp {
     /// The spectrogram in the lane as one image (not single cells, which would be far
     /// too many draw calls): one pixel column per visible time slice, logarithmic
     /// frequency scale (low at the bottom), colors from `Spectro::color`.
-    /// One slider from the waveform to the spectrogram (both in between), and the level
-    /// overlay of the track splitting.
-    fn display_controls(&mut self, ui: &mut Ui, rect: Rect) {
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        let ui = &mut child;
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let has = self.audio.is_some();
-        ui.add_enabled_ui(has, |ui| {
-            let level = ui
-                .add(egui::Button::selectable(self.show_level, icons::label(icons::LEVEL, "Level")))
-                .on_hover_text("Level overlay: the click-proof level curve the tracks are split with, the groove noise, the threshold and the pauses found.");
-            if level.clicked() {
-                self.show_level = !self.show_level;
-            }
-            ui.add_space(6.0);
-            let tip = "Drag between the waveform (left) and the spectrogram (right); in the middle you see both, as in iZotope RX.                 The waveform shows thumps and clicks best, the spectrogram hum, crackle and where the music is.";
-            let spec = ui.add(egui::Button::selectable(self.spectro_mix >= 1.0, "Spectrum")).on_hover_text("Spectrogram only");
-            if spec.clicked() {
-                self.spectro_mix = 1.0;
-                self.save_window();
-            }
-            let avail = (ui.available_width() - 50.0).clamp(40.0, 110.0);
-            ui.spacing_mut().slider_width = avail;
-            let r = ui.add(egui::Slider::new(&mut self.spectro_mix, 0.0..=1.0).show_value(false)).on_hover_text(tip);
-            if r.double_clicked() {
-                self.spectro_mix = 0.5;
-            }
-            // Released, clicked or stepped with a key; not on every step of a drag.
-            if r.drag_stopped() || r.clicked() || (r.changed() && !ui.input(|i| i.pointer.any_down())) {
-                self.save_window();
-            }
-            let wave = ui.add(egui::Button::selectable(self.spectro_mix <= 0.0, "Wave")).on_hover_text("Waveform only");
-            if wave.clicked() {
-                self.spectro_mix = 0.0;
-                self.save_window();
-            }
-        });
-    }
-
     fn draw_spectro(&self, ui: &mut Ui, rect: Rect, t0: f64, t1: f64, opacity: f32) {
         let Some(sp) = &self.spectro else { return };
         if rect.width() < 1.0 || rect.height() < 1.0 {

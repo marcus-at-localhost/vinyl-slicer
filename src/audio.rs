@@ -40,9 +40,14 @@ impl AudioData {
 /// Opens an audio file with the built-in decoder; formats it cannot read (Opus, WMA,
 /// ...) are decoded with ffmpeg when it is installed.
 pub fn load(path: &Path) -> Result<AudioData, String> {
+    load_with(path, crate::ffmpeg::decode)
+}
+
+/// `load` with the ffmpeg decoder given, so that tests do not look for one.
+pub fn load_with(path: &Path, ffmpeg: impl FnOnce(&Path) -> Result<(u32, usize, Vec<f32>), String>) -> Result<AudioData, String> {
     match load_native(path) {
         Ok(a) => Ok(a),
-        Err(native) => match crate::ffmpeg::decode(path) {
+        Err(native) => match ffmpeg(path) {
             Ok((rate, channels, samples)) => Ok(AudioData {
                 rate,
                 channels,
@@ -52,14 +57,14 @@ pub fn load(path: &Path) -> Result<AudioData, String> {
                 name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
                 path: Some(path.to_path_buf()),
             }),
-            Err(e) if e == "ffmpeg not found" => Err(format!("{native} - install ffmpeg to open this format")),
+            Err(e) if e == "ffmpeg not found" => Err(format!("{native}. Install ffmpeg to open this format.")),
             Err(e) => Err(format!("{native}; {e}")),
         },
     }
 }
 
 fn load_native(path: &Path) -> Result<AudioData, String> {
-    let file = File::open(path).map_err(|e| format!("Can't open the file: {e}"))?;
+    let file = File::open(path).map_err(|e| format!("Can't read the file: {e}"))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
@@ -264,7 +269,7 @@ mod tests {
         // The built-in decoder only: `load` would go on to look for ffmpeg on this machine.
         let error = |path: &Path| load_native(path).err().unwrap();
         let e = error(Path::new("no-such-file.wav"));
-        assert!(e.starts_with("Can't open the file"), "{e}");
+        assert!(e.starts_with("Can't read the file"), "{e}");
 
         let dir = std::env::temp_dir().join(format!("vinyl-slicer-messages-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

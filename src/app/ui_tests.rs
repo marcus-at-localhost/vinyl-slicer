@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
-use super::frame::Problem;
+use super::frame::{About, Dialog, Dot, Problem, Tool};
 use super::{ExportStatus, Loaded, Peaks, SlicerApp, Spectro};
 use crate::export::Format;
 use crate::prefs::Window;
@@ -74,12 +74,11 @@ fn the_test_window_ignores_what_is_saved_on_this_machine() {
 }
 
 /// Every control checks its tooltip and every panel note its length when it is drawn:
-/// this draws all of the old sections, with a fault selected and a newer version found.
+/// this draws every panel and dialog, with a fault selected and a newer version found.
 #[test]
 fn all_texts_of_the_window_are_within_their_limits() {
     for found in [true, false] {
         let mut app = demo_app();
-        (app.open_detect, app.open_discogs, app.open_save, app.open_faults, app.open_updates) = (true, true, true, true, true);
         for f in [(20.0, 23.6, faults::Kind::Repeat { lag: 1.8 }), (40.0, 40.1, faults::Kind::Thump { db: 12.0 }), (60.0, 61.0, faults::Kind::Manual)] {
             app.faults.push(faults::Fault { start: f.0, end: f.1, kind: f.2, remove: true, xfade_ms: 10.0, score: 0.9 });
         }
@@ -90,12 +89,22 @@ fn all_texts_of_the_window_are_within_their_limits() {
         }
         app.record("A step whose name is far too long to fit beside Undo in one tooltip");
         app.edited = true;
+        let views = [
+            (Some(Tool::Split), None),
+            (Some(Tool::Repair), Some(Dialog::Export)),
+            (Some(Tool::Titles), Some(Dialog::Settings)),
+            (Some(Tool::Info), Some(Dialog::Save)),
+        ];
         for (i, format) in [(0, Format::Flac), (1, Format::Copy), (2, Format::Flac)] {
-            app.selected_fault = Some(i);
-            app.format = format;
-            let mut w = window(app, [1440.0, 2000.0]);
-            w.run_steps(2);
-            app = std::mem::replace(w.state_mut(), SlicerApp::fresh(None));
+            for (tool, dialog) in views {
+                app.tool = tool;
+                app.dialog = dialog;
+                app.selected_fault = Some(i);
+                app.format = format;
+                let mut w = window(app, [1440.0, 2000.0]);
+                w.run_steps(2);
+                app = std::mem::replace(w.state_mut(), SlicerApp::fresh(None));
+            }
         }
     }
 }
@@ -116,7 +125,7 @@ fn the_view_is_saved_when_the_slider_is_released() {
     app.restore_window();
     let mut w = window(app, [1440.0, 900.0]);
     w.run_steps(3);
-    let rail = w.get_by_role(egui::accesskit::Role::Slider).rect();
+    let rail = w.get_by_label("Wave to Spectrum").rect();
     w.drag_at(rail.center());
     w.run_steps(2);
     w.hover_at(rail.right_center());
@@ -199,18 +208,78 @@ fn opening_a_side_says_what_was_found() {
     assert!(text.contains("tracks") && text.chars().count() <= 40, "{text}");
 }
 
-#[test]
-fn a_side_that_cannot_be_opened_is_a_problem_until_one_opens() {
-    let mut app = demo_app();
-    let slot = Arc::new(Mutex::new(Some(Err("Side B.opus: opus files need ffmpeg.".to_string()))));
-    app.loading = Some(("Side B.opus".into(), slot));
+/// What `audio::load` says about a file that is no audio, on a machine without ffmpeg
+/// (or with one that fails on it).
+fn load_error(dir: &std::path::Path, ffmpeg: &str) -> String {
+    let path = dir.join("Side B.opus");
+    std::fs::write(&path, [0x55u8; 4096]).unwrap();
+    audio::load_with(&path, |_| Err(ffmpeg.to_string())).err().unwrap()
+}
+
+fn fail_to_open(app: &mut SlicerApp, error: String) {
+    app.loading = Some(("Side B.opus".into(), Arc::new(Mutex::new(Some(Err(error))))));
     app.poll_jobs();
-    let p = app.problem.as_ref().unwrap();
-    assert_eq!((p.what.as_str(), p.fix.as_str()), ("Can't open Side B.opus", "Opus files need ffmpeg."));
+}
+
+fn open_demo_again(app: &mut SlicerApp) {
     let a = audio::demo();
     let spectro = Spectro::build(&a);
     app.set_loaded(Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a });
+}
+
+#[test]
+fn a_side_that_cannot_be_opened_is_a_problem_until_one_opens() {
+    let dir = settings_folder("open");
+    let mut app = demo_app();
+    fail_to_open(&mut app, load_error(&dir, "ffmpeg not found"));
+    let p = app.problem.as_ref().unwrap();
+    assert_eq!(p.what, "Can't open Side B.opus");
+    assert_eq!(p.fix, "This format needs ffmpeg. Install ffmpeg, then open the side again.");
+    assert!(p.cause.starts_with("Can't recognize the audio format"), "{}", p.cause);
+    open_demo_again(&mut app);
     assert!(app.problem.is_none());
+
+    // What ffmpeg says can hold the whole path: it is the cause, not the visible text.
+    let long = format!("ffmpeg cannot read the file: {}: Invalid data", dir.join("Side B.opus").display());
+    fail_to_open(&mut app, load_error(&dir, &long));
+    let p = app.problem.as_ref().unwrap();
+    assert_eq!(p.fix, "The file may be damaged or not audio. Try another file.");
+    assert!(!p.fix.contains(&dir.display().to_string()), "{}", p.fix);
+    assert!(p.cause.contains(&long), "{}", p.cause);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn opening_another_side_clears_only_what_it_solves() {
+    let mut app = demo_app();
+    app.report(About::Browser, "Can't open the browser", "Open the page by hand.");
+    open_demo_again(&mut app);
+    assert!(app.problem.is_some(), "another side does not repair the browser");
+
+    app.type_start(1, "soon");
+    open_demo_again(&mut app);
+    assert!(app.problem.is_none(), "the time was typed for the side before");
+
+    app.add_fault(50.0, 51.0);
+    app.report(About::Repeat { start: 50.0, end: 51.0 }, "No clear repeat here", "Listen to the join.");
+    open_demo_again(&mut app);
+    assert!(app.problem.is_none());
+}
+
+#[test]
+fn no_clear_repeat_goes_when_the_edge_of_that_fault_changes() {
+    let mut app = demo_app();
+    app.add_fault(20.0, 21.0);
+    app.add_fault(50.0, 51.0);
+    app.report(About::Repeat { start: 50.0, end: 51.0 }, "No clear repeat here", "Listen to the join.");
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(2);
+    w.state_mut().set_fault_edge(0, true, 22.0);
+    w.run_steps(2);
+    assert!(w.state().problem.is_some(), "another fault was changed");
+    w.state_mut().set_fault_edge(1, true, 51.5);
+    w.run_steps(2);
+    assert!(w.state().problem.is_none());
 }
 
 /// The demo side as if it had been opened from `folder`.
@@ -230,10 +299,14 @@ fn a_saved_cut_list_is_a_toast_and_a_failed_one_a_problem() {
     app.save_cut_list();
     let p = app.problem.as_ref().unwrap();
     assert_eq!(p.what, "Cut list not saved");
-    assert!(!p.fix.is_empty());
+    assert_eq!(p.fix, "Check that the folder of the side can be written to, then save again.");
+    let missing = dir.join("missing").display().to_string();
+    assert!(p.cause.contains(&missing), "{}", p.cause);
+    let shown = app.cutlist_result.as_ref().unwrap().as_ref().unwrap_err();
+    assert!(shown.starts_with("Side A.cue: ") && !shown.contains(&missing), "{shown}");
     assert!(app.toast.is_none(), "a failed save is never a toast");
     let mut app = app_with_file(&dir);
-    app.problem = Some(Problem { what: "Cut list not saved".into(), fix: String::new() });
+    app.problem = Some(Problem { about: About::CutList, what: "Cut list not saved".into(), fix: String::new(), cause: String::new() });
     app.save_cut_list();
     assert_eq!(toast_text(&app), "Cut list saved");
     assert!(app.problem.is_none(), "solved");
@@ -255,7 +328,8 @@ fn a_finished_export_is_a_toast_and_a_stopped_one_a_problem() {
     assert!(app.problem.is_none());
     let app = done(Some("01.flac: the disk is full"));
     let p = app.problem.as_ref().unwrap();
-    assert_eq!((p.what.as_str(), p.fix.as_str()), ("Export stopped", "01.flac: the disk is full"));
+    assert_eq!((p.what.as_str(), p.cause.as_str()), ("Export stopped", "01.flac: the disk is full"));
+    assert_eq!(p.fix, "Check the target folder and free space, then export again.");
     assert!(app.toast.is_none());
 }
 
@@ -286,4 +360,241 @@ fn the_message_after_opening_drops_whole_parts_that_do_not_fit() {
     assert_eq!(super::found_text(5, 2, 5, 1), "5 tracks, 2 to check · 5 names · 1 fault");
     assert_eq!(super::found_text(24, 12, 24, 12), "24 tracks, 12 to check · 24 names");
     assert_eq!(super::found_text(1, 0, 1, 0), "1 track found · 1 name");
+}
+
+// ------------------------------------------------------------------ the frame
+
+fn button<'a>(w: &'a Harness<'static, SlicerApp>, name: &'a str) -> egui_kittest::Node<'a> {
+    w.get_by_role_and_label(egui::accesskit::Role::Button, name)
+}
+
+fn disabled(w: &Harness<'static, SlicerApp>, name: &str) -> bool {
+    button(w, name).accesskit_node().is_disabled()
+}
+
+#[test]
+fn the_strip_opens_one_panel_and_closes_it() {
+    let mut w = window(demo_app(), [1440.0, 900.0]);
+    w.run_steps(3);
+    assert_eq!(w.state().tool, Some(Tool::Split));
+    assert!(w.query_by_label("Split again").is_some());
+    button(&w, "Repair").click();
+    w.run_steps(3);
+    assert_eq!(w.state().tool, Some(Tool::Repair));
+    assert!(w.query_by_label("Find skips").is_some());
+    assert!(w.query_by_label("Split again").is_none(), "one panel at a time");
+    button(&w, "Repair").click();
+    w.run_steps(3);
+    assert_eq!(w.state().tool, None);
+    assert!(w.query_by_label("Find skips").is_none());
+}
+
+#[test]
+fn play_stays_reachable_with_every_panel() {
+    for tool in [Some(Tool::Split), Some(Tool::Repair), Some(Tool::Titles), Some(Tool::Info), None] {
+        let mut app = demo_app();
+        app.tool = tool;
+        app.selected = Some(1);
+        let mut w = window(app, [960.0, 600.0]);
+        w.run_steps(3);
+        assert!(!disabled(&w, "Play"), "{tool:?}");
+    }
+}
+
+#[test]
+fn cuts_missing_is_said_in_words() {
+    let mut app = demo_app();
+    assert_eq!(app.tool_dot(Tool::Split), None);
+    app.settings.track_count = 40;
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(3);
+    assert_eq!(w.state().tool_dot(Tool::Split), Some(Dot::Bad));
+    button(&w, "Split, cuts missing");
+}
+
+#[test]
+fn a_dot_says_that_a_tool_changed_something() {
+    let mut app = demo_app();
+    for tool in [Tool::Split, Tool::Repair, Tool::Titles, Tool::Info] {
+        assert_eq!(app.tool_dot(tool), None, "{tool:?}");
+    }
+    app.settings.min_gap += 0.1;
+    app.add_fault(20.0, 21.0);
+    assert_eq!(app.tool_dot(Tool::Split), Some(Dot::Changed));
+    assert_eq!(app.tool_dot(Tool::Repair), Some(Dot::Changed));
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(3);
+    button(&w, "Split, changed");
+    button(&w, "Repair, changed");
+}
+
+#[test]
+fn a_newer_version_is_a_dot_on_settings() {
+    let mut app = demo_app();
+    let found = super::updates::demo_found();
+    let version = found.newer[0].version;
+    app.updates.found = Some(found);
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(3);
+    button(&w, &format!("Settings, version {version} available")).click();
+    w.run_steps(3);
+    assert_eq!(w.state().dialog, Some(Dialog::Settings));
+    button(&w, "Check for updates");
+    assert!(w.query_by_label("API token").is_some(), "the Discogs token is here too");
+    button(&w, "Close").click();
+    w.run_steps(3);
+    assert_eq!(w.state().dialog, None);
+}
+
+#[test]
+fn export_and_save_open_their_dialogs() {
+    for (name, dialog) in [("Export…", Dialog::Export), ("Save", Dialog::Save), ("Save options", Dialog::Save)] {
+        let mut w = window(demo_app(), [1440.0, 900.0]);
+        w.run_steps(3);
+        button(&w, name).click();
+        w.run_steps(3);
+        assert_eq!(w.state().dialog, Some(dialog), "{name}");
+        button(&w, "Save cut list");
+        w.key_press(egui::Key::Escape);
+        w.run_steps(3);
+        assert_eq!(w.state().dialog, None, "Esc closes {name}");
+    }
+}
+
+#[test]
+fn keys_do_not_edit_the_side_behind_a_dialog() {
+    let mut app = demo_app();
+    app.selected = Some(2);
+    app.dialog = Some(Dialog::Settings);
+    let cuts = app.cuts.len();
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(3);
+    w.key_press(egui::Key::Delete);
+    w.run_steps(3);
+    assert_eq!(w.state().cuts.len(), cuts);
+}
+
+#[test]
+fn the_footer_has_no_instructions() {
+    let mut w = window(demo_app(), [1440.0, 900.0]);
+    w.run_steps(3);
+    for text in ["44.1 kHz, 16-bit, stereo", "No changes", "Wave", "Spectrum"] {
+        assert!(w.query_by_label(text).is_some(), "{text}");
+    }
+    w.state_mut().add_fault(20.0, 21.0);
+    w.run_steps(3);
+    assert!(w.query_by_label("No changes").is_none(), "something can be undone");
+
+    let mut w = window(demo_app(), [1199.0, 700.0]);
+    w.run_steps(3);
+    assert!(w.query_by_label("44.1 kHz, 16-bit, stereo").is_none(), "a narrow window drops the format");
+}
+
+#[test]
+fn clip_stays_until_clicked() {
+    let mut app = demo_app();
+    app.meter.read([0.5, 0.99], 0.0);
+    assert!(!app.meter.clipped);
+    app.meter.read([1.0, 0.2], 0.0);
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(20);
+    button(&w, "Clip, clipped").click();
+    w.run_steps(3);
+    button(&w, "Clip");
+    assert!(!w.state().meter.clipped);
+
+    w.state_mut().meter.read([1.0, 1.0], 0.0);
+    open_demo_again(w.state_mut());
+    assert!(!w.state().meter.clipped, "another side starts clear");
+}
+
+#[test]
+fn the_meter_falls_smoothly_and_then_rests() {
+    let mut app = demo_app();
+    app.meter.read([0.5, 0.25], 0.0);
+    let start = app.meter.db;
+    assert!((start[0] + 6.02).abs() < 0.1 && (start[1] + 12.04).abs() < 0.1, "{start:?}");
+    app.meter.read([0.0, 0.0], 0.1);
+    assert!(app.meter.db[0] < start[0] && app.meter.db[0] > start[0] - 6.0, "{:?}", app.meter.db);
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(40);
+    assert!(!w.state().meter.moving(), "{:?}", w.state().meter.db);
+    assert!(!w.ctx.has_requested_repaint(), "nothing plays, nothing is redrawn");
+}
+
+#[test]
+fn the_empty_start_offers_a_side() {
+    let mut w = window(SlicerApp::fresh(None), [960.0, 600.0]);
+    w.run_steps(3);
+    assert!(w.query_by_label("Drop a vinyl side here").is_some());
+    button(&w, "Open side…");
+    button(&w, "Try demo side");
+    for name in ["Play", "Export…", "Save", "Split", "Repair", "Titles", "File info", "Zoom in", "Wave"] {
+        assert!(disabled(&w, name), "{name}");
+    }
+    assert!(!disabled(&w, "Settings"), "updates and the token need no side");
+}
+
+#[test]
+fn opening_a_side_can_be_canceled() {
+    let mut app = SlicerApp::fresh(None);
+    app.loading = Some(("Side A.flac".into(), Arc::new(Mutex::new(None))));
+    let mut w = window(app, [1440.0, 900.0]);
+    // A spinner repaints for as long as it shows.
+    w.run_steps(3);
+    assert!(w.query_by_label("Opening side").is_some());
+    button(&w, "Cancel").click();
+    w.run_steps(3);
+    assert!(w.state().loading.is_none());
+    assert!(w.query_by_label("Drop a vinyl side here").is_some());
+}
+
+/// The old rows in the panels must not push the panel wider than it is.
+#[test]
+fn every_panel_keeps_its_width() {
+    // Where the track table ends, with and without a panel.
+    let edge = |tool: Option<Tool>| {
+        let mut app = demo_app();
+        app.add_fault(20.0, 23.0);
+        app.faults[0].kind = faults::Kind::Repeat { lag: 1.3 };
+        app.selected = Some(1);
+        app.tool = tool;
+        let mut w = window(app, [1440.0, 900.0]);
+        w.run_steps(4);
+        w.get_by_label_contains("Shortcuts").rect().right()
+    };
+    let without = edge(None);
+    for tool in [Tool::Split, Tool::Repair, Tool::Titles, Tool::Info] {
+        let taken = without - edge(Some(tool));
+        assert!((taken - 280.0).abs() < 2.0, "{tool:?}: the panel takes {taken} points");
+    }
+}
+
+#[test]
+fn nothing_in_the_bars_overlaps_or_is_cut_off() {
+    const NAME: &str = "A very long name of a vinyl side that never ends, Side A (remaster, second pressing).flac";
+    // The smallest window, the same at 150 % zoom, and the normal one.
+    for size in [[960.0, 600.0], [640.0, 400.0], [1440.0, 900.0]] {
+        let mut app = demo_app();
+        let mut a = audio::demo();
+        a.name = NAME.into();
+        app.audio = Some(Arc::new(a));
+        let mut w = window(app, size);
+        w.run_steps(3);
+        let top = ["Open…", NAME, "Go to music start", "Play", "Undo", "Redo", "Export…", "Settings", "Save", "Save options"];
+        let mut foot = vec!["Output level", "Clip", "No changes", "Wave", "Wave to Spectrum", "Spectrum", "Zoom out", "Zoom in", "Fit side"];
+        if size[0] >= 1200.0 {
+            foot.push("44.1 kHz, 16-bit, stereo");
+        }
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
+        for group in [&top[..], &foot[..]] {
+            let rects: Vec<_> = group.iter().map(|n| (*n, w.query_by_label(n).unwrap_or_else(|| panic!("{n} at {size:?}")).rect())).collect();
+            for (i, (name, r)) in rects.iter().enumerate() {
+                assert!(window.contains_rect(*r), "{name} at {size:?}: {r:?}");
+                for (other, o) in &rects[i + 1..] {
+                    assert!(!r.shrink(0.5).intersects(o.shrink(0.5)), "{name} {r:?} over {other} {o:?} at {size:?}");
+                }
+            }
+        }
+    }
 }

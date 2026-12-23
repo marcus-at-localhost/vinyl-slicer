@@ -17,45 +17,39 @@ Preserve the CLI as an independent, supported way to use the same engine.
 ## Information hierarchy
 
 - The waveform and track list are the main workspace. One selection is shared by the
-  waveform, the track table and the inspector; selecting in one shows the track in the
-  others (the table scrolls, the waveform view follows).
-- The file name and transport belong at the top. Keep transport positions stable.
-- "Save & export" is the one visually dominant action in the editor. It opens the save
-  options in the inspector and never overwrites files by itself.
-- Detection tuning, Discogs and output options are three labelled, collapsible groups
-  in the inspector on the right. Do not add every new feature to the toolbar.
+  waveform, the track table and the track section of the Split panel; selecting in one
+  shows the track in the others (the table scrolls, the waveform view follows).
+- The frame is built (see DESIGN.md, "Layout"). The panels, the track table and the
+  dialogs still hold the old sections until they are rebuilt.
 - Saving cut lists (CUE, RX and LosslessCut) and exporting audio files are different
-  operations and stay in separate parts of the "Save & export" group.
-- Common tasks need no wizard. The inspector can be hidden (toolbar button) and every
-  group can collapse; nothing is lost when it does.
+  operations and stay in separate parts of the old save section, which both **Export…**
+  and **Save** open in a dialog for now.
 
 ## Layout
 
-- **Toolbar** (stable, 48 px): Open, Demo, transport (jump to the music start, play or
-  pause, position / length), zoom (in, out, fit), Undo and Redo (icon
-  buttons; the tooltip names the step they take back or bring again, disabled with
-  "Nothing to undo yet"), the inspector toggle and the primary "Save & export" button
-  on the right. Below 1040 logical px the time shows the position only and Fit
-  loses its label (icon with tooltip); below 820 px Open and Demo lose theirs too.
-  Nothing is clipped at the 960 px minimum or at 150 % UI zoom.
+- **Top bar** (44): `Open…` and the name of the side (cut with `…`, full in the tooltip),
+  the transport in the middle of the window while there is room (music start, play or
+  pause, position / length), then Undo, Redo, `Export…`, Settings and `Save` with its
+  arrow. The name is the only thing that gives way. A newer version is a dot on
+  Settings, and its name says so.
+- **Strip** (48, right): Split, Repair, Titles, and File info at the bottom. A click
+  opens the tool's panel, a second one closes it. A dot is `BAD` when cuts are missing
+  and `FOCUS` when the tool changed something; the name says it in words.
+- **Panel** (280): Split holds the detection settings, the "Level curve" checkbox and
+  the selected track; Repair the fault list and the selected fault; Titles the Discogs
+  release; File info format and length. It shows once a side is open.
 - **Workspace**: overview of the whole side with the visible range, time ruler, flag
-  strip, waveform lane and track labels underneath; the track table below, resizable
-  by dragging the divider between them. Right of the overview sit the display
-  controls (since 2026-12-20, replacing the View menu): one slider from "Wave" to
-  "Spectrum" as in iZotope RX (left half fades the spectrogram in, right half the
-  waveform out; clicking a word jumps to that end, double-click = middle) and the
-  "Level" toggle for the overlay of the track splitting. The standard view is the
-  middle (waveform and spectrogram blended) with the overlay on: level curve, groove
-  noise, threshold and pause shading (the person's choice of 2026-12-07).
-- **Inspector** (right, resizable 290-520 px, default 340): the selected track, then
-  the groups "Track splitting", "Skip repair", "Titles & Discogs", "Save & export" and, last and closed by
-  default, "Updates" (this version, "Check for updates", the daily automatic check,
-  and when a newer version exists: Download, Skip this version and its release notes).
-- **Status bar**: on the left what the program is doing or found (errors in red with
-  the error symbol), on the right the facts of the loaded file. Left of the facts, a
-  newer version found by the update check is announced ("Version X available", update
-  tone); a click opens the inspector at the Updates group. Nothing else interrupts:
-  no dialog, no pop-up.
+  strip, waveform lane and track labels underneath; the track table below, 244 high
+  (180 in a window under 760).
+- **Footer** (36): format (not in a window under 1200), output meter and clip light;
+  "No changes" while there is nothing to undo; the Wave to Spectrum slider (clicking a
+  word jumps to that end, double-click = middle), zoom out, the factor, zoom in and
+  Fit side.
+- **Problem bar**: under the top bar, only while there is a problem.
+- **Empty start**: "Drop a vinyl side here", "Open side…", "Try demo side". While a
+  side opens: "Opening side" and Cancel, which drops the result.
+- **Dialogs** (`widgets::dialog`): Export, Save and Settings (Discogs token, updates).
+  Esc, a click outside or Close leaves; the editing keys do nothing meanwhile.
 
 ## Visual system
 
@@ -100,22 +94,25 @@ Preserve the CLI as an independent, supported way to use the same engine.
 
 ## Shared controls (`src/ui/widgets.rs`)
 
-- Actions: `primary` / `primary_wide` (accent fill), `button` / `button_wide`
-  (secondary), `icon_button` (icon only), `row_icon_button` (table rows, framed when
-  hovered or focused), `toggle` (on/off), `segmented` (one choice out of a few).
-- Structure: `section_header` (collapsible group with icon, title and summary),
-  `section_title`, `subheading`, `property` (label column + control), `toolbar_divider`.
+- Actions: `button` / `button_wide` (primary, secondary or quiet), `icon_button`,
+  `icon_toggle`, `dot_button`, `strip_button`, `save_button`, `row_icon_button` (table
+  rows), `segmented` (one choice out of a few).
+- Frame: `side_name`, `time_display`, `footer_text`, `footer_value`, `meter`,
+  `clip_light`, `mix_slider`, `dialog`.
+- Structure: `panel_header`, `section`, `value_row`; `section_title`, `subheading` and
+  `property` (label column + control) belong to the sections not rebuilt yet.
 - Messages: `status` (symbol + text in a tone), `note` (wrapped), `hint` (secondary
   text), `busy` (spinner + text).
 - Fields: `committed_field` applies its text only on Enter or when the field is left;
-  Escape cancels. Used for the times in the table and the inspector.
+  Escape cancels. Used for the times in the table and the Split panel.
 
 ## Interaction rules
 
 - Shortcuts stay as before and are listed in the table's "Shortcuts" tooltip: Space,
   Home, M, Delete, Up / Down, Esc, and since 2026-12-08 Ctrl+Z (undo) and Ctrl+Y /
   Ctrl+Shift+Z (redo). With a fault selected, Delete removes that fault's mark (like
-  Esc, the fault selection comes first). `handle_input` ignores them while a text field has the focus.
+  Esc, the fault selection comes first). `handle_input` ignores them while a text field has the focus
+  or a dialog is open.
   Keyboard focus is drawn with the accent outline on text fields and the pressed /
   focused widget stroke on buttons and headers.
 - Every change to the cut list is one step of the edit history (`src/history.rs`):
@@ -136,22 +133,29 @@ Preserve the CLI as an independent, supported way to use the same engine.
   "Loop without it" loops 4 s before to 4 s after with it left out and follows the
   brackets while they move. Playback leaves the parts marked for removal out unless
   "Leave marked parts out while playing" is switched off.
-- Loading, Discogs and export show their progress next to the operation (spinner in the
-  status bar, progress bar in the export group). Unavailable actions are disabled with
-  a reason in their tooltip.
-- Errors appear as a red note with the error symbol where they happen and in the status
-  bar. Overwrites are confirmed; the existing overwrite protections stay.
+- Loading, Discogs and export show their progress next to the operation (the start
+  screen, the Titles panel, the Export dialog; the tooltip of `Export…` says how far an
+  export is). Unavailable actions are disabled with a reason in their tooltip.
+- A result is a toast. A problem stays in the problem bar until it is solved,
+  dismissed or replaced; what solves it is set by `frame::About`. Its fix line says
+  what to do, the tooltip holds what the system said. Another side that opens ends the
+  problems about opening, a typed time and a repeat that did not fit; the last one also
+  ends when that fault changes. Overwrites are confirmed.
+- The output meter reads while playing and falls to rest; nothing is redrawn after
+  that. The clip light stays until clicked or another side opens.
 - The Discogs token is masked and stored in the Windows user environment, never in a
   project file. Screenshots use the synthetic demo side only.
 - Network work (Discogs, the update check) runs on a background thread and wakes the
   window when it is done; the window never waits for it. The automatic update check
   stays silent when it fails (it tries again an hour later); a check started with
-  the button shows its error in the group. `--screenshot` never goes on the network.
+  the button shows its error in Settings. `--screenshot` never goes on the network and
+  reads no Discogs token.
 - Links open in the standard browser through `SlicerApp::open_link` (also egui's own
   `hyperlink_to`, routed there each frame), only for http and https addresses.
-- Minimum window 960 x 600, normal 1440 x 900, enlarged UI zoom: the toolbar becomes
-  compact (see Layout), the track table drops the length column below 780 px and then
-  shortens the status texts, the inspector keeps its 290 px minimum width and scrolls.
+- Minimum window 960 x 600, normal 1440 x 900, enlarged UI zoom: in the top bar the
+  side name gives way, the footer drops the format and narrows the meter and the
+  slider, the panel scrolls, and the track table drops the length column below 780
+  and then shortens the status texts.
 
 ## Implementation boundary
 
@@ -159,10 +163,11 @@ Preserve the CLI as an independent, supported way to use the same engine.
   style), `src/ui/icons.rs` (icon code points), `src/ui/widgets.rs` (shared controls)
   are presentation only.
 - `src/app.rs` holds the state and operations (loading, detection, boundaries, Discogs,
-  export) and the layout skeleton (panels). `src/app/panels.rs` draws toolbar, status
-  bar, empty state, inspector and track table; `src/app/wave.rs` the waveform workspace;
-  `src/app/updates.rs` the Updates group, the status bar note and the link routing;
-  `src/app/repairs.rs` the Skip repair group, listening and the fault list file.
+  export) and puts the frame together. `src/app/frame.rs` draws the top bar, strip,
+  panel, footer, empty start, dialogs, toast and problem bar; `src/app/panels.rs` the
+  panel and dialog contents not rebuilt yet, and the track table; `src/app/wave.rs` the
+  waveform workspace; `src/app/updates.rs` the update check and the link routing;
+  `src/app/repairs.rs` the Repair panel, listening and the fault list file.
 - `src/faults.rs` holds the fault regions, the skip search, the list format and the
   rendering with parts left out (shared by export and tests); `src/player.rs` jumps over
   the same removals with the same crossfade and can loop a range.
@@ -184,26 +189,25 @@ these environment variables select other states, without which nothing changes:
 - `VINYL_SLICER_SHOT_ZOOM=1.5` (enlarged UI zoom; 0.5-3)
 - `VINYL_SLICER_SHOT_STATE` (comma separated): `empty`, `loading`, `error`, `none`
   (no selection), `gap` (timeline zoomed onto the longest pause, playhead in the
-  gap, the track after it selected), `detection` (detection group open, save group closed; level curve
-  and spectrogram on, which is the standard view since 2026-12-07), `export` (export
-  running), `results` (cut list error and finished export), `history` (a start flag
-  moved and undone again: both toolbar steps enabled, a toast says
-  "Undone: …"),
+  gap, the track after it selected), `detection` (Split panel; level curve and
+  spectrogram on, which is the standard view since 2026-12-07), `export` (Export dialog,
+  export running), `results` (Export dialog with a cut list error and a finished
+  export), `history` (a start flag moved and undone again: Undo and Redo enabled; the
+  "Undone: …" toast is in the picture only if it is taken within its 3.5 s),
   `focus` (title field focused; egui paints keyboard focus only in a window that has
   the system focus, which a check window never has, so this state pretends it has),
   `skip` / `thump` (the demo side with a skip and a needle knock put in, found by
   Find skips and shown in the waveform close-up; the pictures in the README's Skip
   repair section),
-  `faults` (a skip left out and selected, a part only marked; the Skip repair group
-  open with the fault's editor),
-  `update` (a made-up newer version: the status bar note and the open Updates group
-  with example release notes; no network).
+  `faults` (a skip left out and selected, a part only marked; the Repair panel with
+  the fault's editor),
+  `update` (a made-up newer version: the dot on Settings and the Settings dialog with
+  example release notes; no network).
 
 ## Adding a feature
 
 1. State the user task, how often it occurs and where it belongs in the workflow
-   (track section, a group in the inspector, or the toolbar – explain any permanent
-   new toolbar control).
+   (see DESIGN.md, "Panels"; explain any permanent new control of the top bar).
 2. Reuse the shared components, icons and semantic styles; extend the shared system
    instead of styling the feature on its own.
 3. Check the empty, loaded, selected, busy, error and disabled states the feature
@@ -219,10 +223,10 @@ these environment variables select other states, without which nothing changes:
 
 - [ ] One accent; no new raw colours outside `theme.rs`; status colours with symbol and text.
 - [ ] Icons from the bundled Phosphor subset, with labels on important actions.
-- [ ] Toolbar, table and inspector at 1440 x 900, 960 x 600 and zoom 1.5 without
+- [ ] Top bar, panel, table and footer at 1440 x 900, 960 x 600 and zoom 1.5 without
       clipping or shrunk text.
 - [ ] Start and end flags differ by shape; the selected track is visibly selected in the
-      waveform, the table and the inspector.
+      waveform, the table and the Split panel.
 - [ ] Keyboard focus visible; Enter / Escape / Tab / arrow keys behave in the fields.
 - [ ] Empty, loading, error and busy states show an understandable message.
 - [ ] Tests and debug build run; `docs/ui-design.md` updated when the system changed.

@@ -1,17 +1,92 @@
-//! The parts of the window around the work: for now the two kinds of message. A plain
-//! result is a toast over the waveform; a failure, or a result the person must act on,
-//! is a problem that stays until it is solved, dismissed or replaced.
+//! The window's frame: top bar, tool strip, side panel, footer with the output meter, the
+//! empty start and the dialogs; and the two kinds of message. A plain result is a toast
+//! over the waveform; a failure, or a result the person must act on, is a problem that
+//! stays until it is solved, dismissed or replaced.
 
-use eframe::egui::{self, Rect, Ui};
+use eframe::egui::{self, Align, Layout, Margin, Rect, Ui, UiBuilder, Vec2};
 
-use super::SlicerApp;
-use crate::ui::theme::{metric, space};
-use crate::ui::widgets as w;
+use super::{SlicerApp, fmt_time};
+use crate::detect::Settings;
+use crate::ui::icons;
+use crate::ui::theme::{self, metric, space};
+use crate::ui::widgets::{self as w, Kind};
+
+pub(super) use crate::ui::widgets::Dot;
 
 const TOAST_S: f64 = 3.5;
 /// The longest toast, in characters.
 pub(super) const TOAST_CHARS: usize = 40;
 const NO_OUTPUT: &str = "No sound output found";
+/// The lower end of the output meter.
+const METER_FLOOR_DB: f32 = -48.0;
+/// How fast the meter falls.
+const METER_FALL_DB_S: f32 = 30.0;
+
+/// The tool whose panel is open.
+#[derive(Clone, Copy, Debug, PartialEq, Hash)]
+pub(super) enum Tool {
+    Split,
+    Repair,
+    Titles,
+    Info,
+}
+
+impl Tool {
+    fn name(self) -> &'static str {
+        match self {
+            Tool::Split => "Split",
+            Tool::Repair => "Repair",
+            Tool::Titles => "Titles",
+            Tool::Info => "File info",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Tool::Split => icons::SPLIT,
+            Tool::Repair => icons::REPAIR,
+            Tool::Titles => icons::TAGS,
+            Tool::Info => icons::INFO,
+        }
+    }
+}
+
+/// The dialog on top of the window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Dialog {
+    Export,
+    Save,
+    Settings,
+}
+
+/// The output level as the footer shows it.
+pub(super) struct Meter {
+    /// Left and right in dB, falling after a peak.
+    pub db: [f32; 2],
+    /// Full scale was reached; stays until clicked.
+    pub clipped: bool,
+}
+
+impl Default for Meter {
+    fn default() -> Self {
+        Self { db: [METER_FLOOR_DB; 2], clipped: false }
+    }
+}
+
+impl Meter {
+    /// Takes the peaks of the last `dt` seconds (1.0 is full scale).
+    pub fn read(&mut self, peaks: [f32; 2], dt: f32) {
+        for (shown, peak) in self.db.iter_mut().zip(peaks) {
+            *shown = (20.0 * peak.log10()).max(*shown - METER_FALL_DB_S * dt).max(METER_FLOOR_DB);
+            self.clipped |= peak >= 1.0;
+        }
+    }
+
+    /// Whether a level is still on its way down.
+    pub fn moving(&self) -> bool {
+        self.db.iter().any(|db| *db > METER_FLOOR_DB)
+    }
+}
 
 pub(super) struct Toast {
     pub text: String,
@@ -19,13 +94,33 @@ pub(super) struct Toast {
     since: Option<f64>,
 }
 
+/// What a problem is about: decides what solves it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum About {
+    Open,
+    Output,
+    Playback,
+    Browser,
+    Export,
+    CutList,
+    Names,
+    Time,
+    /// No repeat was found to fit the fault with these edges.
+    Repeat { start: f64, end: f64 },
+}
+
 /// What went wrong and what to do about it.
 pub(super) struct Problem {
+    pub about: About,
     pub what: String,
     pub fix: String,
+    /// What the system said, for the tooltip; it may hold a full path.
+    pub cause: String,
 }
 
 impl SlicerApp {
+    // ------------------------------------------------------------------ messages
+
     /// Shows a result for a few seconds; a longer text is cut.
     pub(super) fn toast(&mut self, text: impl Into<String>) {
         let mut text = text.into();
@@ -36,34 +131,39 @@ impl SlicerApp {
     }
 
     /// Shows a problem in place of the one before.
-    pub(super) fn report(&mut self, what: impl Into<String>, fix: impl Into<String>) {
-        self.problem = Some(Problem { what: what.into(), fix: fix.into() });
+    pub(super) fn report(&mut self, about: About, what: impl Into<String>, fix: impl Into<String>) -> &mut Problem {
+        self.problem.insert(Problem { about, what: what.into(), fix: fix.into(), cause: String::new() })
     }
 
-    /// Removes the problem that begins with `what`, now that it is solved.
-    pub(super) fn solved(&mut self, what: &str) {
-        self.problem.take_if(|p| p.what.starts_with(what));
+    /// Removes the problem about `about`, now that it is solved.
+    pub(super) fn solved(&mut self, about: About) {
+        self.problem.take_if(|p| p.about == about);
     }
 
     pub(super) fn problem_bar(&mut self, ui: &mut Ui) {
         // Taken from the player, so that a dismissed one comes back with the next Play only.
         if let Some(e) = self.player.error.take() {
             if e == NO_OUTPUT {
-                self.report(e, "Connect a device, then press Play.");
+                self.report(About::Output, e, "Connect a device, then press Play.");
             } else {
-                self.report("Can't play the side", e);
+                self.report(About::Playback, "Can't play the side", e);
             }
         } else if self.player.is_playing() {
-            self.solved(NO_OUTPUT);
-            self.solved("Can't play");
+            self.solved(About::Output);
+            self.solved(About::Playback);
         }
+        // A changed (or removed) fault has other edges than the one that did not fit.
+        let faults = &self.faults;
+        self.problem.take_if(|p| {
+            matches!(p.about, About::Repeat { start, end } if !faults.iter().any(|f| f.start == start && f.end == end))
+        });
         let Some(p) = &self.problem else { return };
         let mut dismissed = false;
         egui::Panel::top("problem")
             .resizable(false)
             .show_separator_line(false)
             .frame(egui::Frame::NONE)
-            .show(ui, |ui| dismissed = w::problem_bar(ui, &p.what, &p.fix));
+            .show(ui, |ui| dismissed = w::problem_bar(ui, &p.what, &p.fix, &p.cause));
         if dismissed {
             self.problem = None;
         }
@@ -81,5 +181,347 @@ impl SlicerApp {
         // Clear of the track names along the lower edge of the waveform.
         w::toast(ctx, lane.center_bottom() - egui::vec2(0.0, metric::ROW_H + space::M), &t.text);
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+    }
+
+    // ------------------------------------------------------------------ top bar
+
+    /// `Open…` and the name, the transport in the middle, then undo, redo, export,
+    /// settings and Save. In a narrow window the name gives way first.
+    pub(super) fn top_bar(&mut self, ui: &mut Ui) {
+        egui::Panel::top("top")
+            .resizable(false)
+            .exact_size(metric::TOP_H)
+            .frame(theme::chrome(Margin::symmetric(space::S as i8, 0)))
+            .show(ui, |ui| self.top_bar_content(ui));
+    }
+
+    fn top_bar_content(&mut self, ui: &mut Ui) {
+        const TIME_W: f32 = 148.0;
+        /// `Open…` and a few letters of the name.
+        const LEFT_MIN: f32 = 104.0;
+        let bar = ui.available_rect_before_wrap();
+        ui.allocate_rect(bar, egui::Sense::hover());
+        let has = self.audio.is_some();
+        let closed = (!has).then_some("Open a side first");
+
+        let mut right = ui.new_child(UiBuilder::new().id_salt("top_right").max_rect(bar).layout(Layout::right_to_left(Align::Center)));
+        right.spacing_mut().item_spacing.x = space::XS;
+        let (save, options) = w::save_button(&mut right, "Save", "Save cut lists and titles", "Save options", closed);
+        if save.clicked() || options.clicked() {
+            self.dialog = Some(Dialog::Save);
+        }
+        right.add_space(space::S);
+        let (name, dot) = match self.updates.announced() {
+            Some(r) => (format!("Settings, version {} available", r.version), Some(Dot::Changed)),
+            None => ("Settings".to_string(), None),
+        };
+        if w::dot_button(&mut right, icons::SETTINGS, &name, dot, None).clicked() {
+            self.dialog = Some(Dialog::Settings);
+        }
+        // Until the export has its own progress here, the tooltip tells how far it is.
+        let tip = match &self.export_job {
+            Some(job) => {
+                let job = job.lock().unwrap();
+                format!("Exporting {} of {}", job.done, job.total)
+            }
+            None => "Export one file per track".to_string(),
+        };
+        if w::button(&mut right, Kind::Secondary, "Export…", &tip, closed).clicked() {
+            self.dialog = Some(Dialog::Export);
+        }
+        right.add_space(space::L);
+        let why = if !has { Some("Open a side first") } else { (!self.history.can_redo()).then_some("Nothing to redo") };
+        if w::icon_button(&mut right, icons::REDO_STEP, "Redo", "Redo (Ctrl+Y)", why).clicked() {
+            self.redo();
+        }
+        let why = if !has { Some("Open a side first") } else { (!self.history.can_undo()).then_some("Nothing to undo") };
+        if w::icon_button(&mut right, icons::UNDO, "Undo", "Undo (Ctrl+Z)", why).clicked() {
+            self.undo();
+        }
+        let right_edge = right.min_rect().left();
+
+        // The transport is in the middle of the window as long as there is room.
+        let transport_w = 2.0 * (metric::BUTTON_L + space::XS) + TIME_W;
+        let x = (bar.center().x - transport_w / 2.0).min(right_edge - space::M - transport_w).max(bar.left() + LEFT_MIN);
+        let middle = Rect::from_min_max(egui::pos2(x, bar.top()), egui::pos2(x + transport_w, bar.bottom()));
+        let mut transport = ui.new_child(UiBuilder::new().id_salt("top_transport").max_rect(middle).layout(Layout::left_to_right(Align::Center)));
+        transport.spacing_mut().item_spacing.x = space::XS;
+        if w::icon_button(&mut transport, icons::TO_START, "Go to music start", "Go to music start (Home)", closed).clicked() {
+            self.player.seek(self.side_start);
+        }
+        let (icon, name, tip) = if self.player.is_playing() { (icons::PAUSE, "Pause", "Pause (Space)") } else { (icons::PLAY, "Play", "Play (Space)") };
+        if w::icon_button(&mut transport, icon, name, tip, closed).clicked() {
+            self.player.toggle();
+        }
+        let (position, length) = if has {
+            (fmt_time(self.player.position()), fmt_time(self.duration()))
+        } else {
+            ("–:––.––".to_string(), "–:––.––".to_string())
+        };
+        w::time_display(&mut transport, &position, &length, TIME_W);
+
+        let room = Rect::from_min_max(bar.min, egui::pos2(x - space::M, bar.bottom()));
+        let mut left = ui.new_child(UiBuilder::new().id_salt("top_left").max_rect(room).layout(Layout::left_to_right(Align::Center)));
+        if w::button(&mut left, Kind::Secondary, "Open…", "Open a vinyl side", None).clicked() {
+            self.open_dialog();
+        }
+        if let Some(a) = &self.audio {
+            w::side_name(&mut left, &a.name);
+        }
+    }
+
+    // ------------------------------------------------------------------ strip and panel
+
+    pub(super) fn toggle_tool(&mut self, t: Tool) {
+        self.tool = if self.tool == Some(t) { None } else { Some(t) };
+    }
+
+    /// What the strip says about a tool: something missing, or changed by it.
+    pub(super) fn tool_dot(&self, t: Tool) -> Option<Dot> {
+        self.audio.as_ref()?;
+        let changed = match t {
+            Tool::Split => {
+                if self.cuts.len() + 1 < self.settings.track_count as usize {
+                    return Some(Dot::Bad);
+                }
+                self.edited || self.settings != Settings::default()
+            }
+            Tool::Repair => self.faults.iter().any(|f| f.remove),
+            Tool::Titles => self.discogs.is_some(),
+            Tool::Info => false,
+        };
+        changed.then_some(Dot::Changed)
+    }
+
+    pub(super) fn strip(&mut self, ui: &mut Ui) {
+        egui::Panel::right("strip")
+            .resizable(false)
+            .exact_size(metric::STRIP_W)
+            .frame(theme::chrome(Margin::symmetric(0, space::S as i8)))
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.spacing_mut().item_spacing.y = space::XS;
+                    for tool in [Tool::Split, Tool::Repair, Tool::Titles] {
+                        self.strip_tool(ui, tool);
+                    }
+                    ui.with_layout(Layout::bottom_up(Align::Center), |ui| self.strip_tool(ui, Tool::Info));
+                });
+            });
+    }
+
+    fn strip_tool(&mut self, ui: &mut Ui, tool: Tool) {
+        let dot = self.tool_dot(tool);
+        let name = match dot {
+            Some(Dot::Bad) => format!("{}, cuts missing", tool.name()),
+            Some(Dot::Changed) => format!("{}, changed", tool.name()),
+            None => tool.name().to_string(),
+        };
+        let why = self.audio.is_none().then_some("Open a side first");
+        let on = self.audio.is_some() && self.tool == Some(tool);
+        if w::strip_button(ui, tool.icon(), &name, on, dot, why).clicked() {
+            self.toggle_tool(tool);
+        }
+    }
+
+    /// The panel of the chosen tool, once a side is open.
+    pub(super) fn panel(&mut self, ui: &mut Ui) {
+        let Some(tool) = self.tool.filter(|_| self.audio.is_some()) else { return };
+        egui::Panel::right("panel")
+            .resizable(false)
+            .exact_size(metric::PANEL_W)
+            .frame(theme::chrome(Margin::ZERO))
+            .show(ui, |ui| {
+                let header = Margin { left: metric::PANEL_X as i8, right: space::M as i8, top: space::S as i8, bottom: 0 };
+                egui::Frame::new().inner_margin(header).show(ui, |ui| w::panel_header(ui, tool.name(), |_| {}));
+                egui::ScrollArea::vertical().id_salt(tool).auto_shrink([false, false]).show(ui, |ui| {
+                    let body = Margin { left: metric::PANEL_X as i8, right: metric::PANEL_X as i8, top: space::XS as i8, bottom: space::L as i8 };
+                    egui::Frame::new().inner_margin(body).show(ui, |ui| {
+                        ui.set_width(metric::PANEL_W - 2.0 * metric::PANEL_X);
+                        ui.push_id(tool, |ui| self.panel_body(ui, tool));
+                    });
+                });
+            });
+    }
+
+    fn panel_body(&mut self, ui: &mut Ui, tool: Tool) {
+        match tool {
+            Tool::Split => {
+                self.detection_section(ui);
+                let tip = "Level curve, threshold and pauses on the waveform";
+                w::checkbox(ui, &mut self.show_level, "Level curve", tip, None);
+                w::section(ui, false, None, |ui| self.track_section(ui));
+            }
+            Tool::Repair => self.faults_section(ui),
+            Tool::Titles => self.discogs_section(ui),
+            Tool::Info => {
+                if let Some(a) = &self.audio {
+                    w::value_row(ui, "Format", &format_text(a.rate, a.bits, a.channels), "");
+                    w::value_row(ui, "Length", &fmt_time(a.duration()), "");
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ footer
+
+    /// State only: format and output level, what can be undone, the view.
+    pub(super) fn footer(&mut self, ui: &mut Ui) {
+        egui::Panel::bottom("footer")
+            .resizable(false)
+            .exact_size(metric::FOOT_H)
+            .frame(theme::chrome(Margin { left: space::M as i8, right: space::S as i8, top: 0, bottom: 0 }))
+            .show(ui, |ui| self.footer_content(ui));
+    }
+
+    fn footer_content(&mut self, ui: &mut Ui) {
+        /// The clip light, the save state and the gaps around them.
+        const BESIDE_METER: f32 = 34.0 + 80.0 + 48.0 + 3.0 * space::M;
+        const FORMAT_W: f32 = 168.0;
+        let bar = ui.available_rect_before_wrap();
+        ui.allocate_rect(bar, egui::Sense::hover());
+        let narrow = ui.ctx().content_rect().width() < metric::NARROW_WINDOW;
+
+        let mut right = ui.new_child(UiBuilder::new().id_salt("foot_right").max_rect(bar).layout(Layout::right_to_left(Align::Center)));
+        right.spacing_mut().item_spacing.x = space::XS;
+        self.view_controls(&mut right, if narrow { 64.0 } else { 96.0 });
+        let right_edge = right.min_rect().left();
+
+        let room = Rect::from_min_max(bar.min, egui::pos2(right_edge - space::M, bar.bottom()));
+        let mut left = ui.new_child(UiBuilder::new().id_salt("foot_left").max_rect(room).layout(Layout::left_to_right(Align::Center)));
+        left.spacing_mut().item_spacing.x = space::M;
+        let mut format_w = 0.0;
+        if !narrow {
+            format_w = FORMAT_W;
+            let text = self.audio.as_ref().map(|a| format_text(a.rate, a.bits, a.channels)).unwrap_or_default();
+            left.allocate_ui_with_layout(Vec2::new(FORMAT_W, metric::BUTTON_H), Layout::left_to_right(Align::Center), |ui| {
+                ui.set_min_width(FORMAT_W);
+                w::footer_text(ui, &text);
+            });
+        }
+        let width = (room.width() - format_w - BESIDE_METER).clamp(48.0, 192.0);
+        w::meter(&mut left, self.meter.db, METER_FLOOR_DB, width);
+        if w::clip_light(&mut left, self.meter.clipped).clicked() {
+            self.meter.clipped = false;
+        }
+
+        // Until there is one Save, the state only knows whether anything was changed.
+        if self.audio.is_some() && !self.history.can_undo() {
+            let rest = Rect::from_min_max(egui::pos2(left.min_rect().right() + space::M, bar.top()), room.max);
+            let middle = Rect::from_center_size(bar.center(), Vec2::new(80.0, bar.height()));
+            // In the middle of the window, or of what is left of it.
+            let at = if rest.contains_rect(middle) { middle } else { rest };
+            let mut state = ui.new_child(UiBuilder::new().id_salt("foot_state").max_rect(at).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+            w::footer_text(&mut state, "No changes");
+        }
+    }
+
+    /// From the right: fit, zoom and the slider from the waveform to the spectrum.
+    fn view_controls(&mut self, ui: &mut Ui, slider_w: f32) {
+        let has = self.audio.is_some();
+        let dur = self.duration();
+        let whole = has && self.view_len >= dur - 1e-6;
+        let closed = (!has).then_some("Open a side first");
+        let out = closed.or(whole.then_some("Whole side is showing"));
+        let mid = self.view_start + self.view_len / 2.0;
+        if w::icon_button(ui, icons::FIT, "Fit side", "Fit side to the window", out).clicked() {
+            self.show_range(0.0, dur);
+        }
+        if w::icon_button(ui, icons::ZOOM_IN, "Zoom in", "Zoom in, or use the mouse wheel", closed).clicked() {
+            self.zoom_at(mid, 0.5);
+        }
+        let factor = if has { zoom_text(dur / self.view_len) } else { String::new() };
+        w::footer_value(ui, &factor, 36.0);
+        if w::icon_button(ui, icons::ZOOM_OUT, "Zoom out", "Zoom out, or use the mouse wheel", out).clicked() {
+            self.zoom_at(mid, 2.0);
+        }
+        ui.add_space(space::S);
+        ui.add_enabled_ui(has, |ui| {
+            if w::button(ui, Kind::Quiet, "Spectrum", "Spectrum only", None).clicked() {
+                self.spectro_mix = 1.0;
+                self.save_window();
+            }
+            let r = w::mix_slider(ui, &mut self.spectro_mix, slider_w);
+            // Released, clicked or stepped with a key; not on every step of a drag.
+            if r.drag_stopped() || r.clicked() || (r.changed() && !ui.input(|i| i.pointer.any_down())) {
+                self.save_window();
+            }
+            if w::button(ui, Kind::Quiet, "Wave", "Waveform only", None).clicked() {
+                self.spectro_mix = 0.0;
+                self.save_window();
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ empty start
+
+    /// Where the waveform will be: how to open a side, or that one is opening.
+    pub(super) fn start_screen(&mut self, ui: &mut Ui) {
+        let full = ui.available_rect_before_wrap();
+        let size = Vec2::new(440.0, 128.0).min(full.size());
+        let block = Rect::from_center_size(full.center(), size);
+        ui.scope_builder(UiBuilder::new().max_rect(block).layout(Layout::top_down(Align::Center)), |ui| {
+            if self.loading.is_some() {
+                ui.heading("Opening side");
+                ui.add(egui::Spinner::new());
+                ui.add_space(space::S);
+                if w::button(ui, Kind::Secondary, "Cancel", "Stop opening the side", None).clicked() {
+                    // The decoder runs to its end unseen; its result is dropped.
+                    self.loading = None;
+                }
+                return;
+            }
+            ui.heading("Drop a vinyl side here");
+            ui.add_space(space::S);
+            if w::button(ui, Kind::Primary, "Open side…", "WAV, FLAC, AIFF, MP3, Opus and more", None).clicked() {
+                self.open_dialog();
+            }
+            if w::button(ui, Kind::Secondary, "Try demo side", "Artificial vinyl side with crackle", None).clicked() {
+                self.load_demo();
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ dialogs
+
+    pub(super) fn dialog_window(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = self.dialog else { return };
+        let title = match dialog {
+            Dialog::Export => "Export",
+            Dialog::Save => "Save",
+            Dialog::Settings => "Settings",
+        };
+        let closed = w::dialog(ctx, title, |ui| match dialog {
+            // The old sections: one Save and the Export dialog replace them.
+            Dialog::Export | Dialog::Save => self.save_section(ui),
+            Dialog::Settings => {
+                self.token_ui(ui);
+                w::section(ui, false, Some("Updates"), |ui| self.updates_section(ui));
+            }
+        });
+        if closed {
+            self.dialog = None;
+        }
+    }
+}
+
+/// "44.1 kHz, 16-bit, stereo".
+fn format_text(rate: u32, bits: u32, channels: usize) -> String {
+    let khz = format!("{:.3}", f64::from(rate) / 1000.0);
+    let khz = khz.trim_end_matches('0').trim_end_matches('.');
+    let channels = match channels {
+        1 => "mono".to_string(),
+        2 => "stereo".to_string(),
+        n => format!("{n} channels"),
+    };
+    format!("{khz} kHz, {bits}-bit, {channels}")
+}
+
+/// How much closer than the whole side the view is.
+fn zoom_text(factor: f64) -> String {
+    if factor < 9.95 {
+        let text = format!("{factor:.1}");
+        format!("{}×", text.trim_end_matches(".0"))
+    } else {
+        format!("{factor:.0}×")
     }
 }

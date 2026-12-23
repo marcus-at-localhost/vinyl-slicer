@@ -107,11 +107,13 @@ impl<T: Clone + PartialEq> History<T> {
     }
 
     /// The step Undo will take back (for the tooltip).
+    #[cfg(test)]
     pub fn undo_label(&self) -> Option<&str> {
         self.cursor.checked_sub(1).map(|_| self.states[self.cursor].label.as_str()).filter(|l| !l.is_empty())
     }
 
     /// The step Redo will bring back (for the tooltip).
+    #[cfg(test)]
     pub fn redo_label(&self) -> Option<&str> {
         self.states.get(self.cursor + 1).map(|e| e.label.as_str()).filter(|l| !l.is_empty())
     }

@@ -14,9 +14,16 @@ not for developers.
 ### Added
 
 - The Wave to Spectrum setting is remembered for the next start.
+- An output level meter with a clip light that stays until you click it.
+- Opening a side can be canceled.
 
 ### Changed
 
+- A new window layout: open, play, undo, export and save are in one bar on top.
+  A strip on the right opens one panel at a time (Split, Repair, Titles, File
+  info); a dot on it shows missing cuts or a change. Format, level, the Wave to
+  Spectrum slider and zoom are in a footer. Export, Save and Settings (Discogs
+  token and updates) open as dialogs.
 - Results show as short messages over the waveform that go away by themselves.
   Problems say what to do and stay in a bar above it until solved or dismissed.
 - A new look: neutral dark grays with a sky blue accent, the Inter font with

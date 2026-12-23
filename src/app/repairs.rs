@@ -1,5 +1,4 @@
-//! Faults (skips) in the window: "Find skips", the "Skip repair" group of the
-//! inspector with the list and the selected fault, listening (from 5 s before, or
+//! Faults (skips) in the window: "Find skips", the Repair panel with the list and the selected fault, listening (from 5 s before, or
 //! looped with the fault left out) and the fault list beside the side. The regions
 //! themselves, the search and the file format are in `crate::faults`; the brackets in
 //! the waveform are drawn and dragged in `wave`.
@@ -8,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Align2, CornerRadius, DragValue, Id, RichText, Sense, Stroke, Ui, UiBuilder, Vec2};
 
+use super::frame::{About, Tool};
 use super::{SlicerApp, fmt_ms};
 use crate::faults::{self, Fault, Kind};
 use crate::ui::icons;
@@ -202,15 +202,13 @@ impl SlicerApp {
     }
 
     /// Selects a fault; with `focus` the waveform shows it with a little around it,
-    /// the playhead waits 5 s before it and the inspector opens its group.
+    /// the playhead waits 5 s before it and the Repair panel opens.
     pub(super) fn select_fault(&mut self, i: Option<usize>, focus: bool) {
         self.selected_fault = i.filter(|i| *i < self.faults.len());
         let Some(i) = self.selected_fault else { return };
-        self.open_faults = true;
-        self.show_inspector = true;
+        self.tool = Some(Tool::Repair);
         if focus {
             let f = self.faults[i].clone();
-            self.scroll_to_faults = true;
             if !self.player.is_playing() {
                 self.player.seek((f.start - LEAD_IN).max(0.0));
             }
@@ -279,9 +277,6 @@ impl SlicerApp {
                 self.faults = list;
                 self.faults_saved = self.faults.clone();
                 self.faults_msg = Some(Ok(format!("{n} marked parts read from {}.", file_name(&p))));
-                if n > 0 {
-                    self.open_faults = true;
-                }
             }
             Err(e) => self.faults_msg = Some(Err(format!("{}: {e}", file_name(&p)))),
         }
@@ -323,22 +318,7 @@ impl SlicerApp {
         });
     }
 
-    // ------------------------------------------------------------------ inspector
-
-    pub(super) fn faults_summary(&self) -> Option<RichText> {
-        if self.fault_job.is_some() {
-            return Some(RichText::new("searching …"));
-        }
-        let n = self.faults.len();
-        if self.audio.is_none() {
-            return None;
-        }
-        if n == 0 {
-            return Some(RichText::new("none marked"));
-        }
-        let out = self.faults.iter().filter(|f| f.remove).count();
-        Some(RichText::new(format!("{n} marked · {out} left out")).color(color::TEXT))
-    }
+    // ------------------------------------------------------------------ panel
 
     pub(super) fn faults_section(&mut self, ui: &mut Ui) {
         w::note(ui, "Marked parts are left out; the audio file never changes.");
@@ -511,7 +491,9 @@ impl SlicerApp {
                                 self.set_fault_edge(i, end, t);
                                 self.record(format!("Fault {:02} {} set to {}", i + 1, if end { "end" } else { "start" }, fmt_ms(t)));
                             }
-                            None => self.report(format!("\"{text}\" is not a time"), "Use m:ss.mmm or seconds."),
+                            None => {
+                                self.report(About::Time, format!("\"{text}\" is not a time"), "Use m:ss.mmm or seconds.");
+                            }
                         }
                     }
                 }
@@ -529,7 +511,8 @@ impl SlicerApp {
                             self.faults[i].kind = Kind::Repeat { lag: fitted / n };
                             self.record(format!("Fault {:02} fitted to the repeat", i + 1));
                             if fit.is_none() {
-                                self.report("No clear repeat here", "Listen to the join: the end follows the turn time only.");
+                                let about = About::Repeat { start: self.faults[i].start, end: self.faults[i].end };
+                                self.report(about, "No clear repeat here", "Listen to the join: the end follows the turn time only.");
                             }
                         }
                     }

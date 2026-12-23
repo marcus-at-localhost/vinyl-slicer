@@ -71,50 +71,59 @@ pub mod space {
 
 /// Control metrics.
 pub mod metric {
-    #[allow(dead_code)] // Height of the top bar in the redesign's layout.
     pub const TOP_H: f32 = 44.0;
-    #[allow(dead_code)] // Width of the side panel in the redesign's layout.
     pub const PANEL_W: f32 = 280.0;
-    #[allow(dead_code)] // Width of the tool strip in the redesign's layout.
     pub const STRIP_W: f32 = 48.0;
-    #[allow(dead_code)] // Height of the track table in the redesign's layout.
     pub const TABLE_H: f32 = 244.0;
-    #[allow(dead_code)] // Table height in a low window in the redesign's layout.
+    /// Height of the track table in a window under `LOW_WINDOW` high.
     pub const TABLE_H_LOW: f32 = 180.0;
-    #[allow(dead_code)] // Height of the footer in the redesign's layout.
+    pub const LOW_WINDOW: f32 = 760.0;
+    /// A window narrower than this drops the format from the footer.
+    pub const NARROW_WINDOW: f32 = 1200.0;
     pub const FOOT_H: f32 = 36.0;
+    /// Width of a dialog's content.
+    pub const DIALOG_W: f32 = 340.0;
 
     /// Height of buttons, fields and segmented controls.
     pub const BUTTON_H: f32 = 28.0;
     /// Primary, full-width and icon buttons.
     pub const BUTTON_L: f32 = 32.0;
-    #[allow(dead_code)] // Icon buttons of the redesign's tool strip.
     pub const STRIP_ICON: f32 = 36.0;
     pub const TILE_H: f32 = 54.0;
     /// Rows of the track table.
     pub const ROW_H: f32 = 28.0;
     pub const HEADER_ROW_H: f32 = 26.0;
-    /// Width of the label column in the inspector.
-    pub const LABEL_W: f32 = 112.0;
+    /// Width of the label column of the panels that are not rebuilt yet.
+    pub const LABEL_W: f32 = 88.0;
     /// Corners of controls.
     pub const RADIUS: u8 = 6;
     /// Corners of popups and dialogs.
     pub const RADIUS_POPUP: u8 = 8;
-    #[allow(dead_code)] // Side margin of the redesign's panel.
     pub const PANEL_X: f32 = 20.0;
     pub const PANEL_Y: f32 = 14.0;
-    pub const INSPECTOR_W: f32 = 340.0;
-    pub const INSPECTOR_MIN_W: f32 = 290.0;
-    pub const INSPECTOR_MAX_W: f32 = 520.0;
 
     /// Icons in bars.
     pub const ICON_BAR: f32 = 19.0;
-    #[allow(dead_code)] // Icons of the redesign's tool strip.
     pub const ICON_STRIP: f32 = 21.0;
     /// Icons in panels, dialogs and the table.
     pub const ICON: f32 = 16.0;
-    /// The large symbol of empty states.
-    pub const ICON_HERO: f32 = 40.0;
+}
+
+/// A bar or panel.
+pub fn chrome(margin: Margin) -> egui::Frame {
+    egui::Frame::new().fill(color::CHROME).inner_margin(margin)
+}
+
+/// The space of the waveform and of the empty start.
+pub fn canvas() -> egui::Frame {
+    egui::Frame::new().fill(color::CANVAS)
+}
+
+/// A dialog, on the color of the panels whose controls it holds.
+pub fn dialog() -> egui::Frame {
+    chrome(Margin::same(space::L as i8))
+        .stroke(Stroke::new(1.0, color::EDGE))
+        .corner_radius(CornerRadius::same(metric::RADIUS_POPUP))
 }
 
 /// Family names of the bundled faces beside the proportional one.
