@@ -124,7 +124,7 @@ Preserve the CLI as an independent, supported way to use the same engine.
   the names file record at once; one slider drag with automatic detections is one
   step. Undo / redo also restores the detection settings of that state, so nothing
   detects again on its own afterwards. Esc during a drag puts the flag back.
-  The status bar says "Undone: …" / "Redone: …" with the step's name.
+  A toast says "Undone: …" / "Redone: …" with the step's name.
 - Flags have a 62 px grab area and boundary lines a 6 px one, independent of their
   drawn size. Fault brackets are grabbed inside the lane within 7 px and win over a track
   line there; Shift+drag in the lane marks a new fault (crosshair cursor, its length shown
@@ -187,7 +187,7 @@ these environment variables select other states, without which nothing changes:
   gap, the track after it selected), `detection` (detection group open, save group closed; level curve
   and spectrogram on, which is the standard view since 2026-12-07), `export` (export
   running), `results` (cut list error and finished export), `history` (a start flag
-  moved and undone again: both toolbar steps enabled, the status bar says
+  moved and undone again: both toolbar steps enabled, a toast says
   "Undone: …"),
   `focus` (title field focused; egui paints keyboard focus only in a window that has
   the system focus, which a check window never has, so this state pretends it has),

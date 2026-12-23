@@ -23,6 +23,8 @@ struct Shared {
     skips: Vec<Removal>,
     /// Play this range (source frames) again and again.
     looped: Option<(f64, f64)>,
+    /// Highest absolute sample sent per channel since the meter last asked.
+    peaks: [f32; 2],
 }
 
 pub struct Player {
@@ -43,6 +45,7 @@ impl Player {
                 stop_at: None,
                 skips: Vec::new(),
                 looped: None,
+                peaks: [0.0; 2],
             })),
             stream: None,
             error: None,
@@ -59,6 +62,14 @@ impl Player {
         s.stop_at = None;
         s.skips.clear();
         s.looped = None;
+        s.peaks = [0.0; 2];
+    }
+
+    /// The level of what was sent to the output since the last call, per channel (left,
+    /// right; 1.0 is full scale), and starts anew.
+    #[allow(dead_code)] // The output meter of the redesign's footer (Task 5).
+    pub fn take_peaks(&self) -> [f32; 2] {
+        std::mem::take(&mut self.shared.lock().unwrap().peaks)
     }
 
     fn ensure_stream(&mut self) -> bool {
@@ -199,6 +210,58 @@ fn open_stream(shared: Arc<Mutex<Shared>>) -> Result<cpal::Stream, String> {
     Ok(stream)
 }
 
+/// Writes the next block of the output and keeps its peaks. It runs in the audio
+/// callback: no allocation and no lock of its own.
+fn fill<T>(s: &mut Shared, data: &mut [T], out_ch: usize, out_rate: f64)
+where
+    T: SizedSample + FromSample<f32>,
+{
+    let step = s.rate as f64 / out_rate;
+    let ch = s.channels;
+    let frames = s.samples.len() / ch;
+    for frame in data.chunks_mut(out_ch.max(1)) {
+        let (mut l, mut r) = (0f32, 0f32);
+        if s.playing {
+            if let Some((a, b)) = s.looped {
+                if s.pos >= b || s.pos < a - 1.0 {
+                    s.pos = a;
+                }
+            }
+            let (p, fade) = route(&s.skips, s.pos);
+            s.pos = p;
+            let i = p as usize;
+            if i + 1 >= frames || s.stop_at.is_some_and(|e| p >= e) {
+                s.playing = false;
+                s.looped = None;
+            } else {
+                let at = |q: f64, c: usize| {
+                    let i = q as usize;
+                    if i + 1 >= frames {
+                        return 0.0;
+                    }
+                    let k = (q - i as f64) as f32;
+                    let v = |f: usize| s.samples[f * ch + c.min(ch - 1)];
+                    v(i) * (1.0 - k) + v(i + 1) * k
+                };
+                l = at(p, 0);
+                r = at(p, 1);
+                if let Some((off, go, gi)) = fade {
+                    l = l * go + at(p + off, 0) * gi;
+                    r = r * go + at(p + off, 1) * gi;
+                }
+                s.pos += step;
+            }
+        }
+        let sent = if out_ch == 1 { [(l + r) / 2.0; 2] } else { [l, r] };
+        for (c, out) in frame.iter_mut().enumerate() {
+            *out = T::from_sample(sent.get(c).copied().unwrap_or(0.0));
+        }
+        for (peak, v) in s.peaks.iter_mut().zip(sent) {
+            *peak = peak.max(v.abs());
+        }
+    }
+}
+
 fn build<T>(device: &cpal::Device, config: StreamConfig, shared: Arc<Mutex<Shared>>) -> Result<cpal::Stream, String>
 where
     T: SizedSample + FromSample<f32>,
@@ -209,52 +272,7 @@ where
         .build_output_stream(
             config,
             move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
-                let mut s = shared.lock().unwrap();
-                let step = s.rate as f64 / out_rate;
-                let ch = s.channels;
-                let frames = s.samples.len() / ch;
-                for frame in data.chunks_mut(out_ch) {
-                    let (mut l, mut r) = (0f32, 0f32);
-                    if s.playing {
-                        if let Some((a, b)) = s.looped {
-                            if s.pos >= b || s.pos < a - 1.0 {
-                                s.pos = a;
-                            }
-                        }
-                        let (p, fade) = route(&s.skips, s.pos);
-                        s.pos = p;
-                        let i = p as usize;
-                        if i + 1 >= frames || s.stop_at.is_some_and(|e| p >= e) {
-                            s.playing = false;
-                            s.looped = None;
-                        } else {
-                            let at = |q: f64, c: usize| {
-                                let i = q as usize;
-                                if i + 1 >= frames {
-                                    return 0.0;
-                                }
-                                let k = (q - i as f64) as f32;
-                                let v = |f: usize| s.samples[f * ch + c.min(ch - 1)];
-                                v(i) * (1.0 - k) + v(i + 1) * k
-                            };
-                            l = at(p, 0);
-                            r = at(p, 1);
-                            if let Some((off, go, gi)) = fade {
-                                l = l * go + at(p + off, 0) * gi;
-                                r = r * go + at(p + off, 1) * gi;
-                            }
-                            s.pos += step;
-                        }
-                    }
-                    for (c, out) in frame.iter_mut().enumerate() {
-                        let v = match c {
-                            0 => l,
-                            1 => r,
-                            _ => 0.0,
-                        };
-                        *out = T::from_sample(if out_ch == 1 { (l + r) / 2.0 } else { v });
-                    }
-                }
+                fill(&mut shared.lock().unwrap(), data, out_ch, out_rate);
             },
             |e| eprintln!("audio: {e}"),
             None,
@@ -274,6 +292,43 @@ mod tests {
         assert!(p.stream.is_none(), "no sound device");
         assert!(p.is_playing() && p.error.is_none());
         assert_eq!(p.position(), 1.0);
+    }
+
+    /// A player in the middle of playing a constant side: +0.5 left, -0.25 right.
+    fn playing() -> Player {
+        let mut p = Player::new();
+        p.set_audio(Arc::new([0.5f32, -0.25].repeat(1000)), 2, 1000);
+        p.play_range(0.0, None);
+        p
+    }
+
+    fn block(p: &Player, out_ch: usize) -> Vec<f32> {
+        let mut data = vec![9.0f32; 100 * out_ch];
+        fill(&mut p.shared.lock().unwrap(), &mut data, out_ch, 1000.0);
+        data
+    }
+
+    #[test]
+    fn peaks_are_taken_once() {
+        let p = playing();
+        block(&p, 2);
+        assert_eq!(p.take_peaks(), [0.5, 0.25]);
+        assert_eq!(p.take_peaks(), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn peaks_keep_the_highest_of_several_blocks_and_are_what_is_sent() {
+        let mut p = playing();
+        block(&p, 2);
+        p.stop();
+        assert!(block(&p, 2).iter().all(|v| *v == 0.0), "silence while stopped");
+        assert_eq!(p.take_peaks(), [0.5, 0.25]);
+        // Mono gets the mix of both, more than two channels get silence on the rest.
+        let p = playing();
+        assert_eq!(block(&p, 1)[0], 0.125);
+        assert_eq!(p.take_peaks(), [0.125, 0.125]);
+        assert_eq!(block(&p, 6)[..6], [0.5, -0.25, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(p.take_peaks(), [0.5, 0.25]);
     }
 
     #[test]

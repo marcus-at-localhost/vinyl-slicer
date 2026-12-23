@@ -85,11 +85,12 @@ impl SlicerApp {
                     }
                     self.updates.prefs.save();
                     self.updates.manual_done = c.manual;
-                    // A background check that found something new says so once in the
-                    // status line too; the announcement in the status bar stays.
+                    // A background check that found something new says so once in a
+                    // toast too; the announcement in the status bar stays.
                     if !c.manual {
                         if let Some(r) = self.updates.announced().filter(|r| Some(r.version) != before) {
-                            self.status = format!("Version {} of Vinyl Slicer is available – see Updates in the inspector.", r.version);
+                            let text = format!("Version {} available", r.version);
+                            self.toast(text);
                         }
                     }
                 }
@@ -224,10 +225,10 @@ impl SlicerApp {
         });
     }
 
-    /// Opens a web address in the browser; a failure shows in the status bar.
+    /// Opens a web address in the browser; a failure is a problem.
     pub(super) fn open_link(&mut self, url: &str) {
         if let Err(e) = update::open_in_browser(url) {
-            self.status = format!("Error: {e}");
+            self.report("Can't open the browser", e);
         }
     }
 

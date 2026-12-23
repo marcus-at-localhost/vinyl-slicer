@@ -8,6 +8,7 @@ mod faults;
 mod ffmpeg;
 mod history;
 mod player;
+mod prefs;
 mod ui;
 mod update;
 

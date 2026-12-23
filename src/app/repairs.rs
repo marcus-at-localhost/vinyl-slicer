@@ -49,7 +49,6 @@ impl SlicerApp {
         });
         self.fault_job = Some(slot);
         self.faults_msg = None;
-        self.status = "Looking for skips …".into();
     }
 
     /// Takes the result of "Find skips", ends a finished audition and tells the player
@@ -74,6 +73,13 @@ impl SlicerApp {
             }
             let thumps = new_thumps;
             let skips = added - thumps;
+            let counted = |n: i32, what: &str| (n > 0).then(|| format!("{n} {what}{}", if n == 1 { "" } else { "s" }));
+            let short = match (added, before) {
+                (0, 0) => "No skips or thumps found".to_string(),
+                (0, _) => "Nothing new found".to_string(),
+                _ => format!("Found {}", [counted(skips, "skip"), counted(thumps, "thump")].into_iter().flatten().collect::<Vec<_>>().join(", ")),
+            };
+            self.toast(short);
             let msg = match (added, before) {
                 (0, 0) => "No skips or thumps found. A jump forward without a knock leaves no trace – mark it by hand (Shift+drag).".to_string(),
                 (0, _) => "Nothing new found; the marked parts stay as they are.".to_string(),
@@ -88,7 +94,6 @@ impl SlicerApp {
                     format!("{}. Listen to each before exporting.", parts.join(", "))
                 }
             };
-            self.status = msg.clone();
             self.faults_msg = Some(Ok(msg));
             if added > 0 {
                 self.record(format!("Skips and thumps found ({added})"));
@@ -153,7 +158,7 @@ impl SlicerApp {
             }
         }
         if b - a < MIN_LEN || self.faults.iter().any(|g| g.start >= a && g.end <= b) {
-            self.status = "A fault is marked there already.".into();
+            self.toast("Already marked");
             return;
         }
         let i = self.insert_fault(Fault::manual(a, b));
@@ -273,7 +278,6 @@ impl SlicerApp {
                 let n = list.len();
                 self.faults = list;
                 self.faults_saved = self.faults.clone();
-                self.status.push_str(&format!(" · {n} faults from {}", file_name(&p)));
                 self.faults_msg = Some(Ok(format!("{n} marked parts read from {}.", file_name(&p))));
                 if n > 0 {
                     self.open_faults = true;
@@ -503,10 +507,11 @@ impl SlicerApp {
                     if let Some(text) = text {
                         match super::parse_time_input(&text) {
                             Some(t) => {
+                                self.solved_time();
                                 self.set_fault_edge(i, end, t);
                                 self.record(format!("Fault {:02} {} set to {}", i + 1, if end { "end" } else { "start" }, fmt_ms(t)));
                             }
-                            None => self.status = format!("\"{text}\" is not a time. Use m:ss.mmm or seconds."),
+                            None => self.report(format!("\"{text}\" is not a time"), "Use m:ss.mmm or seconds."),
                         }
                     }
                 }
@@ -524,7 +529,7 @@ impl SlicerApp {
                             self.faults[i].kind = Kind::Repeat { lag: fitted / n };
                             self.record(format!("Fault {:02} fitted to the repeat", i + 1));
                             if fit.is_none() {
-                                self.status = "The audio at this start does not repeat clearly; the end was set by the turn time only.".into();
+                                self.report("No clear repeat here", "Listen to the join: the end follows the turn time only.");
                             }
                         }
                     }

@@ -127,7 +127,11 @@ impl SlicerApp {
 
     pub(super) fn status_bar(&mut self, ui: &mut Ui) {
         let busy = self.loading.is_some() || self.export_job.is_some() || self.discogs_job.is_some();
-        let error = self.status.starts_with("Error") || self.status.contains(" is not a time");
+        let running = if let Some((name, _)) = &self.loading {
+            Some(format!("Loading and analysing {name} …"))
+        } else {
+            self.export_job.as_ref().map(|j| format!("Exporting {} tracks …", j.lock().unwrap().total))
+        };
         let info = self.audio.as_ref().map(|a| format!("{} · {} Hz · {} bit · {} ch · {}", a.name, a.rate, a.bits, a.channels, fmt_time(a.duration())));
         let mut badge = false;
         egui::Sides::new().height(28.0).truncate().show(
@@ -136,11 +140,9 @@ impl SlicerApp {
                 if busy {
                     ui.add(egui::Spinner::new().size(14.0).color(color::ACCENT));
                 }
-                if let Some(e) = &self.player.error {
-                    ui.add(Label::new(RichText::new(icons::label(icons::ERROR, &format!("Playback: {e}"))).color(color::BAD).font(theme::small())).truncate());
+                if let Some(text) = &running {
+                    ui.add(Label::new(RichText::new(text).color(color::DIM).font(theme::small())).truncate());
                 }
-                let text = if error { RichText::new(icons::label(icons::ERROR, &self.status)).color(color::BAD) } else { RichText::new(&self.status).color(color::DIM) };
-                ui.add(Label::new(text.font(theme::small())).truncate());
             },
             |ui| {
                 if let Some(info) = info {

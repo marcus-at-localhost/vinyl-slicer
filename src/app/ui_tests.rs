@@ -1,11 +1,16 @@
 //! Tests of the window itself: it is drawn by egui_kittest, without a real window, sound
 //! device, network or saved settings, and driven through its accessible labels.
 
+use std::sync::{Arc, Mutex};
+
+use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
-use super::{Loaded, Peaks, SlicerApp, Spectro};
+use super::frame::Problem;
+use super::{ExportStatus, Loaded, Peaks, SlicerApp, Spectro};
 use crate::export::Format;
+use crate::prefs::Window;
 use crate::{audio, detect, faults};
 
 /// A window with the analysed demo side, as after loading a file.
@@ -15,6 +20,10 @@ pub(super) fn demo_app() -> SlicerApp {
     let spectro = Spectro::build(&a);
     app.set_loaded(Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a });
     app
+}
+
+fn toast_text(app: &SlicerApp) -> &str {
+    &app.toast.as_ref().expect("a toast").text
 }
 
 /// The window of `app` at `size` in points, with the program's fonts and style.
@@ -89,4 +98,184 @@ fn all_texts_of_the_window_are_within_their_limits() {
             app = std::mem::replace(w.state_mut(), SlicerApp::fresh(None));
         }
     }
+}
+
+/// A folder of its own for one test, and the window settings pointed at it.
+fn settings_folder(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("vinyl-slicer-ui-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::prefs::TEST_DIR.set(Some(dir.clone()));
+    dir
+}
+
+#[test]
+fn the_view_is_saved_when_the_slider_is_released() {
+    let dir = settings_folder("slider");
+    let mut app = demo_app();
+    app.restore_window();
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(3);
+    let rail = w.get_by_role(egui::accesskit::Role::Slider).rect();
+    w.drag_at(rail.center());
+    w.run_steps(2);
+    w.hover_at(rail.right_center());
+    w.run_steps(2);
+    assert_eq!(w.state().spectro_mix, 1.0);
+    assert!(!dir.join("window.txt").exists(), "nothing is written while dragging");
+    w.drop_at(rail.right_center());
+    w.run_steps(2);
+    assert_eq!(Window::load().mix, 1.0);
+    w.get_by_label("Wave").click();
+    w.run_steps(2);
+    assert_eq!(Window::load().mix, 0.0);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_saved_view_comes_back_but_never_to_a_fresh_window() {
+    let dir = settings_folder("restore");
+    let saved = Window { mix: 0.25, open_folds: ["own-tags".to_string()].into() };
+    saved.save();
+    let mut app = demo_app();
+    assert_eq!(app.spectro_mix, 0.5);
+    app.spectro_mix = 1.0;
+    app.save_window();
+    assert_eq!(Window::load(), saved, "a fresh window does not save");
+    app.restore_window();
+    assert_eq!(app.spectro_mix, 0.25);
+    assert_eq!(app.open_folds, saved.open_folds);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn no_sound_output_is_a_problem_once() {
+    let mut app = demo_app();
+    app.player.error = Some("No sound output found".into());
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(2);
+    let p = w.state().problem.as_ref().unwrap();
+    assert_eq!(p.what, "No sound output found");
+    assert_eq!(p.fix, "Connect a device, then press Play.");
+    assert!(w.query_by_label("No sound output found").is_some());
+    assert!(w.query_by_label("Connect a device, then press Play.").is_some());
+    w.get_by_label("Dismiss").click();
+    w.run_steps(3);
+    assert!(w.state().problem.is_none());
+    assert!(w.query_by_label("No sound output found").is_none());
+    // The next Play fails again, which is what the player does then.
+    w.state_mut().player.error = Some("No sound output found".into());
+    w.run_steps(2);
+    assert!(w.state().problem.is_some());
+}
+
+#[test]
+fn a_toast_goes_away_after_its_time() {
+    let mut app = demo_app();
+    app.toast("Cut list saved");
+    // A quarter of a second per step.
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(8);
+    assert!(w.query_by_label("Cut list saved").is_some());
+    w.run_steps(8);
+    assert!(w.query_by_label("Cut list saved").is_none());
+    assert!(w.state().toast.is_none());
+}
+
+#[test]
+fn a_toast_is_never_longer_than_40_characters() {
+    let mut app = demo_app();
+    app.titles[1].push('x');
+    app.record("A step whose name is far too long to fit into a short message");
+    app.undo();
+    let text = toast_text(&app);
+    assert_eq!(text.chars().count(), 40);
+    assert!(text.starts_with("Undone: A step whose") && text.ends_with('…'), "{text}");
+}
+
+#[test]
+fn opening_a_side_says_what_was_found() {
+    let text = toast_text(&demo_app()).to_owned();
+    assert!(text.contains("tracks") && text.chars().count() <= 40, "{text}");
+}
+
+#[test]
+fn a_side_that_cannot_be_opened_is_a_problem_until_one_opens() {
+    let mut app = demo_app();
+    let slot = Arc::new(Mutex::new(Some(Err("Side B.opus: opus files need ffmpeg.".to_string()))));
+    app.loading = Some(("Side B.opus".into(), slot));
+    app.poll_jobs();
+    let p = app.problem.as_ref().unwrap();
+    assert_eq!((p.what.as_str(), p.fix.as_str()), ("Can't open Side B.opus", "Opus files need ffmpeg."));
+    let a = audio::demo();
+    let spectro = Spectro::build(&a);
+    app.set_loaded(Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a });
+    assert!(app.problem.is_none());
+}
+
+/// The demo side as if it had been opened from `folder`.
+fn app_with_file(folder: &std::path::Path) -> SlicerApp {
+    let mut app = demo_app();
+    let mut a = audio::demo();
+    a.path = Some(folder.join("Side A.wav"));
+    app.audio = Some(Arc::new(a));
+    app
+}
+
+#[test]
+fn a_saved_cut_list_is_a_toast_and_a_failed_one_a_problem() {
+    let dir = settings_folder("cutlist");
+    let mut app = app_with_file(&dir.join("missing"));
+    app.toast = None;
+    app.save_cut_list();
+    let p = app.problem.as_ref().unwrap();
+    assert_eq!(p.what, "Cut list not saved");
+    assert!(!p.fix.is_empty());
+    assert!(app.toast.is_none(), "a failed save is never a toast");
+    let mut app = app_with_file(&dir);
+    app.problem = Some(Problem { what: "Cut list not saved".into(), fix: String::new() });
+    app.save_cut_list();
+    assert_eq!(toast_text(&app), "Cut list saved");
+    assert!(app.problem.is_none(), "solved");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_finished_export_is_a_toast_and_a_stopped_one_a_problem() {
+    let done = |error: Option<&str>| {
+        let status = ExportStatus { done: 6, total: 6, error: error.map(Into::into), finished: true, ext: "flac".into(), ..Default::default() };
+        let mut app = demo_app();
+        app.toast = None;
+        app.export_job = Some(Arc::new(Mutex::new(status)));
+        app.poll_jobs();
+        app
+    };
+    let app = done(None);
+    assert_eq!(toast_text(&app), "Exported, 6 FLAC files");
+    assert!(app.problem.is_none());
+    let app = done(Some("01.flac: the disk is full"));
+    let p = app.problem.as_ref().unwrap();
+    assert_eq!((p.what.as_str(), p.fix.as_str()), ("Export stopped", "01.flac: the disk is full"));
+    assert!(app.toast.is_none());
+}
+
+#[test]
+fn a_time_that_cannot_be_read_is_a_problem_until_one_can() {
+    let mut app = demo_app();
+    app.type_start(1, "soon");
+    assert_eq!(app.problem.as_ref().unwrap().what, "\"soon\" is not a time");
+    app.type_start(1, "0:40");
+    assert!(app.problem.is_none());
+}
+
+#[test]
+fn found_faults_are_a_short_toast() {
+    let mut app = demo_app();
+    let fault = |start: f64, kind| faults::Fault { start, end: start + 0.5, kind, remove: true, xfade_ms: 10.0, score: 0.9 };
+    let found = vec![fault(20.0, faults::Kind::Repeat { lag: 0.5 }), fault(40.0, faults::Kind::Thump { db: 12.0 })];
+    app.fault_job = Some(Arc::new(Mutex::new((1.0, Some(found)))));
+    app.poll_faults();
+    assert_eq!(toast_text(&app), "Found 1 skip, 1 thump");
+    app.add_fault(20.1, 20.2);
+    assert_eq!(toast_text(&app), "Already marked");
 }

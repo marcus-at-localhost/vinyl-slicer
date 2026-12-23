@@ -548,6 +548,7 @@ impl SlicerApp {
             let spec = ui.add(egui::Button::selectable(self.spectro_mix >= 1.0, "Spectrum")).on_hover_text("Spectrogram only");
             if spec.clicked() {
                 self.spectro_mix = 1.0;
+                self.save_window();
             }
             let avail = (ui.available_width() - 50.0).clamp(40.0, 110.0);
             ui.spacing_mut().slider_width = avail;
@@ -555,9 +556,14 @@ impl SlicerApp {
             if r.double_clicked() {
                 self.spectro_mix = 0.5;
             }
+            // Released, clicked or stepped with a key; not on every step of a drag.
+            if r.drag_stopped() || r.clicked() || (r.changed() && !ui.input(|i| i.pointer.any_down())) {
+                self.save_window();
+            }
             let wave = ui.add(egui::Button::selectable(self.spectro_mix <= 0.0, "Wave")).on_hover_text("Waveform only");
             if wave.clicked() {
                 self.spectro_mix = 0.0;
+                self.save_window();
             }
         });
     }

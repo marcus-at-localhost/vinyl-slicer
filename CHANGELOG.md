@@ -11,8 +11,14 @@ not for developers.
 
 ## [Unreleased]
 
+### Added
+
+- The Wave to Spectrum setting is remembered for the next start.
+
 ### Changed
 
+- Results show as short messages over the waveform that go away by themselves.
+  Problems say what to do and stay in a bar above it until solved or dismissed.
 - A new look: neutral dark grays with a sky blue accent, the Inter font with
   digits of equal width, and new icons.
 - Buttons, checkboxes and choices look and work alike. Buttons show text or an

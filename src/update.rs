@@ -258,9 +258,14 @@ impl Prefs {
     }
 }
 
-fn prefs_path() -> PathBuf {
+/// The folder of the program's settings, %APPDATA%\vinyl-slicer.
+pub fn settings_dir() -> PathBuf {
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("vinyl-slicer").join("updates.txt")
+    base.join("vinyl-slicer")
+}
+
+fn prefs_path() -> PathBuf {
+    settings_dir().join("updates.txt")
 }
 
 fn cache_path() -> PathBuf {

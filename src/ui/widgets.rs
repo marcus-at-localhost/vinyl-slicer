@@ -713,6 +713,38 @@ pub fn problem(ui: &mut Ui, what: &str, fix: &str) {
     });
 }
 
+/// The bar for a problem of the whole window: what went wrong, how to fix it, and a
+/// button to dismiss it. True when that was clicked.
+pub fn problem_bar(ui: &mut Ui, what: &str, fix: &str) -> bool {
+    let mut dismissed = false;
+    Frame::new().fill(color::CHROME).inner_margin(Margin::symmetric(space::M as i8, space::S as i8)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                dismissed = icon_button(ui, icons::CLOSE, "Dismiss", "Dismiss", None).clicked();
+                ui.with_layout(Layout::left_to_right(Align::Min), |ui| problem(ui, what, fix));
+            });
+        });
+    });
+    dismissed
+}
+
+/// A short result over the waveform, centered with its lower edge at `bottom`.
+pub fn toast(ctx: &egui::Context, bottom: egui::Pos2, text: &str) {
+    egui::Area::new(Id::unique("toast"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .fixed_pos(bottom)
+        .interactable(false)
+        .show(ctx, |ui| {
+            Frame::new()
+                .fill(color::BUTTON)
+                .stroke(Stroke::new(1.0, color::EDGE))
+                .corner_radius(corner(metric::RADIUS_POPUP))
+                .inner_margin(Margin::symmetric(space::M as i8, space::S as i8))
+                .show(ui, |ui| ui.add(Label::new(RichText::new(text).color(color::TEXT)).extend()));
+        });
+}
+
 /// A running task: what it does, Cancel, and how far it is. True when Cancel was clicked.
 #[allow(dead_code)] // Find skips and Load release of the redesign (Tasks 8 and 9).
 pub fn progress(ui: &mut Ui, share: f32, text: &str) -> bool {

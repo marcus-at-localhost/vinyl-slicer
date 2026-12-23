@@ -3,6 +3,7 @@
 //! inspector, track table, status bar) and `wave` (waveform workspace), with the shared
 //! components of `crate::ui`.
 
+mod frame;
 mod panels;
 mod repairs;
 #[cfg(test)]
@@ -10,7 +11,7 @@ mod ui_tests;
 mod updates;
 mod wave;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -23,6 +24,7 @@ use crate::export::{self, Format, Slice};
 use crate::faults::{self, Fault};
 use crate::history::History;
 use crate::player::Player;
+use crate::prefs;
 use crate::ui::widgets::Tone;
 
 const PEAK_BLOCK: usize = 256;
@@ -269,6 +271,8 @@ struct ExportStatus {
     error: Option<String>,
     finished: bool,
     folder: PathBuf,
+    /// The extension of the files, for the message at the end.
+    ext: String,
 }
 
 /// A loaded Discogs release and the side of it that this file holds.
@@ -323,7 +327,13 @@ pub struct SlicerApp {
     sidecar: export::SidecarChoice,
     fades: bool,
     export_job: Option<Arc<Mutex<ExportStatus>>>,
-    status: String,
+    /// The latest result, shown for a few seconds.
+    toast: Option<frame::Toast>,
+    /// What went wrong, until it is solved, dismissed or replaced.
+    problem: Option<frame::Problem>,
+    /// Whether the view is saved (never in a fresh window or for `--screenshot`).
+    remember: bool,
+    open_folds: BTreeSet<String>,
     shot: Option<Shot>,
     discogs_ref: String,
     discogs_job: Option<DiscogsSlot>,
@@ -425,6 +435,9 @@ impl SlicerApp {
         crate::ui::theme::apply(&cc.egui_ctx);
 
         let mut app = Self::fresh(screenshot);
+        if app.shot.is_none() {
+            app.restore_window();
+        }
         if let Some(p) = open {
             app.start_loading(p);
         } else if app.shot.is_some() {
@@ -471,7 +484,10 @@ impl SlicerApp {
             sidecar: export::SidecarChoice { cue: true, llc: false, markers: true },
             fades: true,
             export_job: None,
-            status: "Open an audio file or drop it into the window.".into(),
+            toast: None,
+            problem: None,
+            remember: false,
+            open_folds: BTreeSet::new(),
             discogs_ref: String::new(),
             discogs_job: None,
             discogs: None,
@@ -518,6 +534,21 @@ impl SlicerApp {
         }
     }
 
+    /// Takes the view as it was left, and saves it from now on.
+    fn restore_window(&mut self) {
+        let w = prefs::Window::load();
+        self.spectro_mix = w.mix;
+        self.open_folds = w.open_folds;
+        self.remember = true;
+    }
+
+    /// Call when the person has changed something of the view that is remembered.
+    fn save_window(&self) {
+        if self.remember {
+            prefs::Window { mix: self.spectro_mix, open_folds: self.open_folds.clone() }.save();
+        }
+    }
+
     /// The demo state that `--screenshot` captures. For design review,
     /// VINYL_SLICER_SHOT_STATE picks other states (comma separated: empty, loading,
     /// error, none, gap, detection, export, results, focus) and VINYL_SLICER_SHOT_ZOOM
@@ -533,12 +564,11 @@ impl SlicerApp {
         }
         if has("loading") {
             self.loading = Some(("Side A.flac".into(), Arc::new(Mutex::new(None))));
-            self.status = "Loading and analysing Side A.flac …".into();
             return;
         }
         if has("error") {
             let e = "Side A.mp4: no audio track found that can be decoded.".to_string();
-            self.status = format!("Error: {e}");
+            self.open_failed("Side A.mp4", &e);
             self.load_error = Some(e);
             return;
         }
@@ -568,7 +598,7 @@ impl SlicerApp {
             }
         }
         if has("history") {
-            // A moved start flag, taken back: the status bar says so and both
+            // A moved start flag, taken back: a toast says so and both
             // toolbar steps are available.
             let s = self.slices().get(2).map(|r| r.0).unwrap_or(41.3);
             self.set_start(2, Some(s + 0.4));
@@ -649,7 +679,6 @@ impl SlicerApp {
             });
             *out.lock().unwrap() = Some(r);
         });
-        self.status = format!("Loading and analysing {name} …");
         self.load_error = None;
         self.loading = Some((name, slot));
     }
@@ -673,11 +702,18 @@ impl SlicerApp {
             *out.lock().unwrap() = Some(Ok(Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a }));
         });
         self.load_error = None;
-        self.status = "Loading the demo side …".into();
         self.loading = Some(("Demo".into(), slot));
     }
 
+    fn open_failed(&mut self, name: &str, error: &str) {
+        let why = error.strip_prefix(name).and_then(|e| e.strip_prefix(": ")).unwrap_or(error);
+        let mut rest = why.chars();
+        let why: String = rest.next().map(char::to_uppercase).into_iter().flatten().chain(rest).collect();
+        self.report(format!("Can't open {name}"), why);
+    }
+
     fn set_loaded(&mut self, l: Loaded) {
+        self.solved("Can't open");
         let a = Arc::new(l.audio);
         self.player.set_audio(a.samples.clone(), a.channels, a.rate);
         self.view_start = 0.0;
@@ -709,7 +745,7 @@ impl SlicerApp {
         // The file's facts stand on the right of the status bar; this says what was found.
         let tracks = self.cuts.len() + 1;
         let (_, unsure, _) = self.track_counts();
-        self.status = if unsure > 0 { format!("{tracks} tracks found, {unsure} starts to check") } else { format!("{tracks} tracks found") };
+        let mut found = if unsure > 0 { format!("{tracks} tracks, {unsure} to check") } else { format!("{tracks} tracks found") };
         // Track names beside the side ("<name>-tracks.txt"), one per line.
         let names_path = self.audio.as_ref().and_then(|a| a.path.as_deref()).map(export::sidecars).map(|s| s.names);
         if let Some(p) = names_path {
@@ -718,12 +754,16 @@ impl SlicerApp {
                 if !names.is_empty() {
                     let n = names.len().min(self.titles.len());
                     self.titles[..n].clone_from_slice(&names[..n]);
-                    self.status.push_str(&format!(" · {} track names taken from {}", n, p.file_name().unwrap().to_string_lossy()));
+                    found.push_str(&format!(" · {n} names"));
                 }
             }
         }
         // Faults marked earlier for this side ("<name>-faults.txt").
         self.load_faults_beside();
+        if !self.faults.is_empty() {
+            found.push_str(&format!(" · {} faults", self.faults.len()));
+        }
+        self.toast(found);
         // The history belongs to this side: the state as loaded is the first one.
         self.history.reset(self.doc());
     }
@@ -739,29 +779,33 @@ impl SlicerApp {
         }
         let done = self.loading.as_ref().and_then(|(_, slot)| slot.lock().unwrap().take());
         if let Some(r) = done {
-            self.loading = None;
+            let name = self.loading.take().map(|(name, _)| name).unwrap_or_default();
             match r {
                 Ok(l) => self.set_loaded(l),
                 Err(e) => {
-                    self.status = format!("Error: {e}");
+                    self.open_failed(&name, &e);
                     self.load_error = Some(e);
                 }
             }
         }
         let finished = self.export_job.as_ref().map(|j| {
             let j = j.lock().unwrap();
-            (j.finished, j.error.clone(), j.total, j.folder.clone())
+            (j.finished, j.error.clone(), j.total, j.folder.clone(), j.ext.to_ascii_uppercase())
         });
-        if let Some((true, err, total, folder)) = finished {
+        if let Some((true, err, total, folder, ext)) = finished {
             self.export_job = None;
-            let result = match err {
+            let result = match &err {
                 Some(e) => Err(format!("Export stopped: {e}")),
                 None => Ok(format!("{total} tracks saved in {}", folder.display())),
             };
-            self.status = match &result {
-                Ok(m) => m.clone(),
-                Err(e) => format!("Error: {e}"),
-            };
+            match err {
+                Some(e) => self.report("Export stopped", e),
+                None => {
+                    self.solved("Export stopped");
+                    let files = if total == 1 { "file" } else { "files" };
+                    self.toast(format!("Exported, {total} {ext} {files}"));
+                }
+            }
             self.export_result = Some(result);
         }
     }
@@ -1002,7 +1046,7 @@ impl SlicerApp {
         let step = self.history.undo().map(|(d, l)| (d.clone(), l.to_owned()));
         if let Some((d, label)) = step {
             self.restore(&d);
-            self.status = format!("Undone: {label}");
+            self.toast(format!("Undone: {label}"));
         }
     }
 
@@ -1010,7 +1054,7 @@ impl SlicerApp {
         let step = self.history.redo().map(|(d, l)| (d.clone(), l.to_owned()));
         if let Some((d, label)) = step {
             self.restore(&d);
-            self.status = format!("Redone: {label}");
+            self.toast(format!("Redone: {label}"));
         }
     }
 
@@ -1092,10 +1136,11 @@ impl SlicerApp {
             Ok(names) => {
                 let n = names.len().min(self.titles.len());
                 self.titles[..n].clone_from_slice(&names[..n]);
-                self.status = format!("{} track names taken from {}", n, p.display());
+                self.solved("No track names");
+                self.toast(format!("{n} track names read"));
                 self.record("Track names from file");
             }
-            Err(e) => self.status = format!("No track names read: {e}"),
+            Err(e) => self.report("No track names read", e),
         }
     }
 
@@ -1154,10 +1199,13 @@ impl SlicerApp {
             }
             Err(e) => Err(e.to_string()),
         };
-        self.status = match &result {
-            Ok(m) => m.clone(),
-            Err(e) => format!("Error: {e}"),
-        };
+        match &result {
+            Ok(_) => {
+                self.solved("Cut list not saved");
+                self.toast("Cut list saved");
+            }
+            Err(e) => self.report("Cut list not saved", e.clone()),
+        }
         self.cutlist_result = Some(result);
     }
 
@@ -1196,7 +1244,7 @@ impl SlicerApp {
         }
 
         let slices_len = slices.len();
-        let job = Arc::new(Mutex::new(ExportStatus { total: slices_len, folder: folder.clone(), ..Default::default() }));
+        let job = Arc::new(Mutex::new(ExportStatus { total: slices_len, folder: folder.clone(), ext, ..Default::default() }));
         let status = job.clone();
         let fade = if self.fades { 0.01 } else { 0.0 };
         // Marked faults are left out of FLAC / WAV ("Original" cannot cut them out).
@@ -1222,7 +1270,6 @@ impl SlicerApp {
         });
         self.export_job = Some(job);
         self.export_result = None;
-        self.status = format!("Exporting {} tracks …", slices_len);
     }
 
     // ------------------------------------------------------------------ view helpers
@@ -1315,12 +1362,18 @@ impl SlicerApp {
         self.slices().iter().position(|(s, e)| t >= *s && t <= *e)
     }
 
+    /// A time could be read: the problem about one that could not is over.
+    fn solved_time(&mut self) {
+        self.problem.take_if(|p| p.what.ends_with("is not a time"));
+    }
+
     /// Applies a start time typed into the table or the inspector.
     fn type_start(&mut self, i: usize, text: &str) {
         let Some(t) = parse_time_input(text) else {
-            self.status = format!("\"{text}\" is not a time. Use m:ss, h:mm:ss or seconds.");
+            self.report(format!("\"{text}\" is not a time"), "Use m:ss, h:mm:ss or seconds.");
             return;
         };
+        self.solved_time();
         let slices = self.slices();
         if let Some(r) = slices.get(i) {
             let prev_end = if i == 0 { 0.0 } else { slices.get(i - 1).map(|x| x.1).unwrap_or(0.0) };
@@ -1334,9 +1387,10 @@ impl SlicerApp {
     /// Applies an end time typed into the table or the inspector.
     fn type_end(&mut self, i: usize, text: &str) {
         let Some(t) = parse_time_input(text) else {
-            self.status = format!("\"{text}\" is not a time. Use m:ss, h:mm:ss or seconds.");
+            self.report(format!("\"{text}\" is not a time"), "Use m:ss, h:mm:ss or seconds.");
             return;
         };
+        self.solved_time();
         let slices = self.slices();
         if let Some(r) = slices.get(i) {
             let next_start = slices.get(i + 1).map(|x| x.0).unwrap_or(self.duration());
@@ -1472,6 +1526,7 @@ impl SlicerApp {
             .exact_size(48.0)
             .frame(Frame::new().fill(color::CHROME).inner_margin(Margin::symmetric(12, 0)))
             .show(ui, |ui| self.toolbar(ui));
+        self.problem_bar(ui);
         egui::Panel::bottom("status")
             .exact_size(28.0)
             .frame(Frame::new().fill(color::CHROME).inner_margin(Margin::symmetric(12, 0)))
@@ -1492,10 +1547,15 @@ impl SlicerApp {
                     .size_range(140.0..=640.0)
                     .frame(Frame::new().fill(color::CHROME).inner_margin(Margin { left: 12, right: 12, top: 6, bottom: 0 }))
                     .show(ui, |ui| self.track_table(ui));
+            }
+            // What is left is the waveform (or the empty start); the toast floats over it.
+            let lane = ui.available_rect_before_wrap();
+            if self.audio.is_some() {
                 self.wave_area(ui);
             } else {
                 self.empty_state(ui);
             }
+            self.show_toast(&ctx, lane);
         });
         self.drop_overlay(&ctx);
         self.route_links(&ctx);
@@ -1636,13 +1696,13 @@ mod tests {
         app.undo();
         assert_eq!(app.slices()[2].0, before, "the flag is where it was");
         assert!(!app.edited, "nothing is edited any more");
-        assert_eq!(app.status, "Undone: Start flag of track 03 moved");
+        assert_eq!(app.toast.as_ref().unwrap().text, "Undone: Start flag of track 03 moved");
         assert!(!app.history.can_undo() && app.history.can_redo());
         assert_eq!(app.history.redo_label(), Some("Start flag of track 03 moved"));
 
         app.redo();
         assert_eq!(app.slices()[2].0, before + 1.0);
-        assert_eq!(app.status, "Redone: Start flag of track 03 moved");
+        assert_eq!(app.toast.as_ref().unwrap().text, "Redone: Start flag of track 03 moved");
         app.undo();
         app.undo();
         assert!(!app.history.can_undo(), "nothing before the detected state");

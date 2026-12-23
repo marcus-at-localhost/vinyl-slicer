@@ -15,7 +15,6 @@ pub const REDO_STEP: &str = "\u{E08C}"; // arrow-u-up-right
 pub const SETTINGS: &str = "\u{E272}"; // gear-six
 pub const CHEVRON_DOWN: &str = "\u{E136}"; // caret-down
 pub const CHEVRON_RIGHT: &str = "\u{E13A}"; // caret-right
-#[allow(dead_code)] // In the redesign's icon set; a later task of it places it.
 pub const CLOSE: &str = "\u{E4F6}"; // x
 pub const CHECK: &str = "\u{E182}"; // check
 pub const SPLIT: &str = "\u{EAE0}"; // scissors
@@ -36,7 +35,6 @@ pub const ZOOM_OUT: &str = "\u{E30E}"; // magnifying-glass-minus
 pub const ZOOM_IN: &str = "\u{E310}"; // magnifying-glass-plus
 pub const FIT: &str = "\u{E534}"; // arrows-out-line-horizontal
 pub const WARNING: &str = "\u{E4E0}"; // warning
-pub const ERROR: &str = "\u{E4E2}"; // warning-circle
 #[allow(dead_code)] // In the redesign's icon set; a later task of it places it.
 pub const REPEAT: &str = "\u{E3F6}"; // repeat
 #[allow(dead_code)] // In the redesign's icon set; a later task of it places it.
