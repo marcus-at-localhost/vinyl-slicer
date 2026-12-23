@@ -12,7 +12,7 @@ use super::{SlicerApp, fmt_ms};
 use crate::faults::{self, Fault, Kind};
 use crate::ui::icons;
 use crate::ui::theme::{self, alpha, color, metric, space};
-use crate::ui::widgets::{self as w, Kind as Button, Tone};
+use crate::ui::widgets::{self as w, Kind as ButtonKind, Tone};
 
 /// Progress (0..1) of "Find skips" and its result.
 pub(super) type FaultSlot = Arc<Mutex<(f32, Option<Vec<Fault>>)>>;
@@ -350,17 +350,17 @@ impl SlicerApp {
             );
         } else {
             let why = (!has).then_some("Open a side first");
-            if w::button_wide(ui, Button::Secondary, "Find skips", "Look for skips and thumps; takes a few seconds", why).clicked() {
+            if w::button_wide(ui, ButtonKind::Secondary, "Find skips", "Look for skips and thumps; takes a few seconds", why).clicked() {
                 self.start_find_skips();
             }
         }
         ui.horizontal_wrapped(|ui| {
             let why = (!has).then_some("Open a side first");
-            if w::button(ui, Button::Secondary, "Mark at playhead", "Mark half a second here, or Shift+drag the waveform", why).clicked() {
+            if w::button(ui, ButtonKind::Secondary, "Mark at playhead", "Mark half a second here, or Shift+drag the waveform", why).clicked() {
                 let t = self.player.position();
                 self.add_fault(t, t + 0.5);
             }
-            if w::button(ui, Button::Secondary, "Load list…", "Read a fault list or an RX marker list", why).clicked() {
+            if w::button(ui, ButtonKind::Secondary, "Load list…", "Read a fault list or an RX marker list", why).clicked() {
                 self.load_faults_dialog();
             }
         });
@@ -447,7 +447,7 @@ impl SlicerApp {
         ui.add_space(space::S);
         let has_file = self.audio.as_ref().is_some_and(|a| a.path.is_some());
         let why = (!has_file).then_some("The demo side has no file to save next to");
-        if w::button_wide(ui, Button::Secondary, "Save fault list", "Writes <name>-faults.txt beside the side", why).clicked() {
+        if w::button_wide(ui, ButtonKind::Secondary, "Save fault list", "Writes <name>-faults.txt beside the side", why).clicked() {
             self.save_faults();
         }
         if has_file && self.faults != self.faults_saved {
@@ -483,7 +483,7 @@ impl SlicerApp {
                 };
                 if let Some(check) = check {
                     w::note(ui, check);
-                    if w::button(ui, Button::Secondary, "Close-up in the waveform", "Zoom in on the fault in the waveform", None).clicked() {
+                    if w::button(ui, ButtonKind::Secondary, "Close-up in the waveform", "Zoom in on the fault in the waveform", None).clicked() {
                         self.close_up(i);
                     }
                 }
@@ -516,7 +516,7 @@ impl SlicerApp {
                     if (f.len() - n * lag).abs() > 0.0005 {
                         w::problem(ui, &format!("Not whole turns ({lag:.3} s each): the join may jump."), "");
                         let text = format!("Fit to {} turns (about {:.3} s)", n, n * lag);
-                        if w::button(ui, Button::Secondary, &text, "Move the end to where the groove comes round again", None).clicked() {
+                        if w::button(ui, ButtonKind::Secondary, &text, "Move the end to where the groove comes round again", None).clicked() {
                             let fit = self.audio.as_ref().and_then(|a| faults::fit_join(a, f.start, lag, n as usize));
                             let end = fit.unwrap_or(f.start + n * lag);
                             self.set_fault_edge(i, true, end);
@@ -542,16 +542,16 @@ impl SlicerApp {
                 }
                 ui.add_space(space::XS);
                 ui.horizontal_wrapped(|ui| {
-                    if w::button(ui, Button::Secondary, "From 5 s before", "Play as recorded, from 5 s before to 2 s after", None).clicked() {
+                    if w::button(ui, ButtonKind::Secondary, "From 5 s before", "Play as recorded, from 5 s before to 2 s after", None).clicked() {
                         self.listen_before(i);
                     }
                     let looping = self.looping(i);
                     let text = if looping { "Stop loop" } else { "Loop without it" };
-                    if w::button(ui, Button::Secondary, text, "Repeat 4 s around it with this part left out", None).clicked() {
+                    if w::button(ui, ButtonKind::Secondary, text, "Repeat 4 s around it with this part left out", None).clicked() {
                         self.toggle_loop(i);
                     }
                 });
-                if w::button(ui, Button::Secondary, "Remove mark", "Forget this mark (Delete); the audio is untouched", None).clicked() {
+                if w::button(ui, ButtonKind::Secondary, "Remove mark", "Forget this mark (Delete); the audio is untouched", None).clicked() {
                     self.delete_fault(i);
                 }
             });

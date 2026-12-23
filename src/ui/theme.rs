@@ -42,7 +42,7 @@ pub mod color {
     /// Focus ring, selection frame, selected tiles, "changed" dot.
     pub const FOCUS: Color32 = Color32::from_rgb(0x7C, 0xCB, 0xF5);
     /// The accent at 28 %: selected text, the fill of the old progress bars.
-    pub const TINT: Color32 = Color32::from_rgba_unmultiplied_const(0x2A, 0xAB, 0xEE, 71);
+    pub const TINT: Color32 = Color32::from_rgba_unmultiplied_const(ACCENT.r(), ACCENT.g(), ACCENT.b(), 71);
 
     /// Status and meter only, like `WARN` and `BAD`.
     pub const OK: Color32 = Color32::from_rgb(0x5F, 0xBF, 0x8A);

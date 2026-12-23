@@ -91,45 +91,79 @@ mod style_guard {
         s.len()
     }
 
-    /// Whether the method chain after `RichText::new(…)` sets a color.
-    fn colors_the_text(after_new: &str) -> bool {
-        let mut rest = after_new[closing(after_new)..].trim_start();
-        while let Some(call) = rest.strip_prefix('.') {
-            let Some(open) = call.find('(') else { return false };
-            let name = call[..open].trim();
-            if name == "color" {
-                return true;
+    /// The arguments of the call whose bracket opens `s`, split at its top-level commas.
+    fn arguments(s: &str) -> Vec<&str> {
+        let inside = &s[1..closing(s).saturating_sub(1).max(1)];
+        let (mut depth, mut from, mut args) = (0, 0, Vec::new());
+        for (i, c) in inside.char_indices() {
+            match c {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth -= 1,
+                ',' if depth == 0 => {
+                    args.push(inside[from..i].trim());
+                    from = i + 1;
+                }
+                _ => {}
             }
-            if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                return false;
-            }
-            rest = call[open + closing(&call[open..])..].trim_start();
         }
-        false
+        args.push(inside[from..].trim());
+        args
     }
 
-    /// Every styling of its own in `source`, as (line, what).
-    fn findings(source: &str) -> Vec<(usize, &'static str)> {
-        let mut code = code_only(source);
-        // The level colors of the spectrogram are the one exception.
-        if let Some(a) = code.find("fn color(v: f32) -> Color32 {") {
-            let b = code[a..].find("\n    }").map_or(code.len(), |b| a + b);
-            let kept: String = code[a..b].chars().map(|c| if c == '\n' { c } else { ' ' }).collect();
-            code.replace_range(a..b, &kept);
+    /// Blanks the body of `Spectro::color`, found by its braces: the level colors of the
+    /// spectrogram are the one exception. Without a closing brace nothing is blanked.
+    fn without_level_colors(code: &mut String) {
+        let Some(start) = code.find("fn color(v: f32) -> Color32 {") else { return };
+        let mut depth = 0;
+        for (i, c) in code[start..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        let end = start + i;
+                        let kept: String = code[start..end].chars().map(|c| if c == '\n' { c } else { ' ' }).collect();
+                        code.replace_range(start..end, &kept);
+                        return;
+                    }
+                }
+                _ => {}
+            }
         }
-        let number = |rest: &str| rest.trim_start().starts_with(|c: char| c.is_ascii_digit());
+    }
+
+    /// Every styling of its own in `source`, the file `name` under src/, as (line, rule).
+    fn findings(name: &str, source: &str) -> Vec<(usize, &'static str)> {
+        const RULES: &[&str] = &[
+            "Color32::", "from_rgb(", "from_rgba", "from_gray(", "FontId::", "CornerRadius::same(", ".size(", ".color(",
+            ".fill(", ".corner_radius(", "rect_filled", "rect_stroke", "Button::", ".button(", ".small_button(",
+            ".selectable_label(", "visuals_mut", "style_mut",
+        ];
+        let mut code = code_only(source);
+        if name == "app.rs" {
+            without_level_colors(&mut code);
+        }
+        let number = |arg: &str| arg.trim_start().starts_with(|c: char| c.is_ascii_digit());
+        let word = |c: char| c.is_alphanumeric() || c == '_';
         let mut found = Vec::new();
-        for what in ["from_rgb(", "from_rgba", "from_gray(", "FontId::", "CornerRadius::same(", ".size(", "RichText::new(", "Button::new("] {
-            for (at, _) in code.match_indices(what) {
-                let rest = &code[at + what.len()..];
-                let bad = match what {
+        for &rule in RULES {
+            for (at, _) in code.match_indices(rule) {
+                // `PointerButton::` is not `Button::`.
+                if rule.starts_with(word) && code[..at].ends_with(word) {
+                    continue;
+                }
+                let rest = &code[at + rule.len()..];
+                let bad = match rule {
                     "CornerRadius::same(" | ".size(" => number(rest),
-                    "RichText::new(" => colors_the_text(&code[at + what.len() - 1..]),
+                    // Without an argument it reads a color.
+                    ".color(" => !rest.trim_start().starts_with(')'),
+                    // A number fills samples, not a shape.
+                    ".fill(" => !(number(rest) || rest.trim_start().starts_with('-')),
+                    "rect_filled" | "rect_stroke" => rest.starts_with('(') && arguments(rest).get(1).is_some_and(|a| number(a)),
                     _ => true,
                 };
                 if bad {
-                    let what = if what == "RichText::new(" { "RichText::new(…).color(" } else { what };
-                    found.push((code[..at].matches('\n').count() + 1, what));
+                    found.push((code[..at].matches('\n').count() + 1, rule));
                 }
             }
         }
@@ -158,7 +192,7 @@ mod style_guard {
         for file in files {
             let name = file.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
             if !NOT_YET.contains(&name.as_str()) {
-                for (line, what) in findings(&std::fs::read_to_string(&file).unwrap()) {
+                for (line, what) in findings(&name, &std::fs::read_to_string(&file).unwrap()) {
                     bad.push(format!("src/{name}:{line}: {what}"));
                 }
             }
@@ -170,29 +204,61 @@ mod style_guard {
         assert!(bad.is_empty(), "style belongs in src/ui/theme.rs and src/ui/widgets.rs:\n{}", bad.join("\n"));
     }
 
+    /// For each rule one snippet that breaks it and one, close to it, that does not.
     #[test]
-    fn the_guard_finds_each_kind_of_styling() {
-        let source = r##"let a = Color32::from_rgb(1, 2, 3);
+    fn each_rule_has_an_offending_and_an_allowed_snippet() {
+        let cases = [
+            ("Color32::", "let a = Color32::WHITE;", "fn tint(c: Color32) -> Color32 { c }"),
+            ("from_rgb(", "let a = Rgba::from_rgb(1.0, 0.0, 0.0);", "let a = color::CANVAS;"),
+            ("from_rgba", "let a = Rgba::from_rgba_premultiplied(r, g, b, a);", "let a = theme::alpha(color::CANVAS, 0.5);"),
+            ("from_gray(", "let a = Rgba::from_gray(0.5);", "let a = gray(0.5);"),
+            ("FontId::", "let f = FontId::proportional(12.0);", "let f: FontId = theme::small();"),
+            ("CornerRadius::same(", "let r = CornerRadius::same( 4);", "let r = CornerRadius::same(metric::RADIUS);"),
+            (".size(", "Spinner::new().size(16.0)", "let s = galley.size();"),
+            (".color(", "RichText::new(\"x\").font(f)\n.color(color::DIM)", "label(tone.color()); Spectro::color(v)"),
+            (".fill(", "Frame::new().fill(color::CHROME)", "band_energy.fill(0.0);"),
+            (".corner_radius(", "frame.corner_radius(metric::RADIUS)", "let c = theme::corner_radius();"),
+            ("rect_filled", "p.rect_filled(Rect::from_x_y_ranges(a..=b, y), 3.0, color::TEXT);", "p.rect_filled(rect, CornerRadius::ZERO, color::TEXT);"),
+            ("rect_stroke", "p.rect_stroke(\n    r.expand(2.0),\n    4,\n    stroke,\n    StrokeKind::Inside,\n);", "p.rect_stroke(r.expand(2.0), radius, Stroke::new(1.0, color::LINE), kind);"),
+            ("Button::", "ui.add(egui::Button::selectable(on, \"x\"))", "let held = i.pointer.button_down(PointerButton::Primary); ButtonKind::Quiet"),
+            (".button(", "if ui.button(\"Load\").clicked() {}", "w::button(ui, kind, \"Load\", \"\", None)"),
+            (".small_button(", "ui.small_button(\"x\")", "w::icon_button(ui, icons::CLOSE, \"Close\", \"\", None)"),
+            (".selectable_label(", "ui.selectable_label(on, \"x\")", "w::segmented(ui, \"\", &mut on, &options)"),
+            ("visuals_mut", "ui.visuals_mut().override_text_color = None;", "let v = ui.visuals();"),
+            ("style_mut", "ui.style_mut().wrap_mode = None;", "let s = ui.style();"),
+        ];
+        for (rule, offending, allowed) in cases {
+            assert!(findings("app/x.rs", offending).iter().any(|(_, what)| *what == rule), "{rule} missed in {offending}");
+            assert_eq!(findings("app/x.rs", allowed), [], "{rule}");
+        }
+    }
+
+    #[test]
+    fn the_guard_reports_lines_and_skips_comments_and_strings() {
+        let source = r##"// Button::new( in a comment
+/* ui.button("x") */
+let a = ("Color32::WHITE", ')', r#"FontId::"#);
 let b = FontId::proportional(12.0);
-let c = CornerRadius::same(4) ;
-let d = egui::Spinner::new().size( 16.0);
-let e = RichText::new(format!("({})", x))
-    .font(theme::small())
-    .color(color::DIM);
-let f = Button::new("Load");
-// Button::new( in a comment
-let g = ("Button::new(", ')', r#"FontId::"#);
-let h = (CornerRadius::same(metric::RADIUS), galley.size(), Color32::WHITE);
-let i = RichText::new("x").font(f); p.rect_filled(r, 0.0, color::HOVER);
-impl Spectro {
+"##;
+        assert_eq!(findings("app/x.rs", source), [(4, "FontId::")]);
+    }
+
+    #[test]
+    fn only_the_level_colors_in_app_rs_are_exempt() {
+        let source = "impl Spectro {
     fn color(v: f32) -> Color32 {
-        Color32::from_rgb(1, 2, 3)
+        if v > 0.0 {
+            return Color32::from_rgb(1, 2, 3);
+    }
+        Color32::BLACK
     }
 }
-"##;
-        assert_eq!(
-            findings(source),
-            [(1, "from_rgb("), (2, "FontId::"), (3, "CornerRadius::same("), (4, ".size("), (5, "RichText::new(…).color("), (8, "Button::new(")]
-        );
+fn other() { let a = Color32::WHITE; }
+";
+        assert_eq!(findings("app.rs", source), [(9, "Color32::")]);
+        assert_eq!(findings("app/x.rs", source).len(), 4);
+        // Without a closing brace nothing is blanked to the end of the file.
+        let open = "fn color(v: f32) -> Color32 {\nlet a = Color32::WHITE;\n";
+        assert_eq!(findings("app.rs", open), [(2, "Color32::")]);
     }
 }

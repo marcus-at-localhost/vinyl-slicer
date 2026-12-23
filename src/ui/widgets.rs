@@ -37,7 +37,8 @@ fn tooltip(r: Response, tip: &str, why: Option<&str>) -> Response {
             r.on_disabled_hover_text(small(why))
         }
         None if tip.is_empty() => r,
-        None => r.on_hover_text(small(tip)),
+        // Disabled by the surrounding `Ui`, a control still says what it does.
+        None => r.on_hover_text(small(tip)).on_disabled_hover_text(small(tip)),
     }
 }
 
@@ -318,8 +319,8 @@ pub struct SliderSpec {
 pub struct Slid {
     /// The value changed.
     pub changed: bool,
-    /// A drag, key press, typed value or double-click that changed it has ended: the
-    /// moment for one undo step.
+    /// A drag, key press, typed value or double-click has ended with another value than
+    /// it began with: the moment for one undo step.
     pub finished: bool,
 }
 
@@ -355,12 +356,12 @@ impl SliderSpec {
         v.clamp(self.min, self.max)
     }
 
-    /// The value typed as shown: `45` is 0.45 where 0.45 reads `45 %`. None if the text
-    /// is no number.
+    /// The value typed as shown, on a step: `45` is 0.45 where 0.45 reads `45 %`. None if
+    /// the text is no number.
     fn typed(&self, text: &str) -> Option<f64> {
         let shown = number(&(self.show)(self.max)).filter(|v| *v != 0.0 && self.max != 0.0);
         let factor = shown.map_or(1.0, |v| 10f64.powf((v / self.max).abs().log10().round()));
-        Some((number(text)? / factor).clamp(self.min, self.max))
+        Some(self.snap(number(text)? / factor))
     }
 }
 
@@ -376,19 +377,30 @@ fn number(text: &str) -> Option<f64> {
     value.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-/// A gesture on a slider that has not ended yet.
-#[derive(Clone, Copy, Default)]
+/// A gesture on a slider that changed its value and has not ended yet.
+#[derive(Clone, Copy)]
 struct Gesture {
-    /// The value changed since the last `finished`.
-    dirty: bool,
+    /// The value before the gesture.
+    start: f64,
+    /// The value the slider last left; any other one was set from outside.
+    left: f64,
+    /// The last frame the slider was drawn in.
+    frame: u64,
     /// A click on the rail at this time may still become a double-click.
     clicked: Option<f64>,
+}
+
+/// Whether two values are one, also after a caller kept it as `f32`.
+fn same(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-6 * a.abs().max(b.abs()).max(1.0)
 }
 
 /// The text being typed into a slider's value.
 #[derive(Clone)]
 struct Typing {
     text: String,
+    /// The text the field opened with; unchanged, it sets nothing.
+    opened: String,
     /// The field has not asked for the focus yet.
     fresh: bool,
     /// Its text is not selected yet.
@@ -409,7 +421,15 @@ pub fn slider(ui: &mut Ui, spec: &SliderSpec, value: &mut f64, why: Option<&str>
     let rail = Rect::from_min_max(egui::pos2(block.left(), top.bottom()), block.max);
     let travel = rail.x_range().shrink(HANDLE);
 
-    let mut gesture: Gesture = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    let frame = ui.ctx().cumulative_frame_nr();
+    // A gesture is dropped when its value was replaced from outside (Undo, another
+    // side) or the slider was not drawn: its end would belong to something else.
+    let mut gesture = ui
+        .data(|d| d.get_temp::<Option<Gesture>>(id))
+        .flatten()
+        .filter(|g| same(g.left, *value) && frame <= g.frame + 1);
+    // Set by a change in this frame, if no gesture is under way.
+    let begun = Gesture { start: before, left: before, frame, clicked: None };
     // Not through `add_enabled`: the two parts need ids that do not move with the layout.
     let mut part = ui.new_child(UiBuilder::new().id_salt(("slider", spec.label)).max_rect(block));
     if !enabled {
@@ -424,19 +444,27 @@ pub fn slider(ui: &mut Ui, spec: &SliderSpec, value: &mut f64, why: Option<&str>
                 let v = spec.at(f64::from((p.x - travel.min) / travel.span().max(1.0)));
                 if v != *value {
                     *value = v;
-                    gesture.dirty = true;
+                    gesture.get_or_insert(begun);
                 }
             }
             held = r.is_pointer_button_down_on();
         }
         if r.double_clicked() {
-            gesture.dirty |= *value != spec.default;
-            *value = spec.default;
-            gesture.clicked = None;
+            if *value != spec.default {
+                *value = spec.default;
+                gesture.get_or_insert(begun);
+            }
+            if let Some(g) = &mut gesture {
+                g.clicked = None;
+            }
         } else if r.clicked() {
-            gesture.clicked = Some(ui.input(|i| i.time));
+            if let Some(g) = &mut gesture {
+                g.clicked = Some(ui.input(|i| i.time));
+            }
         } else if r.drag_stopped() {
-            gesture.clicked = None;
+            if let Some(g) = &mut gesture {
+                g.clicked = None;
+            }
         }
         if r.has_focus() {
             // The arrows belong to the slider and do not move the focus.
@@ -452,8 +480,7 @@ pub fn slider(ui: &mut Ui, spec: &SliderSpec, value: &mut f64, why: Option<&str>
                 let v = spec.snap(*value + (up as f64 - down as f64) * spec.step);
                 if v != *value {
                     *value = v;
-                    gesture.dirty = true;
-                    gesture.clicked = None;
+                    gesture.get_or_insert(begun).clicked = None;
                 }
             }
             held |= key_held;
@@ -467,6 +494,10 @@ pub fn slider(ui: &mut Ui, spec: &SliderSpec, value: &mut f64, why: Option<&str>
     let value_rect = Rect::from_min_max(egui::pos2(top.right() - value_w, top.top()), top.max);
     let edit_id = id.with("edit");
     let mut value_ring = None;
+    // A press on the rail wins over what was typed.
+    if r.is_pointer_button_down_on() || r.clicked() {
+        ui.data_mut(|d| d.remove::<Typing>(edit_id));
+    }
     let typing = ui.data(|d| d.get_temp::<Typing>(edit_id)).filter(|_| enabled);
     if let Some(mut typing) = typing {
         let mut child = part.new_child(UiBuilder::new().max_rect(value_rect).layout(Layout::left_to_right(Align::Center)));
@@ -488,18 +519,21 @@ pub fn slider(ui: &mut Ui, spec: &SliderSpec, value: &mut f64, why: Option<&str>
             }
             ui.data_mut(|d| d.insert_temp(edit_id, typing));
         } else {
-            if field.lost_focus() && !ui.input(|i| i.key_pressed(Key::Escape)) && typing.text != shown {
+            if field.lost_focus() && !ui.input(|i| i.key_pressed(Key::Escape)) && typing.text != typing.opened {
                 if let Some(v) = spec.typed(&typing.text).filter(|v| *v != *value) {
                     *value = v;
-                    gesture.dirty = true;
-                    gesture.clicked = None;
+                    gesture.get_or_insert(begun).clicked = None;
                 }
             }
             ui.data_mut(|d| d.remove::<Typing>(edit_id));
         }
     } else {
         let v = part.interact(value_rect, id.with("value"), Sense::click());
-        describe(&v, egui::Role::Button, &shown, None);
+        v.widget_info(|| {
+            let mut info = WidgetInfo::labeled(egui::Role::Button, enabled, format!("{}, type a value", spec.label));
+            info.current_text_value = Some(shown.clone());
+            info
+        });
         let (hovered, focused) = look(&v);
         if hovered {
             painter(ui).rect_filled(value_rect, corner(metric::RADIUS), color::HOVER);
@@ -508,7 +542,7 @@ pub fn slider(ui: &mut Ui, spec: &SliderSpec, value: &mut f64, why: Option<&str>
             value_ring = Some(value_rect);
         }
         if v.clicked() {
-            ui.data_mut(|d| d.insert_temp(edit_id, Typing { text: shown.clone(), fresh: true, unselected: true }));
+            ui.data_mut(|d| d.insert_temp(edit_id, Typing { text: shown.clone(), opened: shown.clone(), fresh: true, unselected: true }));
             ui.ctx().request_repaint();
         }
         tooltip(v, "Type a value", why);
@@ -516,20 +550,21 @@ pub fn slider(ui: &mut Ui, spec: &SliderSpec, value: &mut f64, why: Option<&str>
 
     // The end of a gesture: the button or key is up and no double-click can follow.
     let mut finished = false;
-    if gesture.dirty && !held {
-        let wait = gesture.clicked.map_or(0.0, |at| {
+    if let Some(g) = gesture.filter(|_| !held) {
+        let wait = g.clicked.map_or(0.0, |at| {
             let delay = ui.ctx().options(|o| o.input_options.max_double_click_delay);
             let pressed_elsewhere =
                 ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rail.contains(p)));
             if pressed_elsewhere { 0.0 } else { at + delay - ui.input(|i| i.time) }
         });
         if wait <= 0.0 {
-            finished = true;
-            gesture = Gesture::default();
+            finished = !same(*value, g.start);
+            gesture = None;
         } else {
             ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait));
         }
     }
+    let gesture = gesture.map(|g| Gesture { left: *value, frame, ..g });
     ui.data_mut(|d| d.insert_temp(id, gesture));
 
     let shown = (spec.show)(*value);
@@ -962,9 +997,9 @@ mod tests {
     #[test]
     fn a_slider_value_can_be_typed() {
         // What is typed, where the slider starts, what it then holds.
-        for (typed, from, to) in [("1,25", 0.8, 1.25), ("1.25 s", 0.8, 1.25), ("9", 0.8, 5.0), ("abc", 0.8, 0.8)] {
+        for (typed, from, to) in [("1,25", 0.8, 1.25), ("1.23", 0.8, 1.25), ("1.25 s", 0.8, 1.25), ("9", 0.8, 5.0), ("abc", 0.8, 0.8)] {
             let mut w = dial(from);
-            w.get_by_label("0.80 s").click();
+            w.get_by_label("Shortest pause, type a value").click();
             w.run_steps(3);
             w.event(egui::Event::Text(typed.into()));
             w.key_press(Key::Enter);
@@ -977,13 +1012,13 @@ mod tests {
     #[test]
     fn escape_cancels_a_typed_value() {
         let mut w = dial(0.8);
-        w.get_by_label("0.80 s").click();
+        w.get_by_label("Shortest pause, type a value").click();
         w.run_steps(3);
         w.event(egui::Event::Text("2".into()));
         w.key_press(Key::Escape);
         w.run_steps(3);
         assert_eq!((w.state().value, w.state().finished), (0.8, 0));
-        assert!(w.query_by_label("0.80 s").is_some());
+        assert_eq!(w.get_by_label("Shortest pause, type a value").value().as_deref(), Some("0.80 s"));
     }
 
     #[test]
@@ -1001,7 +1036,7 @@ mod tests {
         let mut w = harness(0.3f64, |ui, v| {
             slider(ui, &SHARE, v, None);
         });
-        w.get_by_label("30 %").click();
+        w.get_by_label("Sensitivity, type a value").click();
         w.run_steps(3);
         w.event(egui::Event::Text("45 %".into()));
         w.key_press(Key::Enter);
@@ -1100,6 +1135,119 @@ mod tests {
             w.run_steps(3);
         }
         assert_eq!(*w.state(), (true, true, 1, 1));
+    }
+
+    #[test]
+    fn a_value_changed_from_outside_drops_the_pending_gesture() {
+        let mut w = dial(1.6);
+        w.get_by_label("Shortest pause").click();
+        w.run_steps(2);
+        assert_ne!(w.state().value, 1.6);
+        // An undo, before the double-click delay is over.
+        w.state_mut().value = 1.6;
+        w.run_steps(SETTLE);
+        assert_eq!((w.state().value, w.state().finished), (1.6, 0));
+    }
+
+    #[test]
+    fn a_slider_that_was_not_drawn_forgets_its_gesture() {
+        for drag in [false, true] {
+            let mut w = harness((0.25f64, false, 0u32), |ui, s| {
+                if !s.1 {
+                    s.2 += u32::from(slider(ui, &PAUSE, &mut s.0, None).finished);
+                }
+            });
+            let r = w.get_by_label("Shortest pause").rect();
+            if drag {
+                w.drag_at(r.left_center());
+                w.hover_at(r.center());
+                w.run_steps(2);
+            } else {
+                w.get_by_label("Shortest pause").click();
+                w.run_steps(2);
+            }
+            w.state_mut().1 = true;
+            w.run_steps(SETTLE);
+            w.drop_at(r.center());
+            w.run_steps(SETTLE);
+            w.state_mut().1 = false;
+            w.run_steps(SETTLE);
+            assert_ne!(w.state().0, 0.25);
+            assert_eq!(w.state().2, 0, "drag: {drag}");
+        }
+    }
+
+    #[test]
+    fn a_drag_away_and_back_finishes_nothing() {
+        let mut w = dial(0.25);
+        let r = w.get_by_label("Shortest pause").rect();
+        w.drag_at(r.left_center());
+        w.hover_at(r.center());
+        w.hover_at(r.left_center());
+        w.drop_at(r.left_center());
+        w.run_steps(SETTLE);
+        assert!(w.state().changed >= 2);
+        assert_eq!((w.state().value, w.state().finished), (0.25, 0));
+    }
+
+    #[test]
+    fn a_double_click_at_the_default_finishes_nothing() {
+        let mut w = dial(0.8);
+        w.get_by_label("Shortest pause").click();
+        w.get_by_label("Shortest pause").click();
+        w.run_steps(SETTLE);
+        assert!(w.state().changed >= 1);
+        assert_eq!((w.state().value, w.state().finished), (0.8, 0));
+    }
+
+    #[test]
+    fn a_value_kept_as_f32_still_finishes() {
+        const FINE: SliderSpec = SliderSpec { label: "Fine", min: 0.0, max: 1.0, step: 0.01, scale: Scale::Linear, ..PAUSE };
+        let mut w = harness((0.1f32, 0u32), |ui, s| {
+            let mut v = f64::from(s.0);
+            s.1 += u32::from(slider(ui, &FINE, &mut v, None).finished);
+            s.0 = v as f32;
+        });
+        w.get_by_label("Fine").click();
+        w.run_steps(SETTLE);
+        assert_ne!(w.state().0, 0.1);
+        assert_eq!(w.state().1, 1);
+    }
+
+    #[test]
+    fn an_untouched_field_writes_nothing_back() {
+        let mut w = dial(0.8);
+        w.get_by_label("Shortest pause, type a value").click();
+        w.run_steps(3);
+        w.state_mut().value = 2.0;
+        w.run_steps(2);
+        w.key_press(Key::Enter);
+        w.run_steps(3);
+        assert_eq!((w.state().value, w.state().finished), (2.0, 0));
+    }
+
+    #[test]
+    fn a_press_on_the_rail_wins_over_the_typed_text() {
+        let mut w = dial(0.8);
+        let r = w.get_by_label("Shortest pause").rect();
+        w.get_by_label("Shortest pause, type a value").click();
+        w.run_steps(3);
+        w.event(egui::Event::Text("2".into()));
+        w.run_steps(1);
+        w.drag_at(r.left_center());
+        w.drop_at(r.left_center());
+        w.run_steps(SETTLE);
+        assert_eq!((w.state().value, w.state().finished), (0.25, 1));
+    }
+
+    #[test]
+    fn a_tile_in_a_disabled_ui_keeps_its_tooltip() {
+        let mut w = harness((), |ui, _| {
+            ui.add_enabled_ui(false, |ui| tile(ui, icons::PLAY, "Recorded", "Play as recorded", false));
+        });
+        w.get_by_label("Recorded").hover();
+        w.run_steps(30);
+        assert!(w.query_by_label("Play as recorded").is_some());
     }
 
     #[test]
