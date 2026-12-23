@@ -9,7 +9,7 @@ use eframe::egui::{self, Button, RichText, Ui, Vec2};
 
 use super::SlicerApp;
 use crate::ui::icons;
-use crate::ui::theme::{color, metric, size, space};
+use crate::ui::theme::{self, color, metric, space};
 use crate::ui::widgets::{self as w, Tone};
 use crate::update::{self, Found, NoteLine, Prefs};
 
@@ -114,7 +114,7 @@ impl SlicerApp {
     /// Returns true when it was clicked; then call `show_updates`.
     pub(super) fn update_badge(&self, ui: &mut Ui) -> bool {
         let Some(r) = self.updates.announced() else { return false };
-        let text = RichText::new(icons::label(Tone::Update.icon(), &format!("Version {} available", r.version))).size(size::SMALL).color(Tone::Update.color());
+        let text = RichText::new(icons::label(Tone::Update.icon(), &format!("Version {} available", r.version))).font(theme::small()).color(Tone::Update.color());
         ui.add(Button::new(text).frame_when_inactive(false).min_size(Vec2::new(0.0, 22.0)))
             .on_hover_text("A newer version of Vinyl Slicer is published. Click to see what changed and to download it.")
             .clicked()
@@ -141,7 +141,7 @@ impl SlicerApp {
     pub(super) fn updates_section(&mut self, ui: &mut Ui) {
         let busy = self.updates.job.is_some();
         w::property(ui, "This version", None, |ui| {
-            ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).font(crate::ui::theme::mono()).color(color::TEXT_STRONG));
+            ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).font(theme::body()).color(color::TEXT));
         });
         let r = ui
             .add_enabled_ui(!busy, |ui| w::button_wide(ui, icons::REDO, "Check for updates"))
@@ -285,7 +285,7 @@ pub(super) fn demo_found() -> Found {
 fn notes(ui: &mut Ui, releases: &[update::Release]) {
     egui::Frame::new()
         .fill(color::FIELD)
-        .stroke(egui::Stroke::new(1.0, color::DIVIDER))
+        .stroke(egui::Stroke::new(1.0, color::LINE))
         .corner_radius(egui::CornerRadius::same(metric::RADIUS))
         .inner_margin(egui::Margin::same(space::S as i8))
         .show(ui, |ui| {
@@ -296,7 +296,7 @@ fn notes(ui: &mut Ui, releases: &[update::Release]) {
                     ui.add_space(space::S);
                 }
                 let date = if r.date.is_empty() { String::new() } else { format!("  ·  {}", r.date) };
-                ui.label(RichText::new(format!("v{}{date}", r.version)).strong().color(color::TEXT_STRONG));
+                ui.label(RichText::new(format!("v{}{date}", r.version)).strong().color(color::TEXT));
                 let lines = update::note_lines(&r.notes);
                 if lines.is_empty() {
                     w::hint(ui, "No notes for this version.");
@@ -305,12 +305,12 @@ fn notes(ui: &mut Ui, releases: &[update::Release]) {
                     match l {
                         NoteLine::Heading(h) => {
                             ui.add_space(2.0);
-                            ui.label(RichText::new(h).size(size::SMALL).color(color::TEXT_SECONDARY));
+                            ui.label(RichText::new(h).font(theme::small()).color(color::DIM));
                         }
                         NoteLine::Bullet(b) => {
                             ui.horizontal_top(|ui| {
                                 ui.spacing_mut().item_spacing.x = space::XS;
-                                ui.label(RichText::new("•").color(color::TEXT_SECONDARY));
+                                ui.label(RichText::new("•").color(color::DIM));
                                 ui.add(egui::Label::new(RichText::new(b).color(color::TEXT)).wrap());
                             });
                         }

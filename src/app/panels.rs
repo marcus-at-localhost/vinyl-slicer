@@ -11,7 +11,7 @@ use crate::detect::Settings;
 use crate::discogs;
 use crate::export::Format;
 use crate::ui::icons;
-use crate::ui::theme::{self, color, metric, size, space};
+use crate::ui::theme::{self, color, metric, space};
 use crate::ui::widgets::{self as w, Tone};
 
 const SHORTCUTS: &str = "Waveform\n\
@@ -57,7 +57,7 @@ impl SlicerApp {
                 let (icon, text) = if playing { (icons::PAUSE, "Pause") } else { (icons::PLAY, "Play") };
                 // Fixed width: the controls to the right never move when the label changes.
                 let r = ui
-                    .add(Button::new(icons::label(icon, text)).min_size(Vec2::new(88.0, metric::CONTROL_H)))
+                    .add(Button::new(icons::label(icon, text)).min_size(Vec2::new(88.0, metric::BUTTON_H)))
                     .on_hover_text("Play or pause (Space)");
                 if r.clicked() {
                     self.player.toggle();
@@ -70,7 +70,7 @@ impl SlicerApp {
                     (false, false) => ("–:––.–– / –:––.––".into(), 176.0),
                     (false, true) => ("–:––.––".into(), 96.0),
                 };
-                ui.add_sized(Vec2::new(w, metric::CONTROL_H), Label::new(RichText::new(pos).font(theme::mono()).color(color::TEXT)))
+                ui.add_sized(Vec2::new(w, metric::BUTTON_H), Label::new(RichText::new(pos).font(theme::body()).color(color::TEXT)))
                     .on_hover_text("Playhead / length of the side");
             });
             w::toolbar_divider(ui);
@@ -123,7 +123,7 @@ impl SlicerApp {
                     self.scroll_to_save = true;
                 }
                 let name = if self.show_inspector { "Hide the inspector" } else { "Show the inspector" };
-                let r = ui.add(Button::selectable(self.show_inspector, RichText::new(icons::INSPECTOR).size(16.0)).min_size(Vec2::splat(metric::CONTROL_H)));
+                let r = ui.add(Button::selectable(self.show_inspector, RichText::new(icons::INSPECTOR).font(theme::icon(metric::ICON_BAR))).min_size(Vec2::splat(metric::BUTTON_H)));
                 if r.on_hover_text(name).clicked() {
                     self.show_inspector = !self.show_inspector;
                 }
@@ -145,14 +145,14 @@ impl SlicerApp {
                     ui.add(egui::Spinner::new().size(14.0).color(color::ACCENT));
                 }
                 if let Some(e) = &self.player.error {
-                    ui.add(Label::new(RichText::new(icons::label(icons::ERROR, &format!("Playback: {e}"))).color(color::ERROR).size(size::SMALL)).truncate());
+                    ui.add(Label::new(RichText::new(icons::label(icons::ERROR, &format!("Playback: {e}"))).color(color::BAD).font(theme::small())).truncate());
                 }
-                let text = if error { RichText::new(icons::label(icons::ERROR, &self.status)).color(color::ERROR) } else { RichText::new(&self.status).color(color::TEXT_SECONDARY) };
-                ui.add(Label::new(text.size(size::SMALL)).truncate());
+                let text = if error { RichText::new(icons::label(icons::ERROR, &self.status)).color(color::BAD) } else { RichText::new(&self.status).color(color::DIM) };
+                ui.add(Label::new(text.font(theme::small())).truncate());
             },
             |ui| {
                 if let Some(info) = info {
-                    ui.add(Label::new(RichText::new(info).size(size::SMALL).color(color::TEXT_SECONDARY)).truncate());
+                    ui.add(Label::new(RichText::new(info).font(theme::small()).color(color::DIM)).truncate());
                 }
                 // A newer version, found by the check: left of the file facts.
                 badge = self.update_badge(ui);
@@ -175,15 +175,15 @@ impl SlicerApp {
                 ui.add_space(space::XL);
                 ui.add(egui::Spinner::new().size(32.0).color(color::ACCENT));
                 ui.add_space(space::M);
-                ui.label(RichText::new("Loading and analysing").font(theme::section()).color(color::TEXT_STRONG));
-                ui.label(RichText::new(name).color(color::TEXT_SECONDARY));
+                ui.label(RichText::new("Loading and analysing").font(theme::title()).color(color::TEXT));
+                ui.label(RichText::new(name).color(color::DIM));
                 ui.add_space(space::S);
                 w::hint(ui, "Decoding, the level curve and the spectrogram take a few seconds for a whole side.");
                 return;
             }
-            ui.label(RichText::new(icons::WAVEFORM).size(size::HERO_ICON).color(color::TEXT_SECONDARY));
+            ui.label(RichText::new(icons::WAVEFORM).font(theme::icon(metric::ICON_HERO)).color(color::DIM));
             ui.add_space(space::S);
-            ui.label(RichText::new("Drop a vinyl side here").font(theme::section()).color(color::TEXT_STRONG));
+            ui.label(RichText::new("Drop a vinyl side here").font(theme::title()).color(color::TEXT));
             w::hint(ui, "WAV, FLAC, AIFF, MP3, Opus and more. The pauses between the tracks are found automatically.");
             if let Some(e) = self.load_error.clone() {
                 ui.add_space(space::S);
@@ -210,7 +210,7 @@ impl SlicerApp {
         let rect = ctx.content_rect().shrink(6.0);
         painter.rect_filled(rect, CornerRadius::same(8), theme::alpha(color::CANVAS, 0.75));
         painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(2.0, color::ACCENT), egui::StrokeKind::Inside);
-        painter.text(rect.center(), Align2::CENTER_CENTER, icons::label(icons::OPEN, "Drop to open the side"), theme::section(), color::TEXT_STRONG);
+        painter.text(rect.center(), Align2::CENTER_CENTER, icons::label(icons::OPEN, "Drop to open the side"), theme::title(), color::TEXT);
     }
 
     // ------------------------------------------------------------------ inspector
@@ -228,7 +228,7 @@ impl SlicerApp {
                 let n = self.cuts.len() + 1;
                 let tracks = if n == 1 { "1 track".to_string() } else { format!("{n} tracks") };
                 let t = if unsure > 0 { format!("{tracks} · {unsure} to check") } else { tracks };
-                Some(RichText::new(t).color(if unsure > 0 { color::WARNING } else { color::TEXT_SECONDARY }))
+                Some(RichText::new(t).color(if unsure > 0 { color::WARN } else { color::DIM }))
             } else {
                 None
             };
@@ -303,7 +303,7 @@ impl SlicerApp {
         let (s, e) = slices[i];
         ui.horizontal(|ui| {
             w::section_title(ui, icons::LIST, &format!("Track {:02}", i + 1));
-            ui.label(RichText::new(format!("of {}", slices.len())).color(color::TEXT_SECONDARY));
+            ui.label(RichText::new(format!("of {}", slices.len())).color(color::DIM));
         });
         let (tone, text, tip) = self.track_status(i, s);
         w::status(ui, tone, &format!("Start {text}")).on_hover_text(tip);
@@ -324,15 +324,15 @@ impl SlicerApp {
         }
         let tip = "Type m:ss.cc, h:mm:ss or seconds. Enter applies, Esc cancels.";
         let start = w::property(ui, "Start", Some(tip), |ui| {
-            let (_, v) = w::committed_field(ui, Id::unique(("inspector_start", i)), &fmt_time(s), 104.0, true, true);
+            let (_, v) = w::committed_field(ui, Id::unique(("inspector_start", i)), &fmt_time(s), 104.0, true);
             v
         });
         let end = w::property(ui, "End", Some(tip), |ui| {
-            let (_, v) = w::committed_field(ui, Id::unique(("inspector_end", i)), &fmt_time(e), 104.0, true, true);
+            let (_, v) = w::committed_field(ui, Id::unique(("inspector_end", i)), &fmt_time(e), 104.0, true);
             v
         });
         w::property(ui, "Length", None, |ui| {
-            ui.label(RichText::new(fmt_time(e - s)).font(theme::mono()).color(color::TEXT));
+            ui.label(RichText::new(fmt_time(e - s)).font(theme::body()).color(color::TEXT));
         });
         if let Some(t) = start {
             self.type_start(i, &t);
@@ -385,7 +385,7 @@ impl SlicerApp {
             Some("If you know the track count (e.g. from Discogs), enter it here: exactly that many cuts are then placed at the clearest pauses. 0 = automatic."),
             |ui| {
                 ui.add(DragValue::new(&mut self.settings.track_count).range(0..=60));
-                ui.label(RichText::new(if self.settings.track_count == 0 { "automatic" } else { "fixed" }).color(color::TEXT_SECONDARY));
+                ui.label(RichText::new(if self.settings.track_count == 0 { "automatic" } else { "fixed" }).color(color::DIM));
             },
         );
         w::property(
@@ -472,7 +472,7 @@ impl SlicerApp {
                     .desired_width((ui.available_width() - 76.0).max(60.0)),
             );
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let clicked = ui.add_enabled(!busy, Button::new("Load").min_size(Vec2::new(64.0, metric::CONTROL_H))).clicked();
+            let clicked = ui.add_enabled(!busy, Button::new("Load").min_size(Vec2::new(64.0, metric::BUTTON_H))).clicked();
             load = (clicked || enter) && !busy;
         });
         if load {
@@ -492,7 +492,7 @@ impl SlicerApp {
         let mut set_count = None;
         if let Some(d) = &mut self.discogs {
             ui.add_space(space::XS);
-            ui.add(Label::new(RichText::new(&d.summary).color(color::TEXT_STRONG)).wrap());
+            ui.add(Label::new(RichText::new(&d.summary).color(color::TEXT)).wrap());
             if d.sides.len() > 1 || d.sides.first().is_some_and(|s| !s.0.is_empty()) {
                 w::property(ui, "Side in file", Some("Which side of the release this file holds"), |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -558,7 +558,7 @@ impl SlicerApp {
             Some(tok) => {
                 let mut remove = false;
                 w::property(ui, "API token", Some("Read from the DISCOGS_TOKEN environment variable"), |ui| {
-                    ui.label(RichText::new(icons::label(icons::KEY, &discogs::mask(&tok))).font(theme::mono()).color(color::SUCCESS));
+                    ui.label(RichText::new(icons::label(icons::KEY, &discogs::mask(&tok))).font(theme::body()).color(color::OK));
                     if self.token_in_user_env {
                         remove = w::button(ui, icons::DELETE, "Remove")
                             .on_hover_text(format!("Deletes {} from your Windows user environment.", discogs::TOKEN_ENV))
@@ -587,7 +587,7 @@ impl SlicerApp {
                     );
                     let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let has = !self.token_input.trim().is_empty();
-                    let clicked = ui.add_enabled(has, Button::new("Save").min_size(Vec2::new(64.0, metric::CONTROL_H))).clicked();
+                    let clicked = ui.add_enabled(has, Button::new("Save").min_size(Vec2::new(64.0, metric::BUTTON_H))).clicked();
                     save = (clicked || enter) && has;
                 });
                 if save {
@@ -601,8 +601,8 @@ impl SlicerApp {
                     self.refresh_token();
                 }
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Without a token Discogs answers more slowly.").size(size::SMALL).color(color::TEXT_SECONDARY));
-                    ui.hyperlink_to(RichText::new("Get a token").size(size::SMALL), "https://www.discogs.com/settings/developers");
+                    ui.label(RichText::new("Without a token Discogs answers more slowly.").font(theme::small()).color(color::DIM));
+                    ui.hyperlink_to(RichText::new("Get a token").font(theme::small()), "https://www.discogs.com/settings/developers");
                 });
             }
         }
@@ -677,7 +677,7 @@ impl SlicerApp {
                 w::hint(ui, "No re-encoding: no quality loss and no fades. Cuts snap to the format's frame grid (a few milliseconds for MP3, AAC and Opus).");
                 if self.ffmpeg.is_none() {
                     w::note(ui, Tone::Error, "Needs ffmpeg, which was not found.");
-                    if w::button(ui, icons::FOLDER, "Choose ffmpeg.exe …").clicked() {
+                    if w::button(ui, icons::OPEN, "Choose ffmpeg.exe …").clicked() {
                         if let Some(p) = rfd::FileDialog::new().add_filter("ffmpeg", &["exe"]).pick_file() {
                             crate::ffmpeg::remember(&p);
                             self.ffmpeg = crate::ffmpeg::find();
@@ -709,14 +709,14 @@ impl SlicerApp {
             }
         }
         w::property(ui, "Target folder", None, |ui| {
-            if w::button(ui, icons::FOLDER, "Change …").clicked() {
+            if w::button(ui, icons::OPEN, "Change …").clicked() {
                 if let Some(d) = rfd::FileDialog::new().set_title("Target folder for the tracks").pick_folder() {
                     self.out_dir = Some(d);
                 }
             }
         });
         let folder = self.out_dir.as_ref().map(|d| d.display().to_string()).unwrap_or_else(|| "Chosen when exporting".into());
-        ui.add(Label::new(RichText::new(icons::label(icons::FOLDER_OUT, &folder)).size(size::SMALL).color(color::TEXT_SECONDARY)).truncate())
+        ui.add(Label::new(RichText::new(icons::label(icons::OPEN, &folder)).font(theme::small()).color(color::DIM)).truncate())
             .on_hover_text(folder.clone());
 
         ui.add_space(space::XS);
@@ -750,8 +750,8 @@ impl SlicerApp {
             ui.add(
                 egui::ProgressBar::new(done as f32 / total.max(1) as f32)
                     .desired_height(20.0)
-                    .fill(color::ACCENT)
-                    .text(RichText::new(format!("Exporting {done} of {total}")).color(color::TEXT_STRONG)),
+                    .fill(theme::alpha(color::ACCENT, 0.28))
+                    .text(RichText::new(format!("Exporting {done} of {total}")).color(color::TEXT)),
             );
         }
         match &self.export_result {
@@ -772,13 +772,13 @@ impl SlicerApp {
         let n = self.cuts.len() + 1;
         let (_, unsure, _) = self.track_counts();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Tracks").font(theme::section()).color(color::TEXT_STRONG));
-            ui.label(RichText::new(format!("{n}")).color(color::TEXT_SECONDARY));
+            ui.label(RichText::new("Tracks").font(theme::title()).color(color::TEXT));
+            ui.label(RichText::new(format!("{n}")).color(color::DIM));
             if unsure > 0 {
                 w::status(ui, Tone::Warning, &format!("{unsure} to check"));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add(Button::new(icons::label(icons::INFO, "Shortcuts")).frame_when_inactive(false).min_size(Vec2::new(0.0, metric::CONTROL_H)))
+                ui.add(Button::new(icons::label(icons::INFO, "Shortcuts")).frame_when_inactive(false).min_size(Vec2::new(0.0, metric::BUTTON_H)))
                     .on_hover_text(SHORTCUTS);
                 let r = ui
                     .add_enabled_ui(has_file, |ui| w::button(ui, icons::FILE_TEXT, "Names from file"))
@@ -810,9 +810,9 @@ impl SlicerApp {
                 continue;
             }
             let (x, anchor) = if align == Align::Max { (head.left() + b - 6.0, Align2::RIGHT_CENTER) } else { (head.left() + a + 5.0, Align2::LEFT_CENTER) };
-            p.text(egui::pos2(x, head.center().y), anchor, text, theme::small(), color::TEXT_SECONDARY);
+            p.text(egui::pos2(x, head.center().y), anchor, text, theme::small(), color::DIM);
         }
-        p.line_segment([head.left_bottom(), head.right_bottom()], Stroke::new(1.0, color::DIVIDER));
+        p.line_segment([head.left_bottom(), head.right_bottom()], Stroke::new(1.0, color::LINE));
 
         let slices = self.slices();
         let mut select: Option<usize> = None;
@@ -839,12 +839,12 @@ impl SlicerApp {
                 }
                 let p = ui.painter().clone();
                 if selected {
-                    p.rect_filled(row, CornerRadius::ZERO, color::SELECTED);
+                    p.rect_filled(row, CornerRadius::ZERO, color::HOVER);
                     p.rect_filled(Rect::from_min_size(row.min, Vec2::new(3.0, row.height())), CornerRadius::ZERO, color::ACCENT);
                 } else if hovered {
-                    p.rect_filled(row, CornerRadius::ZERO, theme::alpha(color::RAISED, 0.6));
+                    p.rect_filled(row, CornerRadius::ZERO, theme::alpha(color::BUTTON, 0.6));
                 }
-                p.line_segment([row.left_bottom(), row.right_bottom()], Stroke::new(1.0, color::DIVIDER));
+                p.line_segment([row.left_bottom(), row.right_bottom()], Stroke::new(1.0, color::LINE));
                 if resp.clicked() {
                     select = Some(i);
                 }
@@ -852,9 +852,11 @@ impl SlicerApp {
                     zoom = Some((s, e));
                 }
                 let cell = |r: (f32, f32)| Rect::from_x_y_ranges(row.left() + r.0..=row.left() + r.1, row.top() + 2.0..=row.bottom() - 2.0);
-                let num_col = if selected { color::TEXT_STRONG } else { color::TEXT_SECONDARY };
+                // `DIM` is too faint on the selected row's fill.
+                let quiet = if selected { color::LABEL } else { color::DIM };
+                let num_col = if selected { color::TEXT } else { color::DIM };
                 let num_rect = cell(cols.num);
-                p.text(egui::pos2(num_rect.right() - 6.0, row.center().y), Align2::RIGHT_CENTER, format!("{:02}", i + 1), theme::mono(), num_col);
+                p.text(egui::pos2(num_rect.right() - 6.0, row.center().y), Align2::RIGHT_CENTER, format!("{:02}", i + 1), theme::body(), num_col);
 
                 let framed = selected || hovered;
                 let mut child = ui.new_child(UiBuilder::new().id_salt(("row", i)).max_rect(cell(cols.title)).layout(Layout::left_to_right(Align::Center)));
@@ -875,7 +877,7 @@ impl SlicerApp {
                     let mut child = ui.new_child(UiBuilder::new().id_salt(("time", i, is_end)).max_rect(cell(col)).layout(Layout::left_to_right(Align::Center)));
                     let t = if is_end { e } else { s };
                     let id = Id::unique(("table_time", i, is_end));
-                    let (r, v) = w::committed_field(&mut child, id, &fmt_time(t), col.1 - col.0, true, framed);
+                    let (r, v) = w::committed_field(&mut child, id, &fmt_time(t), col.1 - col.0, framed);
                     let r = r.on_hover_text(if is_end { "End: type m:ss.cc, Enter applies, Esc cancels" } else { "Start: type m:ss.cc, Enter applies, Esc cancels" });
                     if r.gained_focus() {
                         select = Some(i);
@@ -890,7 +892,7 @@ impl SlicerApp {
                 }
                 if cols.length.1 > cols.length.0 {
                     let r = cell(cols.length);
-                    p.text(egui::pos2(r.left() + 5.0, row.center().y), Align2::LEFT_CENTER, fmt_time(e - s), theme::mono(), color::TEXT_SECONDARY);
+                    p.text(egui::pos2(r.left() + 5.0, row.center().y), Align2::LEFT_CENTER, fmt_time(e - s), theme::body(), quiet);
                 }
 
                 let (tone, text, tip) = &statuses[i];
@@ -906,7 +908,7 @@ impl SlicerApp {
                     text.clone()
                 };
                 let r = child
-                    .add(Label::new(RichText::new(icons::label(tone.icon(), &shown)).color(tone.color())).truncate().sense(Sense::click()))
+                    .add(Label::new(RichText::new(icons::label(tone.icon(), &shown)).color(if *tone == Tone::Neutral { quiet } else { tone.color() })).truncate().sense(Sense::click()))
                     .on_hover_text(format!("{tip}\nClick: show the transition in the waveform."));
                 if r.clicked() {
                     select = Some(i);

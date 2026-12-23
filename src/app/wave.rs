@@ -57,12 +57,12 @@ impl SlicerApp {
             .into_iter()
             .find(|s| s * px_per_s >= 90.0)
             .unwrap_or(1200.0);
-        painter.rect_filled(lane, CornerRadius::same(4), color::LANE);
+        painter.rect_filled(lane, CornerRadius::same(4), color::CANVAS);
         let mut t = (t0 / step).ceil() * step;
         while t <= t1 {
             let x = x_of(t);
-            painter.line_segment([Pos2::new(x, ruler.bottom() - 5.0), Pos2::new(x, ruler.bottom())], Stroke::new(1.0, color::BORDER_HOVER));
-            painter.text(Pos2::new(x + 4.0, ruler.center().y - 2.0), Align2::LEFT_CENTER, fmt_time_short(t, step), theme::mono_small(), color::TEXT_SECONDARY);
+            painter.line_segment([Pos2::new(x, ruler.bottom() - 5.0), Pos2::new(x, ruler.bottom())], Stroke::new(1.0, color::EDGE));
+            painter.text(Pos2::new(x + 4.0, ruler.center().y - 2.0), Align2::LEFT_CENTER, fmt_time_short(t, step), theme::small(), color::DIM);
             painter.line_segment([Pos2::new(x, lane.top()), Pos2::new(x, lane.bottom())], Stroke::new(1.0, alpha(color::TEXT, 0.035)));
             t += step;
         }
@@ -341,7 +341,7 @@ impl SlicerApp {
                 Handle::Start(i) => (i, true),
                 Handle::End(i) => (i, false),
             };
-            let col = if start { color::TRACK_START } else { color::TRACK_END };
+            let col = color::LABEL;
             let selected = sel == Some(i);
             let hot = hover == Some(h) || matches!(self.drag, Some(Drag::Handle(d)) if d == h);
             let line_w = if selected || hot { 2.0 } else { 1.0 };
@@ -362,9 +362,9 @@ impl SlicerApp {
             }
             let selected = sel == Some(i);
             let chip = Rect::from_min_size(Pos2::new(lx + 3.0, labels.center().y - 9.0), Vec2::new(26.0, 18.0));
-            let (fill, text_col) = if selected { (color::ACCENT, color::ON_ACCENT) } else { (color::RAISED, color::TEXT) };
+            let (fill, text_col) = if selected { (color::ACCENT, color::CANVAS) } else { (color::BUTTON, color::TEXT) };
             painter.rect_filled(chip, CornerRadius::same(3), fill);
-            painter.text(chip.center(), Align2::CENTER_CENTER, format!("{:02}", i + 1), theme::mono_small(), text_col);
+            painter.text(chip.center(), Align2::CENTER_CENTER, format!("{:02}", i + 1), theme::small(), text_col);
             let (tone, _, _) = self.track_status(i, *s);
             let mut x = chip.right() + 6.0;
             if matches!(tone, Tone::Warning | Tone::Manual) && rx - x > 16.0 {
@@ -374,7 +374,7 @@ impl SlicerApp {
             let room = rx - x - 6.0;
             if room > 24.0 {
                 let title = self.titles.get(i).cloned().unwrap_or_default();
-                let col = if selected { color::TEXT_STRONG } else { color::TEXT_SECONDARY };
+                let col = if selected { color::TEXT } else { color::DIM };
                 let mut job = egui::text::LayoutJob::simple_singleline(title, theme::small(), col);
                 job.wrap = egui::text::TextWrapping::truncate_at_width(room);
                 let g = ui.painter().layout_job(job);
@@ -385,24 +385,24 @@ impl SlicerApp {
         // Playhead.
         let x = x_of(self.player.position());
         if in_view(x) {
-            painter.line_segment([Pos2::new(x, flags.top()), Pos2::new(x, lane.bottom())], Stroke::new(1.5, color::PLAYHEAD));
+            painter.line_segment([Pos2::new(x, flags.top()), Pos2::new(x, lane.bottom())], Stroke::new(1.5, color::TEXT));
             let y = ruler.bottom();
             painter.add(Shape::convex_polygon(
                 vec![Pos2::new(x - 5.0, y - 7.0), Pos2::new(x + 5.0, y - 7.0), Pos2::new(x, y)],
-                color::PLAYHEAD,
+                color::TEXT,
                 Stroke::NONE,
             ));
         }
         // Time under the pointer.
         if let Some(p) = resp.hover_pos().filter(|p| lane.contains(*p)) {
             let text = fmt_time(t_of(p.x));
-            let g = ui.painter().layout_no_wrap(text, theme::mono_small(), color::TEXT_STRONG);
+            let g = ui.painter().layout_no_wrap(text, theme::small(), color::TEXT);
             let r = Rect::from_min_size(Pos2::new(p.x + 8.0, lane.top() + 6.0), g.size() + Vec2::new(10.0, 4.0));
             painter.rect_filled(r, CornerRadius::same(3), alpha(color::CANVAS, 0.85));
-            painter.galley(r.min + Vec2::new(5.0, 2.0), g, color::TEXT_STRONG);
+            painter.galley(r.min + Vec2::new(5.0, 2.0), g, color::TEXT);
         }
         if self.show_level {
-            painter.text(Pos2::new(lane.right() - 8.0, lane.bottom() - 6.0), Align2::RIGHT_BOTTOM, "Level (click-proof)", theme::small(), color::TEXT_SECONDARY);
+            painter.text(Pos2::new(lane.right() - 8.0, lane.bottom() - 6.0), Align2::RIGHT_BOTTOM, "Level (click-proof)", theme::small(), color::DIM);
         }
     }
 
@@ -418,9 +418,9 @@ impl SlicerApp {
             let r = Rect::from_x_y_ranges(xa..=xb.max(xa + 2.0), lane.y_range());
             let sel = self.selected_fault == Some(i);
             let fill = match (f.remove, sel) {
-                (true, true) => alpha(color::FAULT, 0.30),
-                (true, false) => alpha(color::FAULT, 0.20),
-                (false, _) => alpha(color::FAULT, 0.07),
+                (true, true) => alpha(color::TEXT, 0.30),
+                (true, false) => alpha(color::TEXT, 0.20),
+                (false, _) => alpha(color::TEXT, 0.07),
             };
             let p = ui.painter_at(r);
             p.rect_filled(r, 0.0, fill);
@@ -429,7 +429,7 @@ impl SlicerApp {
                 let h = r.height();
                 let mut x = r.left() - h;
                 while x < r.right() {
-                    p.line_segment([Pos2::new(x, r.bottom()), Pos2::new(x + h, r.top())], Stroke::new(1.0, alpha(color::FAULT, 0.35)));
+                    p.line_segment([Pos2::new(x, r.bottom()), Pos2::new(x + h, r.top())], Stroke::new(1.0, alpha(color::TEXT, 0.35)));
                     x += 10.0;
                 }
             }
@@ -445,7 +445,7 @@ impl SlicerApp {
                     if (lane.left()..=lane.right()).contains(&x) {
                         let mut y = lane.top();
                         while y < lane.bottom() {
-                            lp.line_segment([Pos2::new(x, y), Pos2::new(x, (y + 5.0).min(lane.bottom()))], Stroke::new(1.0, alpha(color::TEXT_STRONG, 0.55)));
+                            lp.line_segment([Pos2::new(x, y), Pos2::new(x, (y + 5.0).min(lane.bottom()))], Stroke::new(1.0, alpha(color::TEXT, 0.55)));
                             y += 9.0;
                         }
                     }
@@ -458,7 +458,7 @@ impl SlicerApp {
                         };
                         let cx = (px + x) / 2.0;
                         if (lane.left() + 20.0..=lane.right() - 20.0).contains(&cx) && x - px > 50.0 {
-                            lp.text(Pos2::new(cx, lane.top() + 6.0), Align2::CENTER_TOP, label, theme::small(), color::TEXT_STRONG);
+                            lp.text(Pos2::new(cx, lane.top() + 6.0), Align2::CENTER_TOP, label, theme::small(), color::TEXT);
                         }
                     }
                     prev_x = Some(x);
@@ -466,8 +466,8 @@ impl SlicerApp {
             }
             if r.width() > 30.0 {
                 let chip = Rect::from_min_size(Pos2::new(r.left() + 4.0, r.bottom() - 22.0), Vec2::new(26.0, 18.0));
-                p.rect_filled(chip, CornerRadius::same(3), if sel { color::FAULT } else { color::RAISED });
-                p.text(chip.center(), Align2::CENTER_CENTER, format!("{:02}", i + 1), theme::mono_small(), if sel { color::CANVAS } else { color::FAULT });
+                p.rect_filled(chip, CornerRadius::same(3), if sel { color::TEXT } else { color::BUTTON });
+                p.text(chip.center(), Align2::CENTER_CENTER, format!("{:02}", i + 1), theme::small(), if sel { color::CANVAS } else { color::TEXT });
             }
         }
     }
@@ -486,7 +486,7 @@ impl SlicerApp {
                     continue;
                 }
                 let hot = hover == Some((i, end)) || matches!(self.drag, Some(Drag::Bracket { i: d, end: e }) if d == i && e == end);
-                let col = if f.remove || sel || hot { color::FAULT } else { alpha(color::FAULT, 0.7) };
+                let col = if f.remove || sel || hot { color::TEXT } else { alpha(color::TEXT, 0.7) };
                 let width = if hot || sel { 2.5 } else { 1.5 };
                 let dir = if end { -1.0 } else { 1.0 };
                 let (top, bottom) = (lane.top() + 1.0, lane.bottom() - 1.0);
@@ -496,7 +496,7 @@ impl SlicerApp {
                 painter.line_segment([Pos2::new(x, top), Pos2::new(x + dir * serif, top)], stroke);
                 painter.line_segment([Pos2::new(x, bottom), Pos2::new(x + dir * serif, bottom)], stroke);
                 if hot || sel {
-                    let g = painter.layout_no_wrap(fmt_ms(t), theme::mono_small(), color::CANVAS);
+                    let g = painter.layout_no_wrap(fmt_ms(t), theme::small(), color::CANVAS);
                     let w = g.size().x + 10.0;
                     // Inside the region; on a fault narrower than the tag, the end's time
                     // goes outside, right of its bracket, so it never covers the start's.
@@ -511,17 +511,17 @@ impl SlicerApp {
         }
         // The time tags last, so no bracket line runs through them.
         for (tag, g) in tags {
-            painter.rect_filled(tag, CornerRadius::same(3), color::FAULT);
+            painter.rect_filled(tag, CornerRadius::same(3), color::TEXT);
             painter.galley(tag.min + Vec2::new(5.0, 2.0), g, color::CANVAS);
         }
         if let Some(Drag::NewFault { anchor, to }) = self.drag {
             let (a, b) = (x_of(anchor.min(to)), x_of(anchor.max(to)));
             let r = Rect::from_x_y_ranges(a.max(lane.left())..=b.min(lane.right()).max(a + 1.0), lane.y_range());
-            painter.rect_filled(r, 0.0, alpha(color::FAULT, 0.25));
-            painter.rect_stroke(r, 0.0, Stroke::new(1.5, color::FAULT), StrokeKind::Inside);
-            let g = painter.layout_no_wrap(format!("{:.3} s", (to - anchor).abs()), theme::mono_small(), color::CANVAS);
+            painter.rect_filled(r, 0.0, alpha(color::TEXT, 0.25));
+            painter.rect_stroke(r, 0.0, Stroke::new(1.5, color::TEXT), StrokeKind::Inside);
+            let g = painter.layout_no_wrap(format!("{:.3} s", (to - anchor).abs()), theme::small(), color::CANVAS);
             let tag = Rect::from_min_size(Pos2::new(r.left() + 2.0, lane.top() + 4.0), g.size() + Vec2::new(10.0, 4.0));
-            painter.rect_filled(tag, CornerRadius::same(3), color::FAULT);
+            painter.rect_filled(tag, CornerRadius::same(3), color::TEXT);
             painter.galley(tag.min + Vec2::new(5.0, 2.0), g, color::CANVAS);
         }
     }
@@ -601,7 +601,7 @@ impl SlicerApp {
 
     fn overview_ui(&mut self, ui: &mut Ui, rect: Rect, dur: f64) {
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, CornerRadius::same(4), color::LANE);
+        painter.rect_filled(rect, CornerRadius::same(4), color::CANVAS);
         let Some(peaks) = &self.peaks else { return };
         let n = peaks.data.len();
         let cols = rect.width().max(1.0) as usize;
@@ -623,21 +623,21 @@ impl SlicerApp {
                 hi = hi.max(p[1]);
             }
             let x = rect.left() + px as f32 + 0.5;
-            painter.line_segment([Pos2::new(x, mid - hi * h), Pos2::new(x, mid - lo * h)], Stroke::new(1.0, color::WAVE_DIM));
+            painter.line_segment([Pos2::new(x, mid - hi * h), Pos2::new(x, mid - lo * h)], Stroke::new(1.0, color::LABEL));
         }
         for f in &self.faults {
             let (a, b) = (x_of(f.start), x_of(f.end).max(x_of(f.start) + 2.0));
-            painter.rect_filled(Rect::from_x_y_ranges(a..=b, rect.bottom() - 10.0..=rect.bottom() - 1.0), 0.0, color::FAULT);
+            painter.rect_filled(Rect::from_x_y_ranges(a..=b, rect.bottom() - 10.0..=rect.bottom() - 1.0), 0.0, color::TEXT);
         }
         for (s, _) in self.slices() {
             let x = x_of(s);
-            painter.line_segment([Pos2::new(x, rect.top() + 2.0), Pos2::new(x, rect.bottom() - 2.0)], Stroke::new(1.0, alpha(color::TRACK_START, 0.8)));
+            painter.line_segment([Pos2::new(x, rect.top() + 2.0), Pos2::new(x, rect.bottom() - 2.0)], Stroke::new(1.0, alpha(color::LABEL, 0.8)));
         }
         let view = Rect::from_x_y_ranges(x_of(self.view_start)..=x_of(self.view_start + self.view_len).max(x_of(self.view_start) + 3.0), rect.y_range());
         painter.rect_filled(view, CornerRadius::same(3), alpha(color::TEXT, 0.06));
         painter.rect_stroke(view, CornerRadius::same(3), Stroke::new(1.0, color::ACCENT), StrokeKind::Inside);
         let px = x_of(self.player.position());
-        painter.line_segment([Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())], Stroke::new(1.0, color::PLAYHEAD));
+        painter.line_segment([Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())], Stroke::new(1.0, color::TEXT));
         let resp = ui.interact(rect, ui.scope_id().with("overview"), Sense::click_and_drag()).on_hover_text("Click or drag to move the view");
         if resp.clicked() || resp.dragged() {
             if let Some(p) = resp.interact_pointer_pos() {
@@ -652,14 +652,14 @@ impl SlicerApp {
         let (Some(a), Some(peaks)) = (&self.audio, &self.peaks) else { return };
         // A knock can exceed full scale; it is cut at the edge of the lane.
         let painter = &painter.with_clip_rect(rect);
-        let wave_col = alpha(color::WAVE, opacity);
+        let wave_col = alpha(color::LABEL, opacity);
         let rate = a.rate as f64;
         let ch = a.channels;
         let frames = a.frames();
         let mid = rect.center().y;
         let h = rect.height() / 2.0 - 6.0;
         let cols = rect.width().max(1.0) as usize;
-        painter.line_segment([Pos2::new(rect.left(), mid), Pos2::new(rect.right(), mid)], Stroke::new(1.0, color::DIVIDER));
+        painter.line_segment([Pos2::new(rect.left(), mid), Pos2::new(rect.right(), mid)], Stroke::new(1.0, color::LINE));
         let mut prev: Option<Pos2> = None;
         let per_px = (t1 - t0) * rate / cols as f64;
         for px in 0..cols {
@@ -714,13 +714,13 @@ impl SlicerApp {
             let v = an.db[ia..ib].iter().copied().fold(f32::MIN, f32::max);
             pts.push(Pos2::new(rect.left() + px as f32 + 0.5, y_of(v)));
         }
-        painter.add(Shape::line(pts, Stroke::new(1.5, color::LEVEL_CURVE)));
+        painter.add(Shape::line(pts, Stroke::new(1.5, color::TEXT)));
         let yf = y_of(an.floor_db);
-        painter.extend(Shape::dashed_line(&[Pos2::new(rect.left(), yf), Pos2::new(rect.right(), yf)], Stroke::new(1.0, color::TEXT_SECONDARY), 4.0, 4.0));
-        painter.text(Pos2::new(rect.left() + 70.0, yf - 2.0), Align2::LEFT_BOTTOM, format!("Groove noise {:.0} dB", an.floor_db), theme::small(), color::TEXT_SECONDARY);
+        painter.extend(Shape::dashed_line(&[Pos2::new(rect.left(), yf), Pos2::new(rect.right(), yf)], Stroke::new(1.0, color::DIM), 4.0, 4.0));
+        painter.text(Pos2::new(rect.left() + 70.0, yf - 2.0), Align2::LEFT_BOTTOM, format!("Groove noise {:.0} dB", an.floor_db), theme::small(), color::DIM);
         let yt = y_of(self.threshold_db);
-        painter.line_segment([Pos2::new(rect.left(), yt), Pos2::new(rect.right(), yt)], Stroke::new(1.5, color::THRESHOLD));
-        painter.text(Pos2::new(rect.left() + 70.0, yt - 2.0), Align2::LEFT_BOTTOM, format!("Threshold {:.0} dB", self.threshold_db), theme::small(), color::THRESHOLD);
+        painter.line_segment([Pos2::new(rect.left(), yt), Pos2::new(rect.right(), yt)], Stroke::new(1.5, color::TEXT));
+        painter.text(Pos2::new(rect.left() + 70.0, yt - 2.0), Align2::LEFT_BOTTOM, format!("Threshold {:.0} dB", self.threshold_db), theme::small(), color::TEXT);
     }
 }
 
@@ -730,7 +730,7 @@ impl SlicerApp {
 fn pennant(painter: &egui::Painter, x: f32, strip: Rect, start: bool, col: Color32, text: Option<String>, hot: bool) {
     let (y0, y1) = (strip.top() + 3.0, strip.bottom() - 3.0);
     let ym = (y0 + y1) / 2.0;
-    let galley = text.map(|t| painter.layout_no_wrap(t, theme::mono_small(), color::CANVAS));
+    let galley = text.map(|t| painter.layout_no_wrap(t, theme::small(), color::CANVAS));
     let body = galley.as_ref().map(|g| g.size().x + 12.0).unwrap_or(9.0);
     let tip = 5.0;
     let pts = if start {
@@ -738,7 +738,7 @@ fn pennant(painter: &egui::Painter, x: f32, strip: Rect, start: bool, col: Color
     } else {
         vec![Pos2::new(x - body - tip, ym), Pos2::new(x - body, y0), Pos2::new(x, y0), Pos2::new(x, y1), Pos2::new(x - body, y1)]
     };
-    let stroke = if hot { Stroke::new(1.5, color::TEXT_STRONG) } else { Stroke::NONE };
+    let stroke = if hot { Stroke::new(1.5, color::TEXT) } else { Stroke::NONE };
     painter.add(Shape::convex_polygon(pts, col, stroke));
     if let Some(g) = galley {
         let left = if start { x + 6.0 } else { x - body + 6.0 };

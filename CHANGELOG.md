@@ -13,6 +13,8 @@ not for developers.
 
 ### Changed
 
+- A new look: neutral dark grays with a sky blue accent, the Inter font with
+  digits of equal width, and new icons.
 - Messages that were still German are now English: a file that cannot be opened,
   read or decoded, an unsupported or empty file, a failed FLAC export, an
   unreadable time in a marker list, missing sound output, the name of the demo

@@ -333,7 +333,7 @@ impl SlicerApp {
             return Some(RichText::new("none marked"));
         }
         let out = self.faults.iter().filter(|f| f.remove).count();
-        Some(RichText::new(format!("{n} marked · {out} left out")).color(color::FAULT))
+        Some(RichText::new(format!("{n} marked · {out} left out")).color(color::TEXT))
     }
 
     pub(super) fn faults_section(&mut self, ui: &mut Ui) {
@@ -348,8 +348,8 @@ impl SlicerApp {
             ui.add(
                 egui::ProgressBar::new(p)
                     .desired_height(20.0)
-                    .fill(color::ACCENT)
-                    .text(RichText::new(format!("Looking for skips … {:.0} %", p * 100.0)).color(color::TEXT_STRONG)),
+                    .fill(alpha(color::ACCENT, 0.28))
+                    .text(RichText::new(format!("Looking for skips … {:.0} %", p * 100.0)).color(color::TEXT)),
             );
         } else {
             let r = ui
@@ -372,7 +372,7 @@ impl SlicerApp {
                 self.add_fault(t, t + 0.5);
             }
             let r = ui
-                .add_enabled_ui(has, |ui| w::button(ui, icons::FOLDER, "Load list …"))
+                .add_enabled_ui(has, |ui| w::button(ui, icons::OPEN, "Load list …"))
                 .inner
                 .on_hover_text("Reads a fault list (or any iZotope RX marker list: its regions become faults)")
                 .on_disabled_hover_text("Open a side first");
@@ -402,20 +402,21 @@ impl SlicerApp {
         for (i, f) in self.faults.iter().enumerate() {
             let selected = self.selected_fault == Some(i);
             let width = ui.available_width();
-            let (row, resp) = ui.allocate_exact_size(Vec2::new(width, metric::CONTROL_H + 4.0), Sense::click());
+            let (row, resp) = ui.allocate_exact_size(Vec2::new(width, metric::BUTTON_L), Sense::click());
             let p = ui.painter().clone();
             if selected {
-                p.rect_filled(row, CornerRadius::same(metric::RADIUS), color::SELECTED);
-                p.rect_filled(egui::Rect::from_min_size(row.min, Vec2::new(3.0, row.height())), CornerRadius::ZERO, color::FAULT);
+                p.rect_filled(row, CornerRadius::same(metric::RADIUS), color::HOVER);
+                p.rect_filled(egui::Rect::from_min_size(row.min, Vec2::new(3.0, row.height())), CornerRadius::ZERO, color::TEXT);
             } else if resp.hovered() {
-                p.rect_filled(row, CornerRadius::same(metric::RADIUS), color::RAISED);
+                p.rect_filled(row, CornerRadius::same(metric::RADIUS), color::BUTTON);
             }
             let y = row.center().y;
-            let strong = if selected { color::TEXT_STRONG } else { color::TEXT };
-            p.text(egui::pos2(row.left() + 8.0, y), Align2::LEFT_CENTER, format!("{:02}", i + 1), theme::mono(), color::TEXT_SECONDARY);
-            p.text(egui::pos2(row.left() + 34.0, y), Align2::LEFT_CENTER, fmt_ms(f.start), theme::mono(), strong);
-            // Left out (scissors, fault colour) or only marked (secondary).
-            let (icon, col) = if f.remove { (icons::SPLIT, color::FAULT) } else { (icons::VIEW, color::TEXT_SECONDARY) };
+            // `DIM` is too faint on the selected row's fill.
+            let quiet = if selected { color::LABEL } else { color::DIM };
+            p.text(egui::pos2(row.left() + 8.0, y), Align2::LEFT_CENTER, format!("{:02}", i + 1), theme::body(), quiet);
+            p.text(egui::pos2(row.left() + 34.0, y), Align2::LEFT_CENTER, fmt_ms(f.start), theme::body(), color::TEXT);
+            // Left out (scissors, full strength) or only marked (quiet).
+            let (icon, col) = if f.remove { (icons::SPLIT, color::TEXT) } else { (icons::VIEW, quiet) };
             p.text(egui::pos2(row.left() + 108.0, y), Align2::LEFT_CENTER, format!("{icon} {:.2} s", f.len()), theme::small(), col);
             let tip = format!(
                 "{} · {} – {}\n{}\nClick: select, show in the waveform and put the playhead {LEAD_IN:.0} s before it.",
@@ -479,12 +480,12 @@ impl SlicerApp {
         ui.add_space(space::S);
         egui::Frame::new()
             .fill(color::FIELD)
-            .stroke(Stroke::new(1.0, alpha(color::FAULT, 0.6)))
+            .stroke(Stroke::new(1.0, alpha(color::TEXT, 0.6)))
             .corner_radius(CornerRadius::same(metric::RADIUS))
             .inner_margin(egui::Margin::same(space::S as i8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new(icons::label(icons::WARNING, &format!("Fault {:02}", i + 1))).font(theme::section()).color(color::TEXT_STRONG));
+                ui.label(RichText::new(icons::label(icons::WARNING, &format!("Fault {:02}", i + 1))).font(theme::title()).color(color::TEXT));
                 let what = match f.kind {
                     Kind::Repeat { lag } => {
                         let times = (f.len() / lag).round() as u32 + 1;
@@ -519,15 +520,15 @@ impl SlicerApp {
                 }
                 let tip = "Type m:ss.mmm or seconds. Enter applies, Esc cancels. For the exact millisecond, zoom in with the mouse wheel and drag the bracket.";
                 let start = w::property(ui, "Start", Some(tip), |ui| {
-                    let (_, v) = w::committed_field(ui, Id::unique(("fault_start", i)), &fmt_ms(f.start), 112.0, true, true);
+                    let (_, v) = w::committed_field(ui, Id::unique(("fault_start", i)), &fmt_ms(f.start), 112.0, true);
                     v
                 });
                 let end = w::property(ui, "End", Some(tip), |ui| {
-                    let (_, v) = w::committed_field(ui, Id::unique(("fault_end", i)), &fmt_ms(f.end), 112.0, true, true);
+                    let (_, v) = w::committed_field(ui, Id::unique(("fault_end", i)), &fmt_ms(f.end), 112.0, true);
                     v
                 });
                 w::property(ui, "Length", None, |ui| {
-                    ui.label(RichText::new(format!("{:.3} s", f.len())).font(theme::mono()).color(color::TEXT));
+                    ui.label(RichText::new(format!("{:.3} s", f.len())).font(theme::body()).color(color::TEXT));
                 });
                 for (text, end) in [(start, false), (end, true)] {
                     if let Some(text) = text {

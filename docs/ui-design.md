@@ -59,42 +59,41 @@ Preserve the CLI as an independent, supported way to use the same engine.
 
 ## Visual system
 
-- One dark studio palette; semantic roles live in `src/ui/theme.rs` (`color::*`): canvas,
-  surface, raised surface, field, lane, dividers and borders; text, strong text,
-  secondary text; one accent for the primary action, selection and keyboard focus;
-  selected fills; success, warning, error; manual (hand-set boundary); track start
-  (teal) and track end (orange); waveform, level curve, threshold and playhead.
+- One dark theme; the color roles, type scale and metrics are listed in
+  [DESIGN.md](DESIGN.md), section 4, and live in `src/ui/theme.rs`. Waveform, level
+  curve, flags, faults and playhead are neutral; shape tells them apart.
 - Status colours always come with a symbol and a text (`widgets::Tone` + `status` /
   `note`), never with colour alone. `Tone::Update` (accent and the download symbol)
   marks a newer version of the program.
-- A fault (skip) is a second kind of region, never a cut: rose (`color::FAULT`), with a `[`
+- A fault (skip) is a second kind of region, never a cut: neutral (`color::TEXT`), with a `[`
   bracket at its start and a `]` bracket at its end over the whole lane height. A part
   left out is tinted and hatched, a part only marked is a faint tint, so the state is
   shown by pattern, not by colour alone. Its number chip sits at the bottom of the region;
   the selected fault and a hovered or dragged bracket show their time to the millisecond
-  (the end one row lower than the start). The overview shows faults as rose marks.
+  (the end one row lower than the start). The overview shows faults as marks along its bottom.
 - A track start is a pennant pointing right, a track end a pennant pointing left: they
   differ by shape and direction, not by colour alone. The selected track's flags and
   the hovered flag show their time; the inspector shows the prominent times of the
   selected track. Not every analysis annotation is drawn over the waveform by default.
-- Type scale (`theme::size`): 14 px body, 12 px secondary text, 16 px section titles,
-  13 / 11.5 px monospace for times and numbers (tabular digits in the mono face).
+- Type scale (`theme::title` / `heading` / `body` / `small`): Inter, 15 and 13 SemiBold,
+  13 and 12 Regular; times and numbers use the same faces, whose digits are tabular.
   Text is never shrunk to make it fit; a narrow column drops secondary detail
   (the track table drops the length column, then the bracketed percentage).
 - Spacing scale (`theme::space`): 4, 8, 12, 16, 24, 32. Control height 28 px, table rows
-  32 px (`theme::metric`); labels in the inspector use a 112 px label column.
-- New raw colours, font sizes or one-off button styles need a design reason and an
+  28 px (`theme::metric`); labels in the inspector use a 112 px label column.
+- New raw colors, font sizes or one-off button styles need a design reason and an
   entry in `theme.rs`.
 
 ## Icons
 
-- One bundled family: Lucide (lucide-static 1.88.0, ISC licence, see
-  `assets/LUCIDE-LICENSE.txt`). A subset with the used icons is `assets/lucide-subset.ttf`
-  and is installed as a fallback font by `theme::apply`, so an icon is plain text in the
-  same string as its label and takes the text's colour and size.
-- `src/ui/icons.rs` lists the code points. To add an icon: find its code point in
-  lucide-static's `lucide.ttf`, add the glyph to the subset (fontTools `pyftsubset`
-  with the code points listed in `icons.rs`), and add a constant.
+- One bundled family: Phosphor Regular (`@phosphor-icons/web` 2.1.2, MIT license, see
+  `assets/PHOSPHOR-LICENSE.txt`). A subset with the used icons is
+  `assets/phosphor-subset.ttf`; `theme::apply` installs it as a fallback face, so an icon
+  is plain text in the same string as its label, and as a family of its own for icons
+  drawn alone (`theme::icon(size)`).
+- `src/ui/icons.rs` lists the code points. To add an icon: take its code point from the
+  package's `style.css`, add a constant and rebuild the subset with
+  `assets/subset-fonts.py`, which also builds the two Inter faces.
 - Important actions show the icon plus a visible label (`icons::label`). Icon-only
   controls have a tooltip and an accessible name (`widgets::icon_button`). No emoji,
   platform-dependent Unicode glyphs or network downloads.
@@ -219,7 +218,7 @@ these environment variables select other states, without which nothing changes:
 ## Review checklist for a UI change
 
 - [ ] One accent; no new raw colours outside `theme.rs`; status colours with symbol and text.
-- [ ] Icons from the bundled Lucide subset, with labels on important actions.
+- [ ] Icons from the bundled Phosphor subset, with labels on important actions.
 - [ ] Toolbar, table and inspector at 1440 x 900, 960 x 600 and zoom 1.5 without
       clipping or shrunk text.
 - [ ] Start and end flags differ by shape; the selected track is visibly selected in the

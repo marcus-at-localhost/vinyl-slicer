@@ -1,75 +1,62 @@
-//! The design system in one place: semantic colours, type scale, spacing and control
-//! metrics. Feature code uses these names instead of raw colours or sizes; see
-//! docs/ui-design.md before adding to them.
+//! The design system in one place: color roles, type scale, spacing and control
+//! metrics, after docs/DESIGN.md, "Look". Feature code uses these names instead of raw
+//! colors or sizes.
+
+use std::sync::Arc;
 
 use eframe::egui::{
-    self, Color32, CornerRadius, FontData, FontFamily, FontId, Margin, Stroke, TextStyle, Vec2,
-    epaint::text::{FontInsert, FontTweak, InsertFontFamily},
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Margin, Stroke, TextStyle, Vec2,
 };
 
-/// Semantic colour roles of the dark studio palette.
+/// Color roles of the one dark theme.
 pub mod color {
     use eframe::egui::Color32;
 
-    /// Behind the waveform and other visualisations.
-    pub const CANVAS: Color32 = Color32::from_rgb(15, 17, 21);
-    /// Panels: toolbar, inspector, track list, status bar.
-    pub const SURFACE: Color32 = Color32::from_rgb(24, 27, 32);
-    /// Buttons and other controls resting on a surface.
-    pub const RAISED: Color32 = Color32::from_rgb(35, 39, 46);
-    pub const RAISED_HOVER: Color32 = Color32::from_rgb(45, 50, 59);
-    pub const RAISED_ACTIVE: Color32 = Color32::from_rgb(54, 60, 71);
-    /// Text fields and the background of segmented controls.
-    pub const FIELD: Color32 = Color32::from_rgb(17, 19, 23);
-    /// The waveform lane inside the canvas.
-    pub const LANE: Color32 = Color32::from_rgb(21, 24, 29);
-    pub const DIVIDER: Color32 = Color32::from_rgb(43, 48, 57);
-    pub const BORDER: Color32 = Color32::from_rgb(54, 60, 70);
-    pub const BORDER_HOVER: Color32 = Color32::from_rgb(78, 86, 100);
+    /// Behind the waveform.
+    pub const CANVAS: Color32 = Color32::from_rgb(0x12, 0x12, 0x13);
+    /// Bars, panels, strip.
+    pub const CHROME: Color32 = Color32::from_rgb(0x1E, 0x1E, 0x1F);
+    /// Inputs, segmented control, tiles.
+    pub const FIELD: Color32 = Color32::from_rgb(0x16, 0x16, 0x17);
+    /// Gray buttons.
+    pub const BUTTON: Color32 = Color32::from_rgb(0x30, 0x30, 0x32);
+    /// Hovered, selected tool, row or segment.
+    pub const HOVER: Color32 = Color32::from_rgb(0x3B, 0x3B, 0x3E);
+    /// Section lines.
+    pub const LINE: Color32 = Color32::from_rgb(0x2D, 0x2D, 0x2F);
+    /// Outline of drop-downs and popups.
+    pub const EDGE: Color32 = Color32::from_rgb(0x4A, 0x4A, 0x4D);
+    #[allow(dead_code)] // Slider track; the shared slider of the redesign draws it.
+    pub const TRACK: Color32 = Color32::from_rgb(0x70, 0x70, 0x74);
 
-    pub const TEXT: Color32 = Color32::from_rgb(222, 226, 232);
-    pub const TEXT_STRONG: Color32 = Color32::from_rgb(246, 248, 250);
-    pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(150, 158, 171);
+    /// Titles, values, button text.
+    pub const TEXT: Color32 = Color32::from_rgb(0xE4, 0xE4, 0xE5);
+    /// Control labels, icons, waveform.
+    pub const LABEL: Color32 = Color32::from_rgb(0xBD, 0xBD, 0xC0);
+    /// Notes and footer; not on `HOVER`.
+    pub const DIM: Color32 = Color32::from_rgb(0xA0, 0xA0, 0xA4);
+    #[allow(dead_code)] // Disabled state of the redesign's shared controls.
+    pub const OFF: Color32 = Color32::from_rgb(0x63, 0x63, 0x67);
 
-    /// The one accent: primary action, current selection, keyboard focus.
-    pub const ACCENT: Color32 = Color32::from_rgb(86, 152, 240);
-    /// Text and icons on an accent fill.
-    pub const ON_ACCENT: Color32 = Color32::from_rgb(9, 15, 25);
-    /// Selected rows, selected segments and text selection.
-    pub const SELECTED: Color32 = Color32::from_rgb(35, 56, 86);
-    pub const SELECTED_STRONG: Color32 = Color32::from_rgb(44, 78, 126);
+    /// Primary button with `CANVAS` text, selection tint.
+    pub const ACCENT: Color32 = Color32::from_rgb(0x2A, 0xAB, 0xEE);
+    #[allow(dead_code)] // Hovered primary button of the redesign's shared controls.
+    pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0x4D, 0xB9, 0xF1);
+    /// Focus ring, selection frame, selected tiles, "changed" dot.
+    pub const FOCUS: Color32 = Color32::from_rgb(0x7C, 0xCB, 0xF5);
 
-    pub const SUCCESS: Color32 = Color32::from_rgb(98, 196, 134);
-    pub const WARNING: Color32 = Color32::from_rgb(229, 183, 74);
-    pub const ERROR: Color32 = Color32::from_rgb(238, 110, 98);
-    /// Boundaries set by hand.
-    pub const MANUAL: Color32 = Color32::from_rgb(178, 146, 240);
-
-    /// Start boundary of a track (pennant pointing right).
-    pub const TRACK_START: Color32 = Color32::from_rgb(86, 202, 190);
-    /// End boundary of a track (pennant pointing left).
-    pub const TRACK_END: Color32 = Color32::from_rgb(236, 148, 94);
-
-    /// A fault (skip) region and its bracket handles: rose, apart from the track
-    /// flags (teal / orange) and the error red, and drawn as brackets, not pennants.
-    pub const FAULT: Color32 = Color32::from_rgb(232, 98, 158);
-    pub const WAVE: Color32 = Color32::from_rgb(122, 170, 198);
-    pub const WAVE_DIM: Color32 = Color32::from_rgb(68, 94, 112);
-    pub const LEVEL_CURVE: Color32 = Color32::from_rgb(196, 210, 222);
-    /// The detection threshold line of the level overlay.
-    pub const THRESHOLD: Color32 = Color32::from_rgb(232, 200, 128);
-    pub const PLAYHEAD: Color32 = Color32::from_rgb(244, 246, 248);
+    /// Status and meter only, like `WARN` and `BAD`.
+    pub const OK: Color32 = Color32::from_rgb(0x5F, 0xBF, 0x8A);
+    pub const WARN: Color32 = Color32::from_rgb(0xE3, 0xA8, 0x3C);
+    pub const BAD: Color32 = Color32::from_rgb(0xF0, 0x70, 0x6A);
 }
 
 /// Type scale in logical pixels (scaled with the window's UI zoom).
 pub mod size {
-    pub const BODY: f32 = 14.0;
+    pub const TITLE: f32 = 15.0;
+    pub const HEADING: f32 = 13.0;
+    pub const BODY: f32 = 13.0;
     pub const SMALL: f32 = 12.0;
-    pub const SECTION: f32 = 16.0;
-    pub const MONO: f32 = 13.0;
-    pub const MONO_SMALL: f32 = 11.5;
-    /// The large symbol of empty states.
-    pub const HERO_ICON: f32 = 40.0;
 }
 
 /// Spacing scale.
@@ -85,54 +72,123 @@ pub mod space {
 
 /// Control metrics.
 pub mod metric {
+    #[allow(dead_code)] // Height of the top bar in the redesign's layout.
+    pub const TOP_H: f32 = 44.0;
+    #[allow(dead_code)] // Width of the side panel in the redesign's layout.
+    pub const PANEL_W: f32 = 280.0;
+    #[allow(dead_code)] // Width of the tool strip in the redesign's layout.
+    pub const STRIP_W: f32 = 48.0;
+    #[allow(dead_code)] // Height of the track table in the redesign's layout.
+    pub const TABLE_H: f32 = 244.0;
+    #[allow(dead_code)] // Table height in a low window in the redesign's layout.
+    pub const TABLE_H_LOW: f32 = 180.0;
+    #[allow(dead_code)] // Height of the footer in the redesign's layout.
+    pub const FOOT_H: f32 = 36.0;
+
     /// Height of buttons, fields and segmented controls.
-    pub const CONTROL_H: f32 = 28.0;
+    pub const BUTTON_H: f32 = 28.0;
+    /// Primary, full-width and icon buttons.
+    pub const BUTTON_L: f32 = 32.0;
+    #[allow(dead_code)] // Icon buttons of the redesign's tool strip.
+    pub const STRIP_ICON: f32 = 36.0;
+    #[allow(dead_code)] // Height of the redesign's tiles.
+    pub const TILE_H: f32 = 54.0;
     /// Rows of the track table.
-    pub const ROW_H: f32 = 32.0;
+    pub const ROW_H: f32 = 28.0;
     pub const HEADER_ROW_H: f32 = 26.0;
     /// Width of the label column in the inspector.
     pub const LABEL_W: f32 = 112.0;
-    pub const RADIUS: u8 = 4;
+    /// Corners of controls.
+    pub const RADIUS: u8 = 6;
+    /// Corners of popups and dialogs.
+    pub const RADIUS_POPUP: u8 = 8;
+    #[allow(dead_code)] // Side margin of the redesign's panel.
+    pub const PANEL_X: f32 = 20.0;
+    #[allow(dead_code)] // Margin above and below the redesign's section lines.
+    pub const PANEL_Y: f32 = 14.0;
     pub const INSPECTOR_W: f32 = 340.0;
     pub const INSPECTOR_MIN_W: f32 = 290.0;
     pub const INSPECTOR_MAX_W: f32 = 520.0;
+
+    /// Icons in bars.
+    pub const ICON_BAR: f32 = 19.0;
+    #[allow(dead_code)] // Icons of the redesign's tool strip.
+    pub const ICON_STRIP: f32 = 21.0;
+    /// Icons in panels, dialogs and the table.
+    pub const ICON: f32 = 16.0;
+    /// The large symbol of empty states.
+    pub const ICON_HERO: f32 = 40.0;
 }
 
+/// Family names of the bundled faces beside the proportional one.
+const SEMIBOLD: &str = "inter-semibold";
+const ICONS: &str = "phosphor";
+
+fn named(name: &str, size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(name.into()))
+}
+
+pub fn title() -> FontId {
+    named(SEMIBOLD, size::TITLE)
+}
+/// Headings and button text.
+pub fn heading() -> FontId {
+    named(SEMIBOLD, size::HEADING)
+}
+/// Body text, times and numbers: the bundled Inter has tabular digits.
 pub fn body() -> FontId {
     FontId::proportional(size::BODY)
 }
 pub fn small() -> FontId {
     FontId::proportional(size::SMALL)
 }
-pub fn section() -> FontId {
-    FontId::proportional(size::SECTION)
-}
-/// Times and numbers: the monospace face has tabular digits.
-pub fn mono() -> FontId {
-    FontId::monospace(size::MONO)
-}
-pub fn mono_small() -> FontId {
-    FontId::monospace(size::MONO_SMALL)
+/// An icon on its own, centered in its box.
+pub fn icon(size: f32) -> FontId {
+    named(ICONS, size)
 }
 
-/// The Lucide icon font (ISC licence, see assets/LUCIDE-LICENSE.txt), a subset with
-/// only the icons in `icons.rs`.
-const LUCIDE: &[u8] = include_bytes!("../../assets/lucide-subset.ttf");
+/// Inter 4.1 and Phosphor 2.1.2, both subsets built by assets/subset-fonts.py
+/// (licenses beside them in assets/).
+const INTER_REGULAR: &[u8] = include_bytes!("../../assets/inter-regular.ttf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../../assets/inter-semibold.ttf");
+const PHOSPHOR: &[u8] = include_bytes!("../../assets/phosphor-subset.ttf");
+
+/// An icon inside a text is this much larger than the letters around it ...
+const INLINE_ICON_SCALE: f32 = 1.2;
+/// ... and moved down so that it is centered on their capitals (the icon's center is
+/// 0.4375 em above the baseline, Inter's capitals are centered 0.364 em above it).
+const INLINE_ICON_DROP: f32 = 0.4375 - 0.364 / INLINE_ICON_SCALE;
+
+/// egui's own faces stay behind ours, for characters neither Inter nor Phosphor has.
+fn fonts() -> FontDefinitions {
+    let mut fonts = FontDefinitions::default();
+    let inline = FontTweak { scale: INLINE_ICON_SCALE, y_offset_factor: INLINE_ICON_DROP, ..Default::default() };
+    for (name, data) in [
+        ("inter-regular", FontData::from_static(INTER_REGULAR)),
+        (SEMIBOLD, FontData::from_static(INTER_SEMIBOLD)),
+        (ICONS, FontData::from_static(PHOSPHOR)),
+        // The icons live in the Private Use Area, so as a fallback face they render
+        // inside ordinary text: one string can hold an icon and its label.
+        ("phosphor-inline", FontData::from_static(PHOSPHOR).tweak(inline)),
+    ] {
+        fonts.font_data.insert(name.into(), Arc::new(data));
+    }
+    let fallback = fonts.families[&FontFamily::Proportional].clone();
+    let family = |first: &str| {
+        let mut list = vec![first.to_owned(), "phosphor-inline".to_owned()];
+        list.extend(fallback.iter().cloned());
+        list
+    };
+    let (regular, semibold) = (family("inter-regular"), family(SEMIBOLD));
+    fonts.families.insert(FontFamily::Proportional, regular);
+    fonts.families.insert(FontFamily::Name(SEMIBOLD.into()), semibold);
+    fonts.families.insert(FontFamily::Name(ICONS.into()), vec![ICONS.to_owned()]);
+    fonts
+}
 
 /// Installs fonts and the style on the context; called once at start.
 pub fn apply(ctx: &egui::Context) {
-    // The icons live in the Private Use Area, so as a fallback face they render inside
-    // ordinary text: one string can hold an icon and its label. The glyphs sit on the
-    // baseline and fill the em box; the offset centres them on the text's cap height.
-    let lucide = FontData::from_static(LUCIDE).tweak(FontTweak { scale: 1.0, y_offset_factor: 0.16, ..Default::default() });
-    ctx.add_font(FontInsert::new(
-        "lucide",
-        lucide,
-        vec![
-            InsertFontFamily { family: FontFamily::Proportional, priority: egui::epaint::text::FontPriority::Lowest },
-            InsertFontFamily { family: FontFamily::Monospace, priority: egui::epaint::text::FontPriority::Lowest },
-        ],
-    ));
+    ctx.set_fonts(fonts());
     ctx.all_styles_mut(style);
 }
 
@@ -141,16 +197,16 @@ fn style(s: &mut egui::Style) {
     s.text_styles = [
         (TextStyle::Small, small()),
         (TextStyle::Body, body()),
-        (TextStyle::Button, body()),
-        (TextStyle::Heading, section()),
-        (TextStyle::Monospace, mono()),
+        (TextStyle::Button, heading()),
+        (TextStyle::Heading, title()),
+        (TextStyle::Monospace, body()),
     ]
     .into();
 
     let sp = &mut s.spacing;
     sp.item_spacing = Vec2::new(space::S, space::S);
     sp.button_padding = Vec2::new(10.0, 4.0);
-    sp.interact_size = Vec2::new(40.0, metric::CONTROL_H);
+    sp.interact_size = Vec2::new(40.0, metric::BUTTON_H);
     sp.window_margin = Margin::same(12);
     sp.menu_margin = Margin::same(8);
     sp.slider_width = 150.0;
@@ -162,22 +218,22 @@ fn style(s: &mut egui::Style) {
 
     let v = &mut s.visuals;
     *v = egui::Visuals::dark();
-    v.panel_fill = SURFACE;
-    v.window_fill = RAISED;
-    v.window_stroke = Stroke::new(1.0, BORDER);
-    v.window_corner_radius = CornerRadius::same(6);
-    v.menu_corner_radius = CornerRadius::same(6);
+    v.panel_fill = CHROME;
+    v.window_fill = BUTTON;
+    v.window_stroke = Stroke::new(1.0, EDGE);
+    v.window_corner_radius = CornerRadius::same(metric::RADIUS_POPUP);
+    v.menu_corner_radius = CornerRadius::same(metric::RADIUS_POPUP);
     v.extreme_bg_color = FIELD;
     v.text_edit_bg_color = Some(FIELD);
-    v.faint_bg_color = Color32::from_rgb(29, 32, 38);
-    v.hyperlink_color = Color32::from_rgb(130, 180, 248);
-    v.warn_fg_color = WARNING;
-    v.error_fg_color = ERROR;
-    v.weak_text_color = Some(TEXT_SECONDARY);
-    v.selection.bg_fill = SELECTED_STRONG;
+    v.faint_bg_color = FIELD;
+    v.hyperlink_color = ACCENT;
+    v.warn_fg_color = WARN;
+    v.error_fg_color = BAD;
+    v.weak_text_color = Some(DIM);
+    v.selection.bg_fill = alpha(ACCENT, 0.28);
     // egui outlines a focused text field with this stroke: the focus must be clearly visible.
-    v.selection.stroke = Stroke::new(1.5, ACCENT);
-    v.text_cursor.stroke = Stroke::new(2.0, ACCENT);
+    v.selection.stroke = Stroke::new(1.5, FOCUS);
+    v.text_cursor.stroke = Stroke::new(2.0, FOCUS);
     v.grid.striped = false;
     v.table.striped = false;
     v.slider_trailing_fill = true;
@@ -186,42 +242,118 @@ fn style(s: &mut egui::Style) {
 
     let r = CornerRadius::same(metric::RADIUS);
     let w = &mut v.widgets;
-    w.noninteractive.bg_fill = SURFACE;
-    w.noninteractive.weak_bg_fill = SURFACE;
-    w.noninteractive.bg_stroke = Stroke::new(1.0, DIVIDER);
+    w.noninteractive.bg_fill = CHROME;
+    w.noninteractive.weak_bg_fill = CHROME;
+    w.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
     w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
     w.noninteractive.corner_radius = r;
 
-    w.inactive.bg_fill = RAISED;
-    w.inactive.weak_bg_fill = RAISED;
-    w.inactive.bg_stroke = Stroke::new(1.0, BORDER);
+    w.inactive.bg_fill = BUTTON;
+    w.inactive.weak_bg_fill = BUTTON;
+    w.inactive.bg_stroke = Stroke::new(1.0, EDGE);
     w.inactive.fg_stroke = Stroke::new(1.0, TEXT);
     w.inactive.corner_radius = r;
     w.inactive.expansion = 0.0;
 
-    w.hovered.bg_fill = RAISED_HOVER;
-    w.hovered.weak_bg_fill = RAISED_HOVER;
-    w.hovered.bg_stroke = Stroke::new(1.0, BORDER_HOVER);
-    w.hovered.fg_stroke = Stroke::new(1.5, TEXT_STRONG);
+    w.hovered.bg_fill = HOVER;
+    w.hovered.weak_bg_fill = HOVER;
+    w.hovered.bg_stroke = Stroke::new(1.0, EDGE);
+    w.hovered.fg_stroke = Stroke::new(1.5, TEXT);
     w.hovered.corner_radius = r;
     w.hovered.expansion = 0.0;
 
-    // Pressed and keyboard-focused widgets: the accent outline keeps focus visible.
-    w.active.bg_fill = RAISED_ACTIVE;
-    w.active.weak_bg_fill = RAISED_ACTIVE;
-    w.active.bg_stroke = Stroke::new(1.5, ACCENT);
-    w.active.fg_stroke = Stroke::new(2.0, TEXT_STRONG);
+    // Pressed and keyboard-focused widgets: the focus outline keeps focus visible.
+    w.active.bg_fill = HOVER;
+    w.active.weak_bg_fill = HOVER;
+    w.active.bg_stroke = Stroke::new(1.5, FOCUS);
+    w.active.fg_stroke = Stroke::new(2.0, TEXT);
     w.active.corner_radius = r;
     w.active.expansion = 0.0;
 
-    w.open.bg_fill = RAISED_HOVER;
-    w.open.weak_bg_fill = RAISED_HOVER;
-    w.open.bg_stroke = Stroke::new(1.0, BORDER_HOVER);
-    w.open.fg_stroke = Stroke::new(1.0, TEXT_STRONG);
+    w.open.bg_fill = HOVER;
+    w.open.weak_bg_fill = HOVER;
+    w.open.bg_stroke = Stroke::new(1.0, EDGE);
+    w.open.fg_stroke = Stroke::new(1.0, TEXT);
     w.open.corner_radius = r;
 }
 
-/// A colour with reduced opacity, for tints over the canvas.
+/// A color with reduced opacity, for tints over the canvas.
 pub fn alpha(c: Color32, a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+/// The contrast ratio of two opaque colors (WCAG 2), from 1 to 21.
+#[allow(dead_code)] // The palette test checks with it; a later task of the redesign does too.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    fn luminance(c: Color32) -> f32 {
+        let linear = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
+    }
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_palette_reaches_its_contrast() {
+        use color::*;
+        for (what, a, b, min) in [
+            ("primary text", CANVAS, ACCENT, 4.5), ("primary text, hovered", CANVAS, ACCENT_HOVER, 4.5),
+            ("text", TEXT, HOVER, 4.5), ("label", LABEL, HOVER, 4.5), ("note", DIM, CHROME, 4.5),
+            ("bad", BAD, CHROME, 4.5), ("track", TRACK, CHROME, 3.0),
+            ("focus", FOCUS, HOVER, 3.0), ("frame on its outline", FOCUS, CANVAS, 3.0),
+        ] {
+            assert!(contrast(a, b) >= min, "{what}: {:.2}", contrast(a, b));
+        }
+        assert_eq!(ACCENT, Color32::from_rgb(0x2A, 0xAB, 0xEE));
+    }
+
+    /// A context with the program's fonts, after the pass that loads them.
+    fn context() -> egui::Context {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        // Nothing is painted, so the font texture is dropped on purpose.
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        ctx
+    }
+
+    fn width(ctx: &egui::Context, font: FontId, text: &str) -> f32 {
+        ctx.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, Color32::WHITE).size().x)
+    }
+
+    #[test]
+    fn digits_have_one_width_in_both_inter_faces() {
+        let ctx = context();
+        // body and small are Regular, heading and title are SemiBold.
+        for font in [body(), small(), heading(), title()] {
+            for d in '0'..='9' {
+                assert_eq!(width(&ctx, font.clone(), &d.to_string()), width(&ctx, font.clone(), "0"), "{d} in {font:?}");
+            }
+            // Shaped as a whole, so kerning must not pull times or values apart.
+            for (a, b) in [("11:11.11", "00:00.00"), ("17:47,71", "00:00,00"), ("\u{2212}11.4", "+00.0"), ("7.1 7:4", "0.0 0:0")] {
+                assert_eq!(width(&ctx, font.clone(), a), width(&ctx, font.clone(), b), "{a} / {b} in {font:?}");
+            }
+        }
+        assert!(width(&ctx, heading(), "Tracks") > width(&ctx, body(), "Tracks"), "heading is SemiBold");
+    }
+
+    #[test]
+    fn the_icon_font_has_every_icon() {
+        let ctx = context();
+        let codes: Vec<char> = include_str!("icons.rs")
+            .split("\\u{")
+            .skip(1)
+            .map(|s| char::from_u32(u32::from_str_radix(&s[..s.find('}').unwrap()], 16).unwrap()).unwrap())
+            .collect();
+        assert!(codes.len() > 20);
+        for c in codes {
+            assert!(ctx.fonts_mut(|f| f.has_glyph(&icon(metric::ICON), c)), "U+{:04X}", c as u32);
+        }
+    }
 }

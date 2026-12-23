@@ -1470,18 +1470,18 @@ impl SlicerApp {
 
         egui::Panel::top("toolbar")
             .exact_size(48.0)
-            .frame(Frame::new().fill(color::SURFACE).inner_margin(Margin::symmetric(12, 0)))
+            .frame(Frame::new().fill(color::CHROME).inner_margin(Margin::symmetric(12, 0)))
             .show(ui, |ui| self.toolbar(ui));
         egui::Panel::bottom("status")
             .exact_size(28.0)
-            .frame(Frame::new().fill(color::SURFACE).inner_margin(Margin::symmetric(12, 0)))
+            .frame(Frame::new().fill(color::CHROME).inner_margin(Margin::symmetric(12, 0)))
             .show(ui, |ui| self.status_bar(ui));
         if self.show_inspector {
             egui::Panel::right("inspector")
                 .resizable(true)
                 .default_size(metric::INSPECTOR_W)
                 .size_range(metric::INSPECTOR_MIN_W..=metric::INSPECTOR_MAX_W)
-                .frame(Frame::new().fill(color::SURFACE).inner_margin(Margin { left: 12, right: 4, top: 0, bottom: 0 }))
+                .frame(Frame::new().fill(color::CHROME).inner_margin(Margin { left: 12, right: 4, top: 0, bottom: 0 }))
                 .show(ui, |ui| self.inspector(ui));
         }
         egui::CentralPanel::no_frame().show(ui, |ui| {
@@ -1490,7 +1490,7 @@ impl SlicerApp {
                     .resizable(true)
                     .default_size(260.0)
                     .size_range(140.0..=640.0)
-                    .frame(Frame::new().fill(color::SURFACE).inner_margin(Margin { left: 12, right: 12, top: 6, bottom: 0 }))
+                    .frame(Frame::new().fill(color::CHROME).inner_margin(Margin { left: 12, right: 12, top: 6, bottom: 0 }))
                     .show(ui, |ui| self.track_table(ui));
                 self.wave_area(ui);
             } else {
