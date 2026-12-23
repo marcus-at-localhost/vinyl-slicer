@@ -279,3 +279,11 @@ fn found_faults_are_a_short_toast() {
     app.add_fault(20.1, 20.2);
     assert_eq!(toast_text(&app), "Already marked");
 }
+
+#[test]
+fn the_message_after_opening_drops_whole_parts_that_do_not_fit() {
+    assert_eq!(super::found_text(5, 0, 0, 0), "5 tracks found");
+    assert_eq!(super::found_text(5, 2, 5, 1), "5 tracks, 2 to check · 5 names · 1 fault");
+    assert_eq!(super::found_text(24, 12, 24, 12), "24 tracks, 12 to check · 24 names");
+    assert_eq!(super::found_text(1, 0, 1, 0), "1 track found · 1 name");
+}

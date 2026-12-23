@@ -10,7 +10,7 @@ use crate::ui::widgets as w;
 
 const TOAST_S: f64 = 3.5;
 /// The longest toast, in characters.
-const TOAST_CHARS: usize = 40;
+pub(super) const TOAST_CHARS: usize = 40;
 const NO_OUTPUT: &str = "No sound output found";
 
 pub(super) struct Toast {

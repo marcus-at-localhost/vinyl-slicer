@@ -745,7 +745,7 @@ impl SlicerApp {
         // The file's facts stand on the right of the status bar; this says what was found.
         let tracks = self.cuts.len() + 1;
         let (_, unsure, _) = self.track_counts();
-        let mut found = if unsure > 0 { format!("{tracks} tracks, {unsure} to check") } else { format!("{tracks} tracks found") };
+        let mut names_read = 0;
         // Track names beside the side ("<name>-tracks.txt"), one per line.
         let names_path = self.audio.as_ref().and_then(|a| a.path.as_deref()).map(export::sidecars).map(|s| s.names);
         if let Some(p) = names_path {
@@ -754,16 +754,13 @@ impl SlicerApp {
                 if !names.is_empty() {
                     let n = names.len().min(self.titles.len());
                     self.titles[..n].clone_from_slice(&names[..n]);
-                    found.push_str(&format!(" · {n} names"));
+                    names_read = n;
                 }
             }
         }
         // Faults marked earlier for this side ("<name>-faults.txt").
         self.load_faults_beside();
-        if !self.faults.is_empty() {
-            found.push_str(&format!(" · {} faults", self.faults.len()));
-        }
-        self.toast(found);
+        self.toast(found_text(tracks, unsure, names_read, self.faults.len()));
         // The history belongs to this side: the state as loaded is the first one.
         self.history.reset(self.doc());
     }
@@ -1619,6 +1616,21 @@ fn fmt_time_short(t: f64, step: f64) -> String {
         let s = t.round() as u64;
         format!("{}:{:02}", s / 60, s % 60)
     }
+}
+
+/// What was found on a side just opened, in one toast: a part that does not fit is left
+/// out (the table and the fault list show it too).
+fn found_text(tracks: usize, unsure: usize, names: usize, faults: usize) -> String {
+    let s = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    let mut text = s(tracks, "track");
+    text.push_str(&if unsure > 0 { format!(", {unsure} to check") } else { " found".into() });
+    for (n, what) in [(names, "name"), (faults, "fault")] {
+        let part = format!(" · {}", s(n, what));
+        if n > 0 && text.chars().count() + part.chars().count() <= frame::TOAST_CHARS {
+            text.push_str(&part);
+        }
+    }
+    text
 }
 
 /// Lossy formats by file extension.
