@@ -211,8 +211,11 @@ impl SlicerApp {
             ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
         }
         if resp.drag_started() {
-            if let Some(p) = resp.interact_pointer_pos() {
-                self.drag = Some(match (near_bracket(p), near(p)) {
+            // What is dragged, and from where, is where the button went down: the pointer
+            // has moved on by the time this is known to be a drag.
+            let press = ui.input(|i| i.pointer.press_origin());
+            if let Some(p) = press.or_else(|| resp.interact_pointer_pos()) {
+                let drag = match (near_bracket(p), near(p)) {
                     (Some((i, end)), _) => Drag::Bracket { i, end },
                     (None, Some(h)) => Drag::Handle(h),
                     (None, None) if shift && lane.contains(p) => {
@@ -220,12 +223,22 @@ impl SlicerApp {
                         Drag::NewFault { anchor: t, to: t }
                     }
                     (None, None) => Drag::Pan { view_start: self.view_start, x: p.x },
-                });
+                };
+                let held = match drag {
+                    Drag::Handle(h) => handles.iter().find(|(o, _)| *o == h).map(|(_, t)| *t),
+                    Drag::Bracket { i, end } => fault_x.get(i).map(|(s, e)| if end { *e } else { *s }),
+                    _ => None,
+                };
+                self.drag_from = (held.unwrap_or_default(), t_of(p.x));
+                self.drag = Some(drag);
             }
         }
         if resp.dragged() {
             if let (Some(p), Some(d)) = (resp.interact_pointer_pos(), self.drag) {
                 let t = t_of(p.x).clamp(0.0, dur);
+                // A cut or bracket keeps its distance to the pointer: it moves as far.
+                let (held, pressed) = self.drag_from;
+                let moved = (held + (t_of(p.x) - pressed)).clamp(0.0, dur);
                 match d {
                     Drag::Pan { view_start, x } => {
                         self.view_start = view_start - ((p.x - x) / lane.width()) as f64 * self.view_len;
@@ -233,7 +246,7 @@ impl SlicerApp {
                     }
                     Drag::Bracket { i, end } => {
                         if i < self.faults.len() {
-                            self.set_fault_edge(i, end, t);
+                            self.set_fault_edge(i, end, moved);
                             self.selected_fault = Some(i);
                         }
                     }
@@ -243,7 +256,7 @@ impl SlicerApp {
                         let slices = self.slices();
                         let my_end = slices.get(i).map(|r| r.1).unwrap_or(self.side_end);
                         let prev_end = if i == 0 { 0.0 } else { slices.get(i - 1).map(|r| r.1).unwrap_or(0.0) };
-                        let t = t.max(prev_end).min(my_end - 0.2).max(0.0);
+                        let t = moved.max(prev_end).min(my_end - 0.2).max(0.0);
                         // Only a real move counts as an edit; the step is recorded when
                         // the drag ends (one Undo per drag).
                         if slices.get(i).map(|r| r.0) != Some(t) {
@@ -256,7 +269,7 @@ impl SlicerApp {
                         let slices = self.slices();
                         let my_start = slices.get(i).map(|r| r.0).unwrap_or(self.side_start);
                         let next_start = slices.get(i + 1).map(|r| r.0).unwrap_or(dur);
-                        let t = t.min(next_start).max(my_start + 0.2);
+                        let t = moved.min(next_start).max(my_start + 0.2);
                         if slices.get(i).map(|r| r.1) != Some(t) {
                             self.set_end(i, Some(t));
                             self.edited = true;
@@ -341,7 +354,10 @@ impl SlicerApp {
             }
         }
 
-        self.hovered_flag = hover;
+        // Kept while the button is down, so that a drag takes the flag as it was pressed.
+        if !resp.is_pointer_button_down_on() {
+            self.hovered_flag = hover;
+        }
         self.draw_timeline(ui, &painter, ruler, flags, lane, hover, hover_bracket);
         // Time under the pointer.
         if let Some(p) = resp.hover_pos().filter(|p| lane.contains(*p)) {

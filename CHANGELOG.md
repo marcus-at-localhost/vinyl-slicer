@@ -33,6 +33,8 @@ not for developers.
   while Split is open. The colored shading of pauses is gone; unclear starts
   are marked in the track table.
 - A start that you move or type now counts as set by hand.
+- Dragging a flag, line or fault bracket moves it as far as the mouse moves,
+  without jumping to the pointer first.
 - A new look: neutral dark grays with a sky blue accent, the Inter font with
   digits of equal width, and new icons.
 - Buttons, checkboxes and choices look and work alike. Buttons show text or an

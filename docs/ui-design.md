@@ -133,7 +133,8 @@ Preserve the CLI as an independent, supported way to use the same engine.
   A toast says "Undone: …" / "Redone: …" with the step's name.
 - Flags are grabbed over all they show and at least 62 px, boundary lines 6 px to
   each side. Where two overlap, what is seen under the pointer comes first, then the
-  one on top (selected, then hovered). A double-click on a flag does not split. Fault brackets are grabbed inside the lane within 7 px and win over a track
+  one on top (selected, then hovered). A double-click on a flag does not split. A dragged
+  cut or bracket is the one under the press and moves as far as the pointer does. Fault brackets are grabbed inside the lane within 7 px and win over a track
   line there; Shift+drag in the lane marks a new fault (crosshair cursor, its length shown
   while dragging). A click on a fault selects it, opens Repair and puts the playhead 5 s
   before it; a click elsewhere clears the fault selection, Esc too. A click on a flag or

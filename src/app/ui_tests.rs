@@ -773,8 +773,7 @@ fn click(w: &mut Side, pos: egui::Pos2, button: egui::PointerButton) {
     press_release(w, pos, button);
 }
 
-/// Press at `from`, hold until that is a drag, move to `to`; the button stays down. The
-/// window takes the place where a drag begins, so holding first makes it `from`.
+/// Press at `from`, hold until that is a drag, move to `to`; the button stays down.
 fn drag(w: &mut Side, from: egui::Pos2, to: egui::Pos2) {
     w.hover_at(from);
     w.step();
@@ -795,11 +794,10 @@ fn dragging_a_flag_moves_the_start_and_is_one_step() {
     let before = w.state().slices()[1].0;
     let from = at(&w, before, true) + egui::vec2(8.0, 0.0);
     let to = from + egui::vec2(20.0, 0.0);
-    let wanted = w.state().view_len * f64::from(to.x - w.get_by_label("Waveform").rect().left()) / f64::from(w.get_by_label("Waveform").rect().width());
     drag(&mut w, from, to);
     release(&mut w, to);
     let after = w.state().slices()[1].0;
-    assert!((after - wanted).abs() < 0.01, "{before} -> {after}, pointer at {wanted}");
+    moved_by(&w, before, after, 20.0);
     assert_eq!(w.state().selected, Some(1));
     w.state_mut().undo();
     assert_eq!(toast_text(w.state()), "Undone: Start flag of track 02 moved");
@@ -1144,7 +1142,7 @@ fn a_selected_flag_is_grabbed_over_its_whole_width() {
         assert_eq!(w.state().view_start, view, "no pan");
         let (moved, kept) = if end { ((before.1, after.1), (before.0, after.0)) } else { ((before.0, after.0), (before.1, after.1)) };
         assert_eq!(kept.0, kept.1, "end: {end}");
-        assert!((at(&w, moved.1, true).x - to.x).abs() < 1.0, "{before:?} -> {after:?}");
+        moved_by(&w, moved.0, moved.1, to.x - from.x);
     }
 }
 
@@ -1188,12 +1186,12 @@ fn a_flag_with_a_time_after_ten_minutes_is_grabbed_over_its_whole_width() {
     app.show_range(560.0, 700.0);
     let mut w = window(app, [1440.0, 900.0]);
     w.run_steps(3);
+    let before = w.state().slices()[1].0;
     let from = far_end(&w, 1, false);
     let to = from + egui::vec2(10.0, 0.0);
     drag(&mut w, from, to);
     release(&mut w, to);
-    let start = w.state().slices()[1].0;
-    assert!((at(&w, start, true).x - to.x).abs() < 1.0, "{start}");
+    moved_by(&w, before, w.state().slices()[1].0, 10.0);
 }
 
 #[test]
@@ -1341,4 +1339,89 @@ fn the_level_curve_has_its_outline_below_and_the_two_levels_differ_in_dashes() {
     assert_eq!(rows.len(), 2, "{}", rows.len());
     assert_eq!(pattern(&rows[0].1), (9.0, 5.0), "the threshold above is dashed");
     assert_eq!(pattern(&rows[1].1), (2.0, 4.0), "the groove noise below is dotted");
+}
+
+// ------------------------------------------------------------------ a drag keeps its distance
+
+/// Press at `from` and move at once by `dx` points: the drag is only recognized there.
+fn pull(w: &mut Side, from: egui::Pos2, dx: f32) {
+    let to = from + egui::vec2(dx, 0.0);
+    w.hover_at(from);
+    w.run_steps(2);
+    w.drag_at(from);
+    w.step();
+    w.hover_at(to);
+    w.run_steps(2);
+    release(w, to);
+}
+
+/// That `before` became `after` by as much as `dx` points of the waveform are, within one.
+fn moved_by(w: &Side, before: f64, after: f64, dx: f32) {
+    let point = w.state().view_len / f64::from(w.get_by_label("Waveform").rect().width());
+    let off = (after - before) / point - f64::from(dx);
+    assert!(off.abs() <= 1.0, "{before} -> {after}: {off} points off");
+}
+
+#[test]
+fn a_flag_moves_as_far_as_the_pointer() {
+    for (end, dx) in [(false, 30.0), (true, -30.0)] {
+        let mut w = side_with_selected(2);
+        let before = w.state().slices()[2];
+        let from = far_end(&w, 2, end);
+        pull(&mut w, from, dx);
+        let after = w.state().slices()[2];
+        if end {
+            moved_by(&w, before.1, after.1, dx);
+            assert_eq!(after.0, before.0);
+        } else {
+            moved_by(&w, before.0, after.0, dx);
+            assert_eq!(after.1, before.1);
+        }
+    }
+}
+
+/// Its time shows only while it is hovered, which the pointer may leave before the
+/// drag is recognized.
+#[test]
+fn a_hovered_flag_is_pulled_out_over_its_end() {
+    let mut w = side();
+    let before = w.state().slices()[2].0;
+    w.hover_at(at(&w, before, true) + egui::vec2(8.0, 0.0));
+    w.run_steps(3);
+    let r = flag_text(&w, &format!("03  {}", super::fmt_time(before)));
+    pull(&mut w, egui::pos2(r.right() - 0.5, r.center().y), 30.0);
+    moved_by(&w, before, w.state().slices()[2].0, 30.0);
+}
+
+#[test]
+fn a_boundary_line_and_a_fault_bracket_move_as_far_as_the_pointer() {
+    let mut w = side();
+    let before = w.state().slices()[1].1;
+    let from = at(&w, before, false) - egui::vec2(4.0, 0.0);
+    pull(&mut w, from, -30.0);
+    moved_by(&w, before, w.state().slices()[1].1, -30.0);
+
+    for end in [false, true] {
+        let mut w = side();
+        w.state_mut().add_fault(50.0, 60.0);
+        w.run_steps(2);
+        let before = if end { 60.0 } else { 50.0 };
+        let from = at(&w, before, false) + egui::vec2(5.0, 0.0);
+        pull(&mut w, from, 30.0);
+        let f = &w.state().faults[0];
+        moved_by(&w, before, if end { f.end } else { f.start }, 30.0);
+    }
+}
+
+#[test]
+fn a_flag_dragged_back_to_where_it_was_pressed_is_no_step() {
+    let mut w = side_with_selected(2);
+    let before = w.state().slices()[2];
+    let from = far_end(&w, 2, false);
+    drag(&mut w, from, from + egui::vec2(30.0, 0.0));
+    w.hover_at(from);
+    w.run_steps(2);
+    release(&mut w, from);
+    assert_eq!(w.state().slices()[2], before);
+    assert!(!w.state().history.can_undo() && !w.state().cuts[1].manual);
 }

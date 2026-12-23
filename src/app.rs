@@ -323,6 +323,8 @@ pub struct SlicerApp {
     view_start: f64,
     view_len: f64,
     drag: Option<Drag>,
+    /// For a dragged cut or bracket: its time and the pointer's when the button went down.
+    drag_from: (f64, f64),
     /// The flag under the pointer: it is wider, and grabbed as wide as it shows.
     hovered_flag: Option<Handle>,
     player: Player,
@@ -482,6 +484,7 @@ impl SlicerApp {
             view_start: 0.0,
             view_len: 1.0,
             drag: None,
+            drag_from: (0.0, 0.0),
             hovered_flag: None,
             player: Player::new(),
             loading: None,
