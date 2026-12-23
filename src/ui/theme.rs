@@ -26,7 +26,6 @@ pub mod color {
     pub const LINE: Color32 = Color32::from_rgb(0x2D, 0x2D, 0x2F);
     /// Outline of drop-downs and popups.
     pub const EDGE: Color32 = Color32::from_rgb(0x4A, 0x4A, 0x4D);
-    #[allow(dead_code)] // Slider track; the shared slider of the redesign draws it.
     pub const TRACK: Color32 = Color32::from_rgb(0x70, 0x70, 0x74);
 
     /// Titles, values, button text.
@@ -35,15 +34,15 @@ pub mod color {
     pub const LABEL: Color32 = Color32::from_rgb(0xBD, 0xBD, 0xC0);
     /// Notes and footer; not on `HOVER`.
     pub const DIM: Color32 = Color32::from_rgb(0xA0, 0xA0, 0xA4);
-    #[allow(dead_code)] // Disabled state of the redesign's shared controls.
     pub const OFF: Color32 = Color32::from_rgb(0x63, 0x63, 0x67);
 
     /// Primary button with `CANVAS` text, selection tint.
     pub const ACCENT: Color32 = Color32::from_rgb(0x2A, 0xAB, 0xEE);
-    #[allow(dead_code)] // Hovered primary button of the redesign's shared controls.
     pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0x4D, 0xB9, 0xF1);
     /// Focus ring, selection frame, selected tiles, "changed" dot.
     pub const FOCUS: Color32 = Color32::from_rgb(0x7C, 0xCB, 0xF5);
+    /// The accent at 28 %: selected text, the fill of the old progress bars.
+    pub const TINT: Color32 = Color32::from_rgba_unmultiplied_const(0x2A, 0xAB, 0xEE, 71);
 
     /// Status and meter only, like `WARN` and `BAD`.
     pub const OK: Color32 = Color32::from_rgb(0x5F, 0xBF, 0x8A);
@@ -91,7 +90,6 @@ pub mod metric {
     pub const BUTTON_L: f32 = 32.0;
     #[allow(dead_code)] // Icon buttons of the redesign's tool strip.
     pub const STRIP_ICON: f32 = 36.0;
-    #[allow(dead_code)] // Height of the redesign's tiles.
     pub const TILE_H: f32 = 54.0;
     /// Rows of the track table.
     pub const ROW_H: f32 = 28.0;
@@ -104,7 +102,6 @@ pub mod metric {
     pub const RADIUS_POPUP: u8 = 8;
     #[allow(dead_code)] // Side margin of the redesign's panel.
     pub const PANEL_X: f32 = 20.0;
-    #[allow(dead_code)] // Margin above and below the redesign's section lines.
     pub const PANEL_Y: f32 = 14.0;
     pub const INSPECTOR_W: f32 = 340.0;
     pub const INSPECTOR_MIN_W: f32 = 290.0;
@@ -230,7 +227,7 @@ fn style(s: &mut egui::Style) {
     v.warn_fg_color = WARN;
     v.error_fg_color = BAD;
     v.weak_text_color = Some(DIM);
-    v.selection.bg_fill = alpha(ACCENT, 0.28);
+    v.selection.bg_fill = TINT;
     // egui outlines a focused text field with this stroke: the focus must be clearly visible.
     v.selection.stroke = Stroke::new(1.5, FOCUS);
     v.text_cursor.stroke = Stroke::new(2.0, FOCUS);

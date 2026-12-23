@@ -10,7 +10,7 @@ use eframe::egui::{self, Button, RichText, Ui, Vec2};
 use super::SlicerApp;
 use crate::ui::icons;
 use crate::ui::theme::{self, color, metric, space};
-use crate::ui::widgets::{self as w, Tone};
+use crate::ui::widgets::{self as w, Kind, Tone};
 use crate::update::{self, Found, NoteLine, Prefs};
 
 pub(super) type UpdateSlot = Arc<Mutex<Option<update::Checked>>>;
@@ -143,37 +143,30 @@ impl SlicerApp {
         w::property(ui, "This version", None, |ui| {
             ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).font(theme::body()).color(color::TEXT));
         });
-        let r = ui
-            .add_enabled_ui(!busy, |ui| w::button_wide(ui, icons::REDO, "Check for updates"))
-            .inner
-            .on_hover_text("Asks GitHub now whether a newer version is published. The window stays usable meanwhile.")
-            .on_disabled_hover_text("A check is running.");
-        if r.clicked() {
+        let why = busy.then_some("A check is running");
+        if w::button_wide(ui, Kind::Secondary, "Check for updates", "Ask GitHub now for a newer version", why).clicked() {
             let ctx = ui.ctx().clone();
             self.start_update_check(&ctx, true);
         }
         let mut auto = self.updates.prefs.auto;
-        if ui
-            .checkbox(&mut auto, "Check automatically (once a day)")
-            .on_hover_text("Asks GitHub in the background at most once a day and shows a note in the status bar when a newer version is out. Only the program's version number is sent.")
-            .changed()
-        {
+        let tip = "Only the program's version number is sent";
+        if w::checkbox(ui, &mut auto, "Check automatically (once a day)", tip, None).changed() {
             self.updates.prefs.auto = auto;
             self.updates.prefs.save();
         }
         if busy {
             w::busy(ui, "Asking GitHub …");
         } else if let Some(e) = self.updates.error.clone() {
-            w::note(ui, Tone::Error, &e);
+            w::problem(ui, &e, "");
         }
         let last = self.updates.prefs.last_check;
         if last > 0 {
-            w::hint(ui, &format!("Last checked {}", fmt_local(last)));
+            w::note(ui, &format!("Last checked {}", fmt_local(last)));
         }
 
         let Some(found) = self.updates.found.clone() else {
             if !busy && self.updates.error.is_none() {
-                w::hint(ui, "Not checked yet.");
+                w::note(ui, "Not checked yet.");
             }
             return;
         };
@@ -181,7 +174,7 @@ impl SlicerApp {
         match found.newest() {
             None => {
                 if self.updates.manual_done || last > 0 {
-                    w::note(ui, Tone::Success, "You have the newest version.");
+                    w::message(ui, Tone::Success, "You have the newest version.");
                 }
                 if let Some(this) = &found.this {
                     if !update::note_lines(&this.notes).is_empty() {
@@ -198,25 +191,20 @@ impl SlicerApp {
                 } else {
                     format!("Version {} is available.", newest.version)
                 };
-                w::note(ui, Tone::Update, &text);
-                if w::button_wide(ui, icons::EXPORT, &format!("Download v{} …", newest.version))
-                    .on_hover_text("Opens the release page in your browser. Download vinyl-slicer-windows.zip there, close this program and unpack the new vinyl-slicer.exe over the old one.")
-                    .clicked()
-                {
+                w::message(ui, Tone::Update, &text);
+                let text = format!("Download v{}…", newest.version);
+                if w::button_wide(ui, Kind::Secondary, &text, "Open the release page in your browser", None).clicked() {
                     self.open_link(&newest.url);
                 }
                 let skipped = !self.updates.prefs.announces(&newest);
                 ui.horizontal_wrapped(|ui| {
                     if skipped {
-                        w::hint(ui, "Skipped: no note in the status bar for this version.");
-                        if w::button(ui, icons::RESET, "Remind me again").clicked() {
+                        w::note(ui, "Skipped: no note in the status bar for this version.");
+                        if w::button(ui, Kind::Secondary, "Remind me again", "", None).clicked() {
                             self.updates.prefs.skip.clear();
                             self.updates.prefs.save();
                         }
-                    } else if w::button(ui, icons::CLOSE, "Skip this version")
-                        .on_hover_text("No note in the status bar for this version; a newer one is announced again.")
-                        .clicked()
-                    {
+                    } else if w::button(ui, Kind::Secondary, "Skip this version", "Stay quiet until a newer one is out", None).clicked() {
                         self.updates.prefs.skip = newest.version.to_string();
                         self.updates.prefs.save();
                     }
@@ -227,10 +215,10 @@ impl SlicerApp {
         }
         ui.add_space(space::XS);
         ui.horizontal_wrapped(|ui| {
-            if w::button(ui, icons::FILE_TEXT, "All changes").on_hover_text("The complete change log on GitHub").clicked() {
+            if w::button(ui, Kind::Secondary, "All changes", "The complete change log on GitHub", None).clicked() {
                 self.open_link(update::CHANGELOG_PAGE);
             }
-            if w::button(ui, icons::LINK, "Releases").on_hover_text("Every published version on GitHub").clicked() {
+            if w::button(ui, Kind::Secondary, "Releases", "Every published version on GitHub", None).clicked() {
                 self.open_link(update::RELEASES_PAGE);
             }
         });
@@ -299,7 +287,7 @@ fn notes(ui: &mut Ui, releases: &[update::Release]) {
                 ui.label(RichText::new(format!("v{}{date}", r.version)).strong().color(color::TEXT));
                 let lines = update::note_lines(&r.notes);
                 if lines.is_empty() {
-                    w::hint(ui, "No notes for this version.");
+                    w::note(ui, "No notes for this version.");
                 }
                 for l in lines {
                     match l {
@@ -321,7 +309,7 @@ fn notes(ui: &mut Ui, releases: &[update::Release]) {
                 }
             }
             if releases.len() > 5 {
-                w::hint(ui, &format!("… and {} older versions under All changes.", releases.len() - 5));
+                w::note(ui, &format!("… and {} older versions under All changes.", releases.len() - 5));
             }
         });
 }

@@ -12,7 +12,7 @@ use crate::discogs;
 use crate::export::Format;
 use crate::ui::icons;
 use crate::ui::theme::{self, color, metric, space};
-use crate::ui::widgets::{self as w, Tone};
+use crate::ui::widgets::{self as w, Kind, Tone};
 
 const SHORTCUTS: &str = "Waveform\n\
     • Drag a start flag (pointing right) or an end flag (pointing left) to move it\n\
@@ -29,6 +29,18 @@ const SHORTCUTS: &str = "Waveform\n\
     • Esc while dragging a flag: put it back · Up / Down: select the previous / next track\n\
     • Esc: clear the selection";
 
+/// The tooltip of Undo or Redo: what the step changes, its name cut to fit, then the key.
+fn step_tip(name: &str, step: Option<&str>, key: &str) -> String {
+    let Some(step) = step else { return format!("{name} ({key})") };
+    let room = 60usize.saturating_sub(format!("{name}:  ({key})").chars().count());
+    let step = if step.chars().count() > room {
+        format!("{}…", step.chars().take(room - 1).collect::<String>())
+    } else {
+        step.to_owned()
+    };
+    format!("{name}: {step} ({key})")
+}
+
 impl SlicerApp {
     // ------------------------------------------------------------------ toolbar
 
@@ -38,28 +50,27 @@ impl SlicerApp {
         let width = ui.available_width();
         let (compact, tight) = (width < 1040.0, width < 820.0);
         ui.horizontal_centered(|ui| {
-            let open = if tight { w::icon_button(ui, icons::OPEN, "Open") } else { w::button(ui, icons::OPEN, "Open") };
-            if open.on_hover_text("Open a vinyl side (WAV, FLAC, AIFF, MP3, Opus …)").clicked() {
+            let tip = "Open a vinyl side";
+            let open = if tight { w::icon_button(ui, icons::OPEN, "Open", tip, None) } else { w::button(ui, Kind::Secondary, "Open", tip, None) };
+            if open.clicked() {
                 self.open_dialog();
             }
-            let demo = if tight { w::icon_button(ui, icons::DEMO, "Demo side") } else { w::button(ui, icons::DEMO, "Demo") };
-            if demo.on_hover_text("Artificial vinyl side with crackle, to try the program").clicked() {
+            let tip = "Demo side with crackle, to try the program";
+            let demo = if tight { w::icon_button(ui, icons::DEMO, "Demo", tip, None) } else { w::button(ui, Kind::Secondary, "Demo", tip, None) };
+            if demo.clicked() {
                 self.load_demo();
             }
             w::toolbar_divider(ui);
 
             let has = self.audio.is_some();
+            let closed = (!has).then_some("Open a side first");
             ui.add_enabled_ui(has, |ui| {
-                if w::icon_button(ui, icons::TO_START, "Jump to the start of the music (Home)").clicked() {
+                if w::icon_button(ui, icons::TO_START, "Go to music start", "Go to music start (Home)", closed).clicked() {
                     self.player.seek(self.side_start);
                 }
                 let playing = self.player.is_playing();
-                let (icon, text) = if playing { (icons::PAUSE, "Pause") } else { (icons::PLAY, "Play") };
-                // Fixed width: the controls to the right never move when the label changes.
-                let r = ui
-                    .add(Button::new(icons::label(icon, text)).min_size(Vec2::new(88.0, metric::BUTTON_H)))
-                    .on_hover_text("Play or pause (Space)");
-                if r.clicked() {
+                let (icon, name, tip) = if playing { (icons::PAUSE, "Pause", "Pause (Space)") } else { (icons::PLAY, "Play", "Play (Space)") };
+                if w::icon_button(ui, icon, name, tip, closed).clicked() {
                     self.player.toggle();
                 }
                 // Fixed width as well; compact shows the position only (the length is in
@@ -74,59 +85,40 @@ impl SlicerApp {
                     .on_hover_text("Playhead / length of the side");
             });
             w::toolbar_divider(ui);
-            ui.add_enabled_ui(has, |ui| {
-                let mid = self.view_start + self.view_len / 2.0;
-                if w::icon_button(ui, icons::ZOOM_OUT, "Zoom out (mouse wheel)").clicked() {
-                    self.zoom_at(mid, 2.0);
-                }
-                if w::icon_button(ui, icons::ZOOM_IN, "Zoom in (mouse wheel)").clicked() {
-                    self.zoom_at(mid, 0.5);
-                }
-                let fit = if compact { w::icon_button(ui, icons::FIT, "Fit: show the whole side") } else { w::button(ui, icons::FIT, "Fit") };
-                if fit.on_hover_text("Show the whole side").clicked() {
-                    self.show_range(0.0, self.duration());
-                }
-            });
+            let mid = self.view_start + self.view_len / 2.0;
+            if w::icon_button(ui, icons::ZOOM_OUT, "Zoom out", "Zoom out, or use the mouse wheel", closed).clicked() {
+                self.zoom_at(mid, 2.0);
+            }
+            if w::icon_button(ui, icons::ZOOM_IN, "Zoom in", "Zoom in, or use the mouse wheel", closed).clicked() {
+                self.zoom_at(mid, 0.5);
+            }
+            let tip = "Fit: show the whole side";
+            let fit = if compact { w::icon_button(ui, icons::FIT, "Fit", tip, closed) } else { w::button(ui, Kind::Secondary, "Fit", tip, closed) };
+            if fit.clicked() {
+                self.show_range(0.0, self.duration());
+            }
 
             // Undo / redo: every change to the cut list is a step (see history.rs).
             let can_undo = has && self.history.can_undo();
             let can_redo = has && self.history.can_redo();
-            let undo_tip = self.history.undo_label().map_or_else(|| "Undo (Ctrl+Z)".to_string(), |l| format!("Undo (Ctrl+Z): {l}"));
-            let redo_tip = self.history.redo_label().map_or_else(|| "Redo (Ctrl+Y)".to_string(), |l| format!("Redo (Ctrl+Y): {l}"));
-            let r = ui
-                .add_enabled_ui(can_undo, |ui| w::icon_button(ui, icons::UNDO, "Undo"))
-                .inner
-                .on_hover_text(undo_tip)
-                .on_disabled_hover_text(if has { "Nothing to undo yet" } else { "Open a side first" });
-            if r.clicked() {
+            let undo_tip = step_tip("Undo", self.history.undo_label(), "Ctrl+Z");
+            let redo_tip = step_tip("Redo", self.history.redo_label(), "Ctrl+Y");
+            let why = (!can_undo).then_some(if has { "Nothing to undo yet" } else { "Open a side first" });
+            if w::icon_button(ui, icons::UNDO, "Undo", &undo_tip, why).clicked() {
                 self.undo();
             }
-            let r = ui
-                .add_enabled_ui(can_redo, |ui| w::icon_button(ui, icons::REDO_STEP, "Redo"))
-                .inner
-                .on_hover_text(redo_tip)
-                .on_disabled_hover_text("Nothing to redo");
-            if r.clicked() {
+            if w::icon_button(ui, icons::REDO_STEP, "Redo", &redo_tip, (!can_redo).then_some("Nothing to redo")).clicked() {
                 self.redo();
             }
             w::toolbar_divider(ui);
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let r = ui
-                    .add_enabled_ui(has, |ui| w::primary(ui, icons::EXPORT, "Save & export"))
-                    .inner
-                    .on_hover_text("Cut lists and track files: opens the save options in the inspector")
-                    .on_disabled_hover_text("Open a side first");
-                if r.clicked() {
+                if w::button(ui, Kind::Primary, "Save & export", "Cut lists and track files", closed).clicked() {
                     self.show_inspector = true;
                     self.open_save = true;
                     self.scroll_to_save = true;
                 }
-                let name = if self.show_inspector { "Hide the inspector" } else { "Show the inspector" };
-                let r = ui.add(Button::selectable(self.show_inspector, RichText::new(icons::INSPECTOR).font(theme::icon(metric::ICON_BAR))).min_size(Vec2::splat(metric::BUTTON_H)));
-                if r.on_hover_text(name).clicked() {
-                    self.show_inspector = !self.show_inspector;
-                }
+                w::icon_toggle(ui, &mut self.show_inspector, icons::INSPECTOR, "Inspector", None);
             });
         });
     }
@@ -178,23 +170,23 @@ impl SlicerApp {
                 ui.label(RichText::new("Loading and analysing").font(theme::title()).color(color::TEXT));
                 ui.label(RichText::new(name).color(color::DIM));
                 ui.add_space(space::S);
-                w::hint(ui, "Decoding, the level curve and the spectrogram take a few seconds for a whole side.");
+                w::note(ui, "A whole side takes a few seconds.");
                 return;
             }
             ui.label(RichText::new(icons::WAVEFORM).font(theme::icon(metric::ICON_HERO)).color(color::DIM));
             ui.add_space(space::S);
             ui.label(RichText::new("Drop a vinyl side here").font(theme::title()).color(color::TEXT));
-            w::hint(ui, "WAV, FLAC, AIFF, MP3, Opus and more. The pauses between the tracks are found automatically.");
+            w::note(ui, "WAV, FLAC, AIFF, MP3, Opus and more.");
             if let Some(e) = self.load_error.clone() {
                 ui.add_space(space::S);
-                w::note(ui, Tone::Error, &format!("Could not open the file: {e}"));
+                w::problem(ui, "Could not open the file", &e);
             }
             ui.add_space(space::L);
-            if w::primary(ui, icons::OPEN, "Open side …").clicked() {
+            if w::button(ui, Kind::Primary, "Open side…", "", None).clicked() {
                 self.open_dialog();
             }
             ui.add_space(space::XS);
-            if w::button(ui, icons::DEMO, "Try the demo side").on_hover_text("Artificial vinyl side with crackle").clicked() {
+            if w::button(ui, Kind::Secondary, "Try demo side", "Artificial vinyl side with crackle", None).clicked() {
                 self.load_demo();
             }
         });
@@ -294,9 +286,9 @@ impl SlicerApp {
             w::section_title(ui, icons::LIST, "Track");
             ui.add_space(space::XS);
             if self.audio.is_none() {
-                w::hint(ui, "Open a side or try the demo. The selected track's title and boundaries appear here.");
+                w::note(ui, "Open a side or try the demo.");
             } else {
-                w::hint(ui, "Select a track in the waveform or the track list to edit its title and boundaries.");
+                w::note(ui, "Select a track to edit its title and times.");
             }
             return;
         };
@@ -343,13 +335,13 @@ impl SlicerApp {
 
         ui.add_space(space::XS);
         ui.horizontal_wrapped(|ui| {
-            if w::button(ui, icons::PLAY, "Play").on_hover_text("Play from the track start").clicked() {
+            if w::button(ui, Kind::Secondary, "Play", "Play from the track start", None).clicked() {
                 self.player.play_range(s, None);
             }
-            if i > 0 && w::button(ui, icons::LISTEN, "Transition").on_hover_text("Listen from 4 s before to 4 s after the start").clicked() {
+            if i > 0 && w::button(ui, Kind::Secondary, "Transition", "Listen from 4 s before to 4 s after the start", None).clicked() {
                 self.player.play_range(s - 4.0, Some(s + 4.0));
             }
-            if w::button(ui, icons::FIT, "Show").on_hover_text("Fit this track into the waveform view").clicked() {
+            if w::button(ui, Kind::Secondary, "Show", "Fit this track into the waveform view", None).clicked() {
                 let pad = ((e - s) * 0.04).max(0.5);
                 self.show_range(s - pad, e + pad);
             }
@@ -357,18 +349,12 @@ impl SlicerApp {
         ui.horizontal_wrapped(|ui| {
             let ph = self.player.position();
             let can_split = ph > s + 0.2 && ph < e - 0.2;
-            let r = ui
-                .add_enabled_ui(can_split, |ui| w::button(ui, icons::SPLIT, "Split at playhead"))
-                .inner
-                .on_hover_text("Split this track at the playhead (M)")
-                .on_disabled_hover_text("Put the playhead inside this track first, or double-click in the waveform.");
-            if r.clicked() {
+            let why = (!can_split).then_some("Put the playhead inside this track first");
+            if w::button(ui, Kind::Secondary, "Split at playhead", "Split this track at the playhead (M)", why).clicked() {
                 self.add_cut(ph);
             }
             if i > 0 {
-                let r = w::button(ui, icons::JOIN, "Join with previous")
-                    .on_hover_text("Removes this start, so the track joins the one before (Delete, or right-click its start flag).");
-                if r.clicked() {
+                if w::button(ui, Kind::Secondary, "Join with previous", "Join with the track before (Delete)", None).clicked() {
                     self.join_with_previous(i);
                 }
             }
@@ -376,8 +362,6 @@ impl SlicerApp {
     }
 
     fn detection_section(&mut self, ui: &mut Ui) {
-        w::hint(ui, "Splits the side into tracks at the pauses. The pauses are found with a click-proof level curve – clicks and crackle in them do not disturb it.");
-        ui.add_space(space::XS);
         let slider_w = |ui: &mut Ui| ui.spacing_mut().slider_width = (ui.available_width() - 72.0).max(80.0);
         w::property(
             ui,
@@ -413,33 +397,27 @@ impl SlicerApp {
             slider_w(ui);
             ui.add(Slider::new(&mut self.settings.post_roll, 0.0..=4.0).suffix(" s"));
         });
-        w::property(ui, "Pauses", Some("What happens to the pause between two tracks."), |ui| {
-            ui.vertical(|ui| {
-                ui.radio_value(&mut self.settings.gapless, false, "Leave out")
-                    .on_hover_text("Like your RX regions: each track runs from its first sound (minus pre-roll) to its fade-out (plus post-roll). The pause between belongs to no track; in the CUE file it is INDEX 00.");
-                ui.radio_value(&mut self.settings.gapless, true, "Gapless")
-                    .on_hover_text("The pause stays on the track before; the tracks follow each other without a hole.");
-            });
-        });
+        w::segmented(
+            ui,
+            "Pauses",
+            &mut self.settings.gapless,
+            &[(false, "Leave out", "Pauses belong to no track; CUE marks them INDEX 00"), (true, "Gapless", "Each pause stays on the track before it")],
+        );
         if self.settings_pending {
-            w::note(ui, Tone::Warning, "Settings changed – Split again replaces the cuts; Undo (Ctrl+Z) brings your hand edits back.");
+            w::note(ui, "Replaces your hand-set cuts.");
         }
         ui.horizontal_wrapped(|ui| {
-            let r = ui
-                .add_enabled_ui(self.audio.is_some(), |ui| w::button(ui, icons::REDO, "Split again"))
-                .inner
-                .on_hover_text("Find the pauses again with these settings. Undo (Ctrl+Z) brings the cuts before it back.")
-                .on_disabled_hover_text("Open a side first");
-            if r.clicked() {
+            let why = self.audio.is_none().then_some("Open a side first");
+            if w::button(ui, Kind::Secondary, "Split again", "Find the pauses again; Undo brings the cuts back", why).clicked() {
                 self.redetect("Split again");
             }
-            if w::button(ui, icons::RESET, "Defaults").on_hover_text("Reset the settings above (the track count stays)").clicked() {
+            if w::button(ui, Kind::Secondary, "Defaults", "Reset these settings; the track count stays", None).clicked() {
                 let count = self.settings.track_count;
                 self.settings = Settings { track_count: count, ..Settings::default() };
             }
         });
         if !self.detect_note.is_empty() {
-            w::note(ui, Tone::Warning, &self.detect_note.clone());
+            w::problem(ui, &self.detect_note, "");
         }
         if let Some(an) = &self.analysis {
             let (floor, music, threshold) = (an.floor_db, an.music_db, self.threshold_db);
@@ -454,14 +432,14 @@ impl SlicerApp {
                     w::status(ui, Tone::Manual, &format!("{manual} by hand"));
                 }
             });
-            w::hint(ui, &format!("Groove noise {floor:.0} dB · Music {music:.0} dB · Threshold {threshold:.0} dB"));
+            w::note(ui, &format!("Groove noise {floor:.0} dB · Music {music:.0} dB · Threshold {threshold:.0} dB"));
         }
     }
 
     // ------------------------------------------------------------------ Discogs
 
     fn discogs_section(&mut self, ui: &mut Ui) {
-        w::hint(ui, "Track titles and tags from a Discogs release.");
+        w::note(ui, "Track titles and tags from a Discogs release.");
         ui.add_space(space::XS);
         let busy = self.discogs_job.is_some();
         let mut load = false;
@@ -472,7 +450,7 @@ impl SlicerApp {
                     .desired_width((ui.available_width() - 76.0).max(60.0)),
             );
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let clicked = ui.add_enabled(!busy, Button::new("Load").min_size(Vec2::new(64.0, metric::BUTTON_H))).clicked();
+            let clicked = w::button(ui, Kind::Secondary, "Load", "Load the release", busy.then_some("A release is loading")).clicked();
             load = (clicked || enter) && !busy;
         });
         if load {
@@ -483,7 +461,7 @@ impl SlicerApp {
         }
         self.token_ui(ui);
         if !self.discogs_error.is_empty() {
-            w::note(ui, Tone::Error, &self.discogs_error.clone());
+            w::problem(ui, &self.discogs_error, "");
         }
 
         let mut side_changed = false;
@@ -511,7 +489,7 @@ impl SlicerApp {
                     });
                 });
             }
-            if w::button(ui, icons::CLOSE, "Remove release").on_hover_text("Forget the release; the titles stay as they are").clicked() {
+            if w::button(ui, Kind::Quiet, "Remove release", "Forget the release; the titles stay as they are", None).clicked() {
                 clear = true;
             }
         }
@@ -526,16 +504,13 @@ impl SlicerApp {
         }
         if let Some(n) = self.discogs_side_count() {
             if n != found {
-                w::note(ui, Tone::Warning, &format!("Discogs lists {n} tracks, {found} were found."));
-                if w::button(ui, icons::DETECT, &format!("Look for {n} tracks"))
-                    .on_hover_text("Sets the track count to the Discogs tracklist and detects again: exactly that many cuts are placed at the clearest pauses.")
-                    .clicked()
-                {
+                w::problem(ui, &format!("Discogs lists {n} tracks, {found} were found."), "");
+                if w::button(ui, Kind::Secondary, &format!("Look for {n} tracks"), "Split again into this many tracks", None).clicked() {
                     set_count = Some(n);
                 }
             }
-            ui.checkbox(&mut self.discogs_tag, "Tag the track files and name them from Discogs");
-            ui.checkbox(&mut self.album_folder, "Album folder: Artist \\ Artist - Year - Album");
+            w::checkbox(ui, &mut self.discogs_tag, "Discogs tags and names", "Tag the track files and name them from Discogs", None);
+            w::checkbox(ui, &mut self.album_folder, "Album folder", "Artist \\ Artist - Year - Album", None);
             egui::CollapsingHeader::new("Your tags (not on Discogs)").default_open(false).show(ui, |ui| {
                 w::property(ui, "Encoded by", None, |ui| {
                     ui.add(TextEdit::singleline(&mut self.tag_opts.encoded_by).desired_width(f32::INFINITY));
@@ -560,13 +535,11 @@ impl SlicerApp {
                 w::property(ui, "API token", Some("Read from the DISCOGS_TOKEN environment variable"), |ui| {
                     ui.label(RichText::new(icons::label(icons::KEY, &discogs::mask(&tok))).font(theme::body()).color(color::OK));
                     if self.token_in_user_env {
-                        remove = w::button(ui, icons::DELETE, "Remove")
-                            .on_hover_text(format!("Deletes {} from your Windows user environment.", discogs::TOKEN_ENV))
-                            .clicked();
+                        remove = w::button(ui, Kind::Secondary, "Remove", "Delete the token from your Windows user environment", None).clicked();
                     }
                 });
                 if !self.token_in_user_env {
-                    w::hint(ui, "The token is set outside this program.");
+                    w::note(ui, "The token is set outside this program.");
                 }
                 if remove {
                     self.token_msg = match discogs::remove_token() {
@@ -587,7 +560,7 @@ impl SlicerApp {
                     );
                     let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let has = !self.token_input.trim().is_empty();
-                    let clicked = ui.add_enabled(has, Button::new("Save").min_size(Vec2::new(64.0, metric::BUTTON_H))).clicked();
+                    let clicked = w::button(ui, Kind::Secondary, "Save", "Save the token", (!has).then_some("Paste a token first")).clicked();
                     save = (clicked || enter) && has;
                 });
                 if save {
@@ -607,7 +580,7 @@ impl SlicerApp {
             }
         }
         if !self.token_msg.is_empty() {
-            w::hint(ui, &self.token_msg.clone());
+            w::message(ui, Tone::Neutral, &self.token_msg);
         }
     }
 
@@ -620,7 +593,7 @@ impl SlicerApp {
 
         // Cut list: describes the cuts, the audio stays untouched.
         w::subheading(ui, "Cut list");
-        w::hint(ui, "Saved next to the audio file. The audio itself stays untouched.");
+        w::note(ui, "Saved beside the side. The audio stays untouched.");
         let mut album_edited = false;
         w::property(ui, "Artist - Album", Some("Written into the cut list as performer and album title."), |ui| {
             album_edited = ui.add(TextEdit::singleline(&mut self.album).desired_width(f32::INFINITY)).lost_focus();
@@ -628,35 +601,30 @@ impl SlicerApp {
         if album_edited {
             self.record("Artist - Album changed");
         }
-        ui.checkbox(&mut self.sidecar.cue, "CUE file (.cue)");
-        ui.checkbox(&mut self.sidecar.llc, "LosslessCut project (-proj.llc)");
-        ui.checkbox(&mut self.sidecar.markers, "RX marker list (.txt)")
-            .on_hover_text("Same format as the marker export of iZotope RX – the vinylpipe step 'side' keeps working as before.");
+        w::checkbox(ui, &mut self.sidecar.cue, "CUE file (.cue)", "", None);
+        w::checkbox(ui, &mut self.sidecar.llc, "LosslessCut project (-proj.llc)", "", None);
+        w::checkbox(ui, &mut self.sidecar.markers, "RX marker list (.txt)", "", None);
         let any = self.sidecar.cue || self.sidecar.llc || self.sidecar.markers;
         let why = if !has_audio {
-            "Open a side first."
+            "Open a side first"
         } else if !has_file {
-            "The demo side has no file to save next to."
+            "The demo side has no file to save next to"
         } else {
-            "Tick at least one cut list."
+            "Tick at least one cut list"
         };
-        let r = ui
-            .add_enabled_ui(has_file && any, |ui| w::button_wide(ui, icons::SAVE, "Save cut list"))
-            .inner
-            .on_hover_text("Writes the ticked cut lists and the track names next to the audio file (asks before replacing files)")
-            .on_disabled_hover_text(why);
-        if r.clicked() {
+        let tip = "Write lists and track names; asks before replacing";
+        if w::button_wide(ui, Kind::Secondary, "Save cut list", tip, (!(has_file && any)).then_some(why)).clicked() {
             self.save_cut_list();
         }
         if has_audio && !has_file {
-            w::hint(ui, "The demo side has no file to save next to.");
+            w::note(ui, "The demo side has no file to save next to.");
         }
         match &self.cutlist_result {
             Some(Ok(m)) => {
-                w::note(ui, Tone::Success, &m.clone());
+                w::message(ui, Tone::Success, m);
             }
             Some(Err(e)) => {
-                w::note(ui, Tone::Error, &format!("Cut list not saved: {e}"));
+                w::problem(ui, "Cut list not saved", e);
             }
             None => {}
         }
@@ -669,15 +637,18 @@ impl SlicerApp {
             Some(e) => format!("Original ({e})"),
             None => "Original".into(),
         };
-        w::property(ui, "Format", Some("Original cuts the source file without re-encoding, like LosslessCut: same format, same quality, no conversion."), |ui| {
-            w::segmented(ui, &mut self.format, &[(Format::Flac, "FLAC".into()), (Format::Wav, "WAV".into()), (Format::Copy, orig.clone())]);
-        });
+        let formats = [
+            (Format::Flac, "FLAC", "Lossless, compressed"),
+            (Format::Wav, "WAV", "Lossless, uncompressed"),
+            (Format::Copy, orig.as_str(), "Same format, not re-encoded"),
+        ];
+        w::segmented(ui, "Format", &mut self.format, &formats);
         match self.format {
             Format::Copy => {
-                w::hint(ui, "No re-encoding: no quality loss and no fades. Cuts snap to the format's frame grid (a few milliseconds for MP3, AAC and Opus).");
+                w::note(ui, "No fades. Cuts snap to the format's frame grid.");
                 if self.ffmpeg.is_none() {
-                    w::note(ui, Tone::Error, "Needs ffmpeg, which was not found.");
-                    if w::button(ui, icons::OPEN, "Choose ffmpeg.exe …").clicked() {
+                    w::problem(ui, "Needs ffmpeg, which was not found.", "");
+                    if w::button(ui, Kind::Secondary, "Choose ffmpeg.exe…", "", None).clicked() {
                         if let Some(p) = rfd::FileDialog::new().add_filter("ffmpeg", &["exe"]).pick_file() {
                             crate::ffmpeg::remember(&p);
                             self.ffmpeg = crate::ffmpeg::find();
@@ -685,31 +656,31 @@ impl SlicerApp {
                     }
                 }
                 if has_audio && !has_file {
-                    w::note(ui, Tone::Warning, "The demo side has no file to cut.");
+                    w::note(ui, "The demo side has no file to cut.");
                 }
                 let out = self.faults.iter().filter(|f| f.remove).count();
                 if out > 0 {
-                    w::note(ui, Tone::Warning, &format!("Original cannot leave out the {out} marked faults. Choose FLAC (lossless) or WAV to cut them out."));
+                    w::problem(ui, &format!("Original keeps the {out} marked faults."), "Choose FLAC (lossless) or WAV to cut them out.");
                 }
             }
             _ => {
                 if let Some(a) = &self.audio {
                     let bits = a.export_bits();
-                    w::hint(ui, &format!("{bits} bit, like the source."));
+                    w::note(ui, &format!("{bits} bit, like the source."));
                 }
                 if is_lossy(src.as_deref()) {
-                    w::note(ui, Tone::Warning, "The source is lossy: FLAC/WAV keep its sound exactly but make much bigger files. \"Original\" cuts it without re-encoding.");
+                    w::note(ui, "Lossy source: FLAC and WAV only make bigger files.");
                 }
-                ui.checkbox(&mut self.fades, "Mini fade at the cuts (10 ms)").on_hover_text("Prevents audible clicks right at the cut.");
+                w::checkbox(ui, &mut self.fades, "Fade cuts, 10 ms", "Prevents audible clicks right at the cut", None);
                 let out = self.faults.iter().filter(|f| f.remove).count();
                 if out > 0 {
-                    ui.checkbox(&mut self.export_without_faults, format!("Leave out the marked faults ({out})"))
-                        .on_hover_text("Skips marked in Skip repair are cut out of the track files, with their crossfade. The audio file of the side stays as it is.");
+                    let text = format!("Leave out faults ({out})");
+                    w::checkbox(ui, &mut self.export_without_faults, &text, "Cut marked faults from the tracks; the side is kept", None);
                 }
             }
         }
         w::property(ui, "Target folder", None, |ui| {
-            if w::button(ui, icons::OPEN, "Change …").clicked() {
+            if w::button(ui, Kind::Secondary, "Change…", "Target folder for the tracks", None).clicked() {
                 if let Some(d) = rfd::FileDialog::new().set_title("Target folder for the tracks").pick_folder() {
                     self.out_dir = Some(d);
                 }
@@ -725,21 +696,16 @@ impl SlicerApp {
         let ext = self.format.ext(src.as_deref()).to_ascii_uppercase();
         let can = has_audio && !busy && (self.format != Format::Copy || (self.ffmpeg.is_some() && has_file));
         let why = if !has_audio {
-            "Open a side first."
+            "Open a side first"
         } else if busy {
-            "An export is running."
+            "An export is running"
         } else if self.ffmpeg.is_none() {
-            "Original needs ffmpeg."
+            "Original needs ffmpeg"
         } else {
-            "The demo side has no file to cut."
+            "The demo side has no file to cut"
         };
         let label = if has_audio { format!("Export {n} tracks as {ext}") } else { "Export tracks".into() };
-        let r = ui
-            .add_enabled_ui(can, |ui| w::primary_wide(ui, icons::EXPORT, &label))
-            .inner
-            .on_hover_text("Writes one audio file per track into the target folder (asks before replacing files)")
-            .on_disabled_hover_text(why);
-        if r.clicked() {
+        if w::button_wide(ui, Kind::Primary, &label, "One file per track; asks before replacing files", (!can).then_some(why)).clicked() {
             self.start_export();
         }
         if let Some(job) = &self.export_job {
@@ -750,16 +716,16 @@ impl SlicerApp {
             ui.add(
                 egui::ProgressBar::new(done as f32 / total.max(1) as f32)
                     .desired_height(20.0)
-                    .fill(theme::alpha(color::ACCENT, 0.28))
+                    .fill(color::TINT)
                     .text(RichText::new(format!("Exporting {done} of {total}")).color(color::TEXT)),
             );
         }
         match &self.export_result {
             Some(Ok(m)) => {
-                w::note(ui, Tone::Success, &m.clone());
+                w::message(ui, Tone::Success, m);
             }
             Some(Err(e)) => {
-                w::note(ui, Tone::Error, &e.clone());
+                w::problem(ui, e, "");
             }
             None => {}
         }
@@ -780,12 +746,8 @@ impl SlicerApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add(Button::new(icons::label(icons::INFO, "Shortcuts")).frame_when_inactive(false).min_size(Vec2::new(0.0, metric::BUTTON_H)))
                     .on_hover_text(SHORTCUTS);
-                let r = ui
-                    .add_enabled_ui(has_file, |ui| w::button(ui, icons::FILE_TEXT, "Names from file"))
-                    .inner
-                    .on_hover_text("Read track names from the text file beside the side (one line per track, e.g. copied from Discogs)")
-                    .on_disabled_hover_text("Only for a side opened from a file");
-                if r.clicked() {
+                let why = (!has_file).then_some("Only for a side opened from a file");
+                if w::button(ui, Kind::Secondary, "Names from file", "Read the track names file beside the side", why).clicked() {
                     self.load_names_from_side();
                 }
             });

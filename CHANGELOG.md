@@ -15,6 +15,9 @@ not for developers.
 
 - A new look: neutral dark grays with a sky blue accent, the Inter font with
   digits of equal width, and new icons.
+- Buttons, checkboxes and choices look and work alike. Buttons show text or an
+  icon, keyboard focus has a ring around the control, and a disabled button says
+  what is missing. Many tooltips and panel texts are shorter.
 - Messages that were still German are now English: a file that cannot be opened,
   read or decoded, an unsupported or empty file, a failed FLAC export, an
   unreadable time in a marker list, missing sound output, the name of the demo

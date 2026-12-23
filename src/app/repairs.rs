@@ -12,7 +12,7 @@ use super::{SlicerApp, fmt_ms};
 use crate::faults::{self, Fault, Kind};
 use crate::ui::icons;
 use crate::ui::theme::{self, alpha, color, metric, space};
-use crate::ui::widgets::{self as w, Tone};
+use crate::ui::widgets::{self as w, Kind as Button, Tone};
 
 /// Progress (0..1) of "Find skips" and its result.
 pub(super) type FaultSlot = Arc<Mutex<(f32, Option<Vec<Fault>>)>>;
@@ -337,10 +337,7 @@ impl SlicerApp {
     }
 
     pub(super) fn faults_section(&mut self, ui: &mut Ui) {
-        w::hint(
-            ui,
-            "Finds skips (a piece of groove plays again) and thumps (the needle knocked, e.g. jumping forward – only marked). Marked parts are left out while playing and in FLAC / WAV files; the audio file never changes.",
-        );
+        w::note(ui, "Marked parts are left out; the audio file never changes.");
         ui.add_space(space::XS);
         let has = self.audio.is_some();
         let progress = self.fault_job.as_ref().map(|j| j.lock().unwrap().0);
@@ -348,46 +345,33 @@ impl SlicerApp {
             ui.add(
                 egui::ProgressBar::new(p)
                     .desired_height(20.0)
-                    .fill(alpha(color::ACCENT, 0.28))
+                    .fill(color::TINT)
                     .text(RichText::new(format!("Looking for skips … {:.0} %", p * 100.0)).color(color::TEXT)),
             );
         } else {
-            let r = ui
-                .add_enabled_ui(has, |ui| w::button_wide(ui, icons::DETECT, "Find skips"))
-                .inner
-                .on_hover_text("Compares every half second with the 4 seconds before it: a skip repeats the groove almost sample for sample, music never does. Also looks for thumps: a single hard knock in the low end, far louder than the music and over within about 25 ms. Takes a few seconds for a whole side.")
-                .on_disabled_hover_text("Open a side first");
-            if r.clicked() {
+            let why = (!has).then_some("Open a side first");
+            if w::button_wide(ui, Button::Secondary, "Find skips", "Look for skips and thumps; takes a few seconds", why).clicked() {
                 self.start_find_skips();
             }
         }
         ui.horizontal_wrapped(|ui| {
-            let r = ui
-                .add_enabled_ui(has, |ui| w::button(ui, icons::PLUS, "Mark at playhead"))
-                .inner
-                .on_hover_text("Marks half a second at the playhead, to adjust with its brackets. Or hold Shift and drag across the waveform.")
-                .on_disabled_hover_text("Open a side first");
-            if r.clicked() {
+            let why = (!has).then_some("Open a side first");
+            if w::button(ui, Button::Secondary, "Mark at playhead", "Mark half a second here, or Shift+drag the waveform", why).clicked() {
                 let t = self.player.position();
                 self.add_fault(t, t + 0.5);
             }
-            let r = ui
-                .add_enabled_ui(has, |ui| w::button(ui, icons::OPEN, "Load list …"))
-                .inner
-                .on_hover_text("Reads a fault list (or any iZotope RX marker list: its regions become faults)")
-                .on_disabled_hover_text("Open a side first");
-            if r.clicked() {
+            if w::button(ui, Button::Secondary, "Load list…", "Read a fault list or an RX marker list", why).clicked() {
                 self.load_faults_dialog();
             }
         });
-        ui.checkbox(&mut self.skip_playback, "Leave marked parts out while playing")
-            .on_hover_text("Play the side as the exported tracks will sound. Switch it off to hear the side exactly as recorded.");
+        let tip = "Off: hear the side exactly as recorded";
+        w::checkbox(ui, &mut self.skip_playback, "Leave marked parts out while playing", tip, None);
         match &self.faults_msg {
             Some(Ok(m)) => {
-                w::note(ui, Tone::Neutral, &m.clone());
+                w::message(ui, Tone::Neutral, m);
             }
             Some(Err(e)) => {
-                w::note(ui, Tone::Error, &e.clone());
+                w::problem(ui, e, "");
             }
             None => {}
         }
@@ -462,16 +446,12 @@ impl SlicerApp {
 
         ui.add_space(space::S);
         let has_file = self.audio.as_ref().is_some_and(|a| a.path.is_some());
-        let r = ui
-            .add_enabled_ui(has_file, |ui| w::button_wide(ui, icons::SAVE, "Save fault list"))
-            .inner
-            .on_hover_text("Writes <name>-faults.txt beside the side (iZotope RX marker format). It is read again when the side is opened.")
-            .on_disabled_hover_text("The demo side has no file to save next to.");
-        if r.clicked() {
+        let why = (!has_file).then_some("The demo side has no file to save next to");
+        if w::button_wide(ui, Button::Secondary, "Save fault list", "Writes <name>-faults.txt beside the side", why).clicked() {
             self.save_faults();
         }
         if has_file && self.faults != self.faults_saved {
-            w::hint(ui, "Changes not saved yet.");
+            w::note(ui, "Changes not saved yet.");
         }
     }
 
@@ -491,30 +471,19 @@ impl SlicerApp {
                         let times = (f.len() / lag).round() as u32 + 1;
                         format!("Skip: {lag:.3} s of groove play {times} times ({:.0} % alike)", f.score * 100.0)
                     }
-                    Kind::Thump { db } => format!("Thump: a knock {db:.0} dB above the music – the needle landing after a jump, or a deep scratch."),
-                    Kind::Manual => "Marked by hand. Joined with an equal-power crossfade, as the two sides need not match.".into(),
+                    Kind::Thump { db } => format!("Thump: a knock {db:.0} dB above the music."),
+                    Kind::Manual => "Marked by hand; joined with an equal-power fade.".into(),
                 };
-                w::hint(ui, &what);
+                w::note(ui, &what);
                 // How to check it: what to look for in the close-up and what to listen for.
                 let check = match f.kind {
-                    Kind::Repeat { lag } => Some(format!(
-                        "Check: the close-up shows the same shape coming back every {lag:.2} s. From 5 s before plays the repeat; \
-                         Loop without it must flow on without a hiccup."
-                    )),
-                    Kind::Thump { .. } => Some(
-                        "Check: in the close-up a thump is one or two tall strokes far above the music, over in about 25 ms \
-                         (a drum hit is softer and rings longer). From 5 s before: a dull knock. If the melody jumps ahead, music \
-                         is missing – leave the part out; if not, keep it."
-                            .to_string(),
-                    ),
+                    Kind::Repeat { .. } => Some("Check: the loop without it must flow without a hiccup."),
+                    Kind::Thump { .. } => Some("Leave it out only if the melody jumps ahead."),
                     Kind::Manual => None,
                 };
                 if let Some(check) = check {
-                    w::note(ui, Tone::Neutral, &check);
-                    if w::button(ui, icons::ZOOM_IN, "Close-up in the waveform")
-                        .on_hover_text("Switches to the waveform and zooms in so the fault and a little around it fill the view.")
-                        .clicked()
-                    {
+                    w::note(ui, check);
+                    if w::button(ui, Button::Secondary, "Close-up in the waveform", "Zoom in on the fault in the waveform", None).clicked() {
                         self.close_up(i);
                     }
                 }
@@ -545,11 +514,9 @@ impl SlicerApp {
                 if let Kind::Repeat { lag } = f.kind {
                     let n = (f.len() / lag).round().max(1.0);
                     if (f.len() - n * lag).abs() > 0.0005 {
-                        w::note(ui, Tone::Warning, &format!("Not whole turns ({:.3} s each) any more: the join may jump.", lag));
-                        if w::button(ui, icons::FIT, &format!("Fit to {} turns (about {:.3} s)", n, n * lag))
-                            .on_hover_text("Moves the end to where the groove at the start comes round again, exact to the sample; the start stays.")
-                            .clicked()
-                        {
+                        w::problem(ui, &format!("Not whole turns ({lag:.3} s each): the join may jump."), "");
+                        let text = format!("Fit to {} turns (about {:.3} s)", n, n * lag);
+                        if w::button(ui, Button::Secondary, &text, "Move the end to where the groove comes round again", None).clicked() {
                             let fit = self.audio.as_ref().and_then(|a| faults::fit_join(a, f.start, lag, n as usize));
                             let end = fit.unwrap_or(f.start + n * lag);
                             self.set_fault_edge(i, true, end);
@@ -563,11 +530,7 @@ impl SlicerApp {
                     }
                 }
                 let mut remove = f.remove;
-                if ui
-                    .checkbox(&mut remove, "Leave this part out")
-                    .on_hover_text("Off: the part stays marked, but is played and exported.")
-                    .changed()
-                {
+                if w::checkbox(ui, &mut remove, "Leave this part out", "Off: stays marked, but is played and exported", None).changed() {
                     self.faults[i].remove = remove;
                     self.record(format!("Fault {:02} {}", i + 1, if remove { "left out" } else { "kept" }));
                 }
@@ -579,22 +542,16 @@ impl SlicerApp {
                 }
                 ui.add_space(space::XS);
                 ui.horizontal_wrapped(|ui| {
-                    if w::button(ui, icons::PLAY, "From 5 s before").on_hover_text("Plays the fault as recorded, from 5 s before to 2 s after it").clicked() {
+                    if w::button(ui, Button::Secondary, "From 5 s before", "Play as recorded, from 5 s before to 2 s after", None).clicked() {
                         self.listen_before(i);
                     }
                     let looping = self.looping(i);
-                    let (icon, text) = if looping { (icons::PAUSE, "Stop loop") } else { (icons::LISTEN, "Loop without it") };
-                    if w::button(ui, icon, text)
-                        .on_hover_text("Plays 4 s before to 4 s after again and again, with this part left out. Drag the brackets meanwhile; the loop follows.")
-                        .clicked()
-                    {
+                    let text = if looping { "Stop loop" } else { "Loop without it" };
+                    if w::button(ui, Button::Secondary, text, "Repeat 4 s around it with this part left out", None).clicked() {
                         self.toggle_loop(i);
                     }
                 });
-                if w::button(ui, icons::CLOSE, "Remove mark")
-                    .on_hover_text("Forgets this mark (Delete key). The audio is not touched: this part is played and exported again. Ctrl+Z brings the mark back.")
-                    .clicked()
-                {
+                if w::button(ui, Button::Secondary, "Remove mark", "Forget this mark (Delete); the audio is untouched", None).clicked() {
                     self.delete_fault(i);
                 }
             });
