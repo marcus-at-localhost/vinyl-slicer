@@ -17,6 +17,9 @@ person using the program, not for developers.
   for each control. Space plays or pauses also while a button or checkbox has the
   focus (Enter presses those), held keys act once, and Esc closes one thing per
   press.
+- The waveform is a Tab stop: there Left and Right move the playhead by 1 s, with
+  Shift by 0.1 s, and the view follows. Esc also puts back a drag of the overview
+  bar.
 - One **Save** for cut lists, track names and the fault list; the arrow beside it
   picks the file types.
 - A question before unsaved changes are lost: when you open another side or the

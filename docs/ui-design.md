@@ -261,13 +261,19 @@ changed titles or starts in between; nothing of a drag is used after it ends.
     between tracks only while no control has the focus.
   - Held down, only the arrows and Ctrl+Z / Ctrl+Y go on; Space, Enter, Home, M,
     Delete and Esc act once.
+  - **Left / Right** seek only while the waveform has the focus: 1 s, with Shift 0.1 s,
+    held keys repeating, kept within the side. A seek is a click on the free waveform
+    (`seek_to`: track selected, fault selection cleared, playback goes on from there, no
+    undo step) and the view follows the playhead out of it, which is how to pan.
   - **Esc** closes one thing per press: a running drag (flag, line, bracket, view,
-    slider), else the topmost of menu, dialog, fault selection, panel. In a field it
+    overview bar, slider), else the topmost of menu, dialog, fault selection, panel. In a field it
     first ends typing and applies nothing. In a question it means Cancel, in
     `Cancel the export?` Keep exporting.
-- Tab order is the reading order: top bar, table, panel, tool strip, footer (the
-  waveform and the overview take no focus; their actions are in the time fields, "Split
-  at playhead" and "Mark at playhead"). `draw` builds the regions in that order into
+- Tab order is the reading order: top bar, waveform, table, panel, tool strip, footer.
+  The waveform is one stop (`wave_stop`, a slider for screen readers) apart from what
+  takes the pointer, so a click shows no focus ring; with the focus there the other keys
+  act as with nothing focused. Flags and brackets have the time fields, "Split at
+  playhead" and "Mark at playhead"; the overview takes no focus. `draw` builds the regions in that order into
   rectangles it computes first, and a panel with a pinned action draws the body before
   it. The focus ring (`widgets::ring`) is on every focusable control, and a control
   that gets the focus scrolls into view. A control that disappears leaves the focus to

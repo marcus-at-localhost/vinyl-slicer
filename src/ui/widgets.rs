@@ -76,7 +76,7 @@ pub fn remember_focus(ctx: &egui::Context) {
 
 /// The focus ring around `rect`. It may reach a little outside the clip rectangle, so
 /// that a control flush with a scroll area or panel edge keeps its ring in the margin.
-fn ring(ui: &Ui, rect: Rect) {
+pub fn ring(ui: &Ui, rect: Rect) {
     // What has just been reached is scrolled into view.
     let focused = ui.memory(|m| m.focused());
     if ui.data(|d| d.get_temp::<Option<Id>>(last_focus())) != Some(focused) {
@@ -122,7 +122,7 @@ pub fn button_width(ui: &Ui, text: &str) -> f32 {
 pub fn button_row(ui: &mut Ui, buttons: &[(Kind, &str, &str, Option<&str>)]) -> Vec<Response> {
     let gaps = ui.spacing().item_spacing.x * buttons.len().saturating_sub(1) as f32;
     let width = buttons.iter().map(|b| button_width(ui, b.1)).sum::<f32>() + gaps;
-    ui.allocate_ui_with_layout(Vec2::new(width, metric::BUTTON_H), Layout::left_to_right(Align::Center), |ui| {
+    ui.allocate_ui_with_layout(Vec2::new(width, metric::BUTTON_L), Layout::left_to_right(Align::Center), |ui| {
         buttons.iter().map(|&(kind, text, tip, why)| button(ui, kind, text, tip, why)).collect()
     })
     .inner
@@ -454,7 +454,8 @@ pub fn modal<R>(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui), bu
         let room = (screen.y - 160.0).max(120.0);
         // Up to `room` at once: an area only offers the height it had the frame before.
         egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, body);
-        let row = Vec2::new(ui.available_width(), metric::BUTTON_H);
+        // As high as the primary button, so that every button is centered on one line.
+        let row = Vec2::new(ui.available_width(), metric::BUTTON_L);
         ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), buttons).inner
     });
     let left = modal.should_close();

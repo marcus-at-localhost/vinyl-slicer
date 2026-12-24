@@ -129,6 +129,7 @@ or a dialog open only `Space` and `Esc` work.
 | --- | --- |
 | Play / pause | `Space` |
 | Jump to music start | `Home` |
+| Move the playhead by 1 s / 0.1 s | `Tab` to the waveform, then `Left` / `Right`, with `Shift` for 0.1 s; the view follows |
 | Select previous / next track | `Up` / `Down`, or click a track in the waveform or table |
 | Fit a track into the waveform | Double-click its row, or **Show track** |
 | Split track | `M` at the playhead, or double-click inside a track |

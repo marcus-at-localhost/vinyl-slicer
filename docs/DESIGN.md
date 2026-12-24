@@ -243,6 +243,7 @@ The app has one dark theme and no theme or color setting. A light theme would ne
 | --- | --- |
 | Space | Play, pause; except while typing |
 | Home | Go to music start |
+| Left, Right | On the focused waveform: move the playhead 1 s, with Shift 0.1 s |
 | M | Split at playhead |
 | Delete | Remove the selected fault's mark, otherwise join the track with the previous one |
 | Up, Down | Previous, next track |

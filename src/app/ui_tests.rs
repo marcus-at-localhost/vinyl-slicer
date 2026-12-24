@@ -5930,3 +5930,188 @@ fn a_saved_token_cannot_be_undone_back_while_the_dialog_stays() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// ------------------------------------------------------------------ the waveform by keyboard
+
+/// The demo side drawn, with the focus on the waveform and the playhead at 41.3 s.
+fn on_the_waveform(mut app: SlicerApp) -> Side {
+    app.player.seek(41.3);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    focus(&mut w, "Waveform");
+    assert!(has_focus(&w, "Waveform"));
+    w
+}
+
+#[track_caller]
+fn playhead_at(w: &Side, t: f64) {
+    let pos = w.state().player.position();
+    assert!((pos - t).abs() < 0.001, "the playhead is at {pos}, not {t}");
+}
+
+#[test]
+fn the_waveform_is_one_tab_stop_before_the_table() {
+    let mut app = demo_app();
+    app.tool = Some(Tool::Split);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    let order = tab_order(&mut w);
+    in_order(&order, &["Open…", "Export…", "Waveform", "Title of track 1"]);
+    assert_eq!(order.iter().filter(|n| *n == "Waveform").count(), 1);
+    assert!(!order.iter().any(|n| n == "Overview"), "{order:?}");
+    let stop = w.get_by_label("Waveform").accesskit_node().role();
+    assert_eq!(stop, egui::accesskit::Role::Slider);
+}
+
+#[test]
+fn left_and_right_seek_while_the_waveform_has_the_focus() {
+    let mut w = on_the_waveform(demo_app());
+    playhead_at(&w, 41.3);
+    press(&mut w, egui::Key::ArrowRight);
+    playhead_at(&w, 42.3);
+    press(&mut w, egui::Key::ArrowLeft);
+    playhead_at(&w, 41.3);
+    w.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+    w.run_steps(3);
+    playhead_at(&w, 41.4);
+    hold_key(&mut w, egui::Key::ArrowRight, egui::Modifiers::NONE);
+    playhead_at(&w, 45.4);
+    assert!(has_focus(&w, "Waveform"));
+    assert!(!w.state().history.can_undo());
+    // The selection follows as with a click there.
+    let track = w.state().track_at(45.4);
+    assert_eq!(w.state().selected, track);
+    w.state_mut().player.seek(0.4);
+    press(&mut w, egui::Key::ArrowLeft);
+    playhead_at(&w, 0.0);
+    let end = w.state().duration();
+    w.state_mut().player.seek(end - 0.4);
+    press(&mut w, egui::Key::ArrowRight);
+    playhead_at(&w, end);
+}
+
+#[test]
+fn the_other_shortcuts_work_on_the_waveform() {
+    let mut w = on_the_waveform(demo_app());
+    w.state_mut().selected = Some(2);
+    press(&mut w, egui::Key::ArrowDown);
+    assert_eq!(w.state().selected, Some(3));
+    press(&mut w, egui::Key::ArrowUp);
+    assert_eq!(w.state().selected, Some(2));
+    assert!(has_focus(&w, "Waveform"));
+    press(&mut w, egui::Key::Space);
+    assert_eq!(w.state().player.toggles, 1);
+    w.state_mut().player.stop();
+    let middle = second_track_middle(w.state());
+    w.state_mut().player.seek(middle);
+    let cuts = w.state().cuts.len();
+    press(&mut w, egui::Key::M);
+    assert_eq!(w.state().cuts.len(), cuts + 1);
+}
+
+#[test]
+fn left_and_right_elsewhere_do_not_seek() {
+    let mut w = drawn(demo_app(), [1440.0, 900.0]);
+    w.state_mut().player.seek(41.3);
+    for key in [egui::Key::ArrowLeft, egui::Key::ArrowRight, egui::Key::ArrowRight] {
+        press(&mut w, key);
+    }
+    playhead_at(&w, 41.3);
+    focus(&mut w, "Zoom in");
+    press(&mut w, egui::Key::ArrowRight);
+    playhead_at(&w, 41.3);
+}
+
+#[test]
+fn the_view_follows_a_seek() {
+    let mut app = demo_app();
+    app.view_start = 35.0;
+    app.view_len = 7.0;
+    let mut w = on_the_waveform(app);
+    press(&mut w, egui::Key::ArrowRight);
+    let shows = |w: &Side| {
+        let (app, pos) = (w.state(), w.state().player.position());
+        app.view_start < pos && pos < app.view_start + app.view_len
+    };
+    assert!(shows(&w) && w.state().view_start > 35.0, "{}", w.state().view_start);
+    for _ in 0..10 {
+        press(&mut w, egui::Key::ArrowLeft);
+        assert!(shows(&w));
+    }
+    assert_eq!(w.state().view_len, 7.0);
+}
+
+#[test]
+fn a_click_on_the_waveform_keeps_the_keys_and_shows_no_focus() {
+    for tabbed in [false, true] {
+        let mut app = demo_app();
+        app.add_fault(20.0, 21.0);
+        app.selected_fault = None;
+        let mut w = drawn(app, [1440.0, 900.0]);
+        if tabbed {
+            focus(&mut w, "Waveform");
+        }
+        let lane = w.get_by_label("Waveform").rect();
+        w.drag_at(lane.center());
+        w.drop_at(lane.center());
+        w.run_steps(20);
+        assert_eq!(focused(&w), Vec::<String>::new(), "tabbed: {tabbed}");
+        press(&mut w, egui::Key::Space);
+        assert_eq!(w.state().player.toggles, 1);
+        w.state_mut().player.stop();
+        w.state_mut().selected = Some(2);
+        press(&mut w, egui::Key::ArrowDown);
+        assert_eq!(w.state().selected, Some(3));
+        let cuts = w.state().cuts.len();
+        press(&mut w, egui::Key::Delete);
+        assert_eq!(w.state().cuts.len(), cuts - 1);
+    }
+}
+
+#[test]
+fn escape_puts_an_overview_drag_back() {
+    let mut app = demo_app();
+    app.view_len = 20.0;
+    app.view_start = 30.0;
+    let mut w = drawn(app, [1440.0, 900.0]);
+    let r = w.get_by_label("Overview").rect();
+    w.drag_at(r.center());
+    w.run_steps(2);
+    w.hover_at(egui::pos2(r.right() - 40.0, r.center().y));
+    w.run_steps(2);
+    assert_ne!(w.state().view_start, 30.0);
+    press(&mut w, egui::Key::Escape);
+    assert_eq!(w.state().view_start, 30.0);
+    assert_eq!(w.state().tool, Some(Tool::Split));
+    w.hover_at(egui::pos2(r.left() + 40.0, r.center().y));
+    w.run_steps(2);
+    w.drop_at(egui::pos2(r.left() + 40.0, r.center().y));
+    w.run_steps(12);
+    assert_eq!(w.state().view_start, 30.0);
+}
+
+#[test]
+fn the_buttons_of_a_dialog_share_one_line() {
+    let dir = settings_folder("button-rows");
+    let replace = Dialog::Replace { files: vec!["Side A.cue".into()], then: super::save::Then::Save(None) };
+    let rows: [(Dialog, &[&str]); 5] = [
+        (Dialog::Export, &["Cancel", "Export"]),
+        (Dialog::Settings, &["Cancel", "Save settings"]),
+        (Dialog::Unsaved(Leave::Close), &["Cancel", "Don't save", "Save"]),
+        (replace, &["Cancel", "Replace"]),
+        (Dialog::CancelExport, &["Keep exporting", "Cancel export"]),
+    ];
+    for (dialog, names) in rows {
+        let mut app = saving_app(&dir);
+        cut_and_mark(&mut app);
+        app.export_job = (dialog == Dialog::CancelExport).then(|| Arc::new(Mutex::new(ExportStatus { total: 5, ..Default::default() })));
+        app.dialog = Some(dialog);
+        let w = drawn(app, [1440.0, 900.0]);
+        // The bars have buttons of the same names: the dialog's are the lowest ones near
+        // its last.
+        let last = w.query_all_by_label(names[names.len() - 1]).map(|n| n.rect()).max_by(|a, b| a.center().y.total_cmp(&b.center().y)).unwrap();
+        for name in names {
+            let line = w.query_all_by_label(name).map(|n| n.rect().center().y).min_by(|a, b| (a - last.center().y).abs().total_cmp(&(b - last.center().y).abs())).unwrap();
+            assert!((line - last.center().y).abs() < 0.5, "{name}: {line} is not {}", last.center().y);
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

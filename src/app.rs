@@ -285,6 +285,10 @@ enum Drag {
     NewFault { anchor: f64, to: f64 },
 }
 
+/// How far Left and Right move the playhead on the waveform, and with Shift.
+const SEEK_S: f64 = 1.0;
+const SEEK_FINE_S: f64 = 0.1;
+
 /// A running export, shared with its thread. It keeps what it started with: another side
 /// may be open by the time it ends.
 #[derive(Default)]
@@ -483,6 +487,8 @@ pub struct SlicerApp {
     close_after_export: bool,
     settings_draft: Option<SettingsDraft>,
     focus: Focus,
+    /// Where the waveform was drawn, for its stop of Tab in the next frame.
+    wave_rect: egui::Rect,
     /// What could not be saved from the Settings dialog, and why.
     settings_error: Option<(String, String)>,
     system: System,
@@ -633,6 +639,7 @@ impl SlicerApp {
             close_after_export: false,
             settings_draft: None,
             focus: Focus::default(),
+            wave_rect: egui::Rect::ZERO,
             settings_error: None,
             system,
             #[cfg(test)]
@@ -1883,17 +1890,32 @@ impl SlicerApp {
         if typing || self.dialog.is_some() || egui::Popup::is_any_open(ctx) || crate::ui::widgets::drop_down_focused(ctx) {
             return;
         }
-        // Up and Down belong to whatever control has the focus.
-        let free = ctx.memory(|m| m.focused().is_none());
-        let (undo, redo, up, down) = ctx.input_mut(|i| {
+        // Up and Down belong to whatever control has the focus, the waveform apart: it
+        // also has Left and Right to itself.
+        let focused = ctx.memory(|m| m.focused());
+        let on_wave = focused == Some(wave::wave_id());
+        let free = focused.is_none() || on_wave;
+        let (undo, redo, up, down, seek) = ctx.input_mut(|i| {
+            let mut seek = 0.0;
+            if on_wave {
+                // Shift first: a key without it would take both.
+                for (modifiers, step) in [(Modifiers::SHIFT, SEEK_FINE_S), (Modifiers::NONE, SEEK_S)] {
+                    let right = i.count_and_consume_key(modifiers, Key::ArrowRight) as f64;
+                    let left = i.count_and_consume_key(modifiers, Key::ArrowLeft) as f64;
+                    seek += (right - left) * step;
+                }
+            }
             // Ctrl+Z goes back, Ctrl+Y or Ctrl+Shift+Z forward (Cmd on a Mac). Held down,
             // they go on.
             let redo = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) | i.consume_key(Modifiers::COMMAND, Key::Y);
             let undo = i.consume_key(Modifiers::COMMAND, Key::Z);
             let up = free && i.consume_key(Modifiers::NONE, Key::ArrowUp);
             let down = free && i.consume_key(Modifiers::NONE, Key::ArrowDown);
-            (undo, redo, up, down)
+            (undo, redo, up, down, seek)
         });
+        if seek != 0.0 {
+            self.seek_by(seek);
+        }
         // Nothing edits a side while another one is opening.
         let open = self.loading.is_none();
         let (undo, redo, del, m) = (undo && open, redo && open, del && open, m && open);
@@ -2071,6 +2093,9 @@ impl SlicerApp {
         let clicked = self.tool_clicked.take();
         let mut lane = rest;
         egui::CentralPanel::default().frame(theme::canvas()).show(&mut region(ui, "central", rest), |ui| {
+            if self.audio.is_some() && self.loading.is_none() {
+                self.wave_stop(ui);
+            }
             if self.audio.is_some() {
                 let low = ctx.content_rect().height() < metric::LOW_WINDOW;
                 // The table keeps its own room on the right, for its scrollbar.

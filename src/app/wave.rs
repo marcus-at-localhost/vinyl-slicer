@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{
+use eframe::egui::{Id, 
     self, Align2, Color32, CornerRadius, CursorIcon, Galley, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
     Vec2,
 };
@@ -15,7 +15,12 @@ use super::frame::Tool;
 use super::{Drag, Handle, PEAK_BLOCK, SPEC_HOP_S, SlicerApp, Spectro, fmt_ms, fmt_time, fmt_time_short};
 use crate::detect::HOP_S;
 use crate::ui::theme::{self, alpha, color, metric};
-use crate::ui::widgets::pointer_tip;
+use crate::ui::widgets::{pointer_tip, ring};
+
+/// The stop of Tab on the waveform, which takes the keys that seek.
+pub(super) fn wave_id() -> Id {
+    Id::unique("waveform")
+}
 
 const OVERVIEW_H: f32 = 34.0;
 const RULER_H: f32 = 18.0;
@@ -103,6 +108,58 @@ impl SlicerApp {
         }
     }
 
+    /// Where a click on the free waveform, or a key, takes the playhead: its track is
+    /// selected, and a running playback goes on from there.
+    pub(super) fn seek_to(&mut self, t: f64) {
+        let t = t.clamp(0.0, self.duration());
+        self.selected_fault = None;
+        let track = self.track_at(t);
+        self.select_track(track, false);
+        if self.player.is_playing() {
+            self.player.play_range(t, None);
+        } else {
+            self.player.seek(t);
+        }
+    }
+
+    /// `seek_to` from the keyboard: the view follows the playhead out of it.
+    pub(super) fn seek_by(&mut self, step: f64) {
+        self.seek_to(self.player.position() + step);
+        let (at, margin) = (self.player.position(), self.view_len * 0.1);
+        if at < self.view_start {
+            self.view_start = at - margin;
+        } else if at > self.view_start + self.view_len {
+            self.view_start = at - self.view_len + margin;
+        }
+        self.clamp_view();
+    }
+
+    /// The waveform's place in the order of Tab, before the table. It is drawn before the
+    /// waveform, so it takes the place that had in the frame before.
+    pub(super) fn wave_stop(&mut self, ui: &mut Ui) {
+        let resp = ui.interact(self.wave_rect, wave_id(), Sense::FOCUSABLE);
+        let slices = self.slices();
+        let track = self.selected.filter(|i| *i < slices.len());
+        let track = track.map_or("no track selected".into(), |i| format!("track {} of {} selected", i + 1, slices.len()));
+        let (at, end) = (self.player.position(), self.duration());
+        let value = format!("Playhead {}, {track}", fmt_time(at));
+        resp.widget_info(|| {
+            let mut info = egui::WidgetInfo::labeled(egui::Role::Slider, true, "Waveform");
+            info.current_text_value = Some(value.clone());
+            info
+        });
+        ui.ctx().accesskit_node_builder(resp.id, |node| {
+            node.set_numeric_value(at);
+            node.set_min_numeric_value(0.0);
+            node.set_max_numeric_value(end);
+        });
+        if resp.has_focus() {
+            // The arrows belong to the waveform and do not move the focus.
+            let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+            ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, filter));
+        }
+    }
+
     pub(super) fn wave_area(&mut self, ui: &mut Ui) {
         let full = ui.available_rect_before_wrap();
         ui.allocate_rect(full, Sense::hover());
@@ -127,16 +184,13 @@ impl SlicerApp {
 
         // Interaction over flags and lane.
         let area = Rect::from_min_max(flags.min, lane.max);
-        // No stop for Tab: what the pointer does here has its keys and fields elsewhere.
+        // The focus is on the stop of `wave_stop`, which the pointer never reaches.
         let resp = ui.interact(area, ui.scope_id().with("wave"), Sense::CLICK | Sense::DRAG);
-        let track = self.selected.filter(|i| *i < slices.len());
-        let track = track.map_or("no track selected".into(), |i| format!("track {} of {} selected", i + 1, slices.len()));
-        let value = format!("Playhead {}, {track}", fmt_time(self.player.position()));
-        resp.widget_info(|| {
-            let mut info = egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Waveform");
-            info.current_text_value = Some(value.clone());
-            info
-        });
+        // A click or drag here shows no focus ring.
+        if resp.is_pointer_button_down_on() {
+            ui.memory_mut(|m| m.surrender_focus(wave_id()));
+        }
+        self.wave_rect = area;
         let handles: Vec<(Handle, f64)> = slices.iter().enumerate().flat_map(|(i, r)| [(Handle::Start(i), r.0), (Handle::End(i), r.1)]).collect();
         // Start flags hang right of their line, end flags left, so close markers can
         // each be grabbed by their own flag.
@@ -325,16 +379,7 @@ impl SlicerApp {
                         let slices = self.slices();
                         self.player.seek(slices[i.min(slices.len() - 1)].0);
                     }
-                    None => {
-                        let t = t_of(p.x).clamp(0.0, dur);
-                        let track = self.track_at(t);
-                        self.select_track(track, false);
-                        if self.player.is_playing() {
-                            self.player.play_range(t, None);
-                        } else {
-                            self.player.seek(t);
-                        }
-                    }
+                    None => self.seek_to(t_of(p.x)),
                 }
             }
         }
@@ -370,6 +415,9 @@ impl SlicerApp {
             let t = self.view_start + ((p.x - lane.left()) / lane.width()) as f64 * self.view_len;
             let at = Pos2::new(p.x + 8.0, lane.top() + 6.0);
             Tag::new(&painter, at, Align2::LEFT_TOP, fmt_time(t), color::TEXT, color::CANVAS).paint(&painter);
+        }
+        if ui.memory(|m| m.has_focus(wave_id())) {
+            ring(ui, area);
         }
     }
 
@@ -678,6 +726,13 @@ impl SlicerApp {
         let resp = ui.interact(rect, ui.scope_id().with("overview"), Sense::CLICK | Sense::DRAG);
         let resp = pointer_tip(resp, "Click or drag to move the view");
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Overview"));
+        // Kept like a drag of the waveform, so that Esc can put the view back.
+        if resp.drag_started() {
+            self.drag = Some(Drag::Pan { view_start: self.view_start, x: 0.0 });
+        }
+        if resp.drag_stopped() {
+            self.drag = None;
+        }
         if resp.clicked() || resp.dragged() {
             if let Some(p) = resp.interact_pointer_pos() {
                 let t = ((p.x - rect.left()) / rect.width()) as f64 * dur;
