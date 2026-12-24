@@ -2756,7 +2756,7 @@ fn released_app() -> SlicerApp {
     let mut app = demo_app();
     app.tool = Some(Tool::Titles);
     app.set_release(fixture_release());
-    app.discogs.as_mut().unwrap().side = "A".into();
+    app.choose_release_side("A".into());
     app.apply_discogs_titles();
     app.history.reset(app.doc());
     app
@@ -2998,15 +2998,16 @@ fn the_side_is_chosen_with_segments_or_a_list() {
     let mut w = drawn(released_app(), [1440.0, 900.0]);
     button(&w, "B").click();
     w.run_steps(3);
-    assert_eq!(w.state().discogs.as_ref().unwrap().side, "B");
+    assert_eq!(chosen(w.state()).as_deref(), Some("B"));
     assert_eq!(w.state().titles[..5], w.state().release_titles()[..5]);
     button(&w, "All").click();
     w.run_steps(3);
-    assert_eq!(w.state().discogs.as_ref().unwrap().side, "*");
+    assert_eq!(chosen(w.state()).as_deref(), Some("*"));
     assert!(w.query_by_label("Release lists 12 tracks, found 5").is_some());
     let both = w.state().titles.clone();
     w.state_mut().undo();
     assert_ne!(w.state().titles, both, "a side change is a step");
+    assert_eq!(chosen(w.state()).as_deref(), Some("B"), "titles and side stay in step");
     // Five sides: a list.
     let mut app = demo_app();
     app.tool = Some(Tool::Titles);
@@ -3017,7 +3018,7 @@ fn the_side_is_chosen_with_segments_or_a_list() {
     w.run_steps(3);
     w.get_by_label("C, 3 tracks").click();
     w.run_steps(3);
-    assert_eq!(w.state().discogs.as_ref().unwrap().side, "C");
+    assert_eq!(chosen(w.state()).as_deref(), Some("C"));
     assert_eq!(w.state().titles[0], w.state().release_titles()[0]);
 }
 
@@ -3045,6 +3046,9 @@ fn names_are_read_from_the_file_beside() {
     std::fs::write(dir.join("Side A-tracks.txt"), "First\nSecond\n").unwrap();
     w.hover_at(egui::pos2(10.0, 300.0));
     w.run_steps(30);
+    assert!(disabled(&w, "Read from file"), "not looked for on every frame");
+    w.event(egui::Event::WindowFocused(true));
+    w.run_steps(3);
     button(&w, "Read from file").hover();
     w.run_steps(30);
     assert!(w.query_by_label("Read Side A-tracks.txt").is_some(), "the name, not the path");
@@ -3111,8 +3115,12 @@ fn long_names_stay_in_the_panel() {
         let w = drawn(app, size);
         let album = field(&w, "Artist - Album").rect();
         assert!(album.left() >= size[0] - 48.0 - 280.0 && album.right() <= size[0] - 48.0, "{size:?}: {album:?}");
-        for line in w.query_all_by_label_contains("An Extremely Long") {
-            assert!(line.rect().width() <= 280.0 || line.rect().right() < size[0] - 328.0, "{size:?}: {:?}", line.rect());
+        // The two lines of the release, in the panel; the table has the long title too.
+        let left = size[0] - 328.0;
+        let lines: Vec<_> = w.query_all_by_label_contains("An Extremely Long").map(|n| n.rect()).filter(|r| r.left() >= left).collect();
+        assert!(lines.len() >= 2, "{size:?}: {lines:?}");
+        for line in lines {
+            assert!(line.right() <= size[0] - 48.0, "{size:?}: {line:?}");
         }
     }
 }
@@ -3138,4 +3146,319 @@ fn the_export_dialog_keeps_what_a_release_adds() {
     for name in ["Discogs tags and names", "Album folder"] {
         assert!(w.query_by_label(name).is_some(), "{name}");
     }
+}
+
+// ------------------------------------------------------------------ a release and the next side
+
+const NOT_USED: &str = "Release not used yet";
+
+/// The demo side opened as the file `path`.
+fn open_side(app: &mut SlicerApp, path: &std::path::Path) {
+    let mut a = audio::demo();
+    a.path = Some(path.to_path_buf());
+    let spectro = Spectro::build(&a);
+    app.set_loaded(Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a });
+}
+
+/// The side of the release that the window uses.
+fn chosen(app: &SlicerApp) -> Option<String> {
+    app.discogs.as_ref().and_then(|d| d.side.clone())
+}
+
+/// A release with five tracks on side A and on side B, loaded for "Album Side A.wav".
+fn side_a_of_a_release(dir: &std::path::Path) -> SlicerApp {
+    let mut app = demo_app();
+    app.tool = Some(Tool::Titles);
+    open_side(&mut app, &dir.join("Album Side A.wav"));
+    app.set_release(super::titles::demo_release(&[5, 5]));
+    assert_eq!(chosen(&app).as_deref(), Some("A"));
+    app
+}
+
+/// Nothing of the release is in what the side is saved or exported as.
+fn nothing_of_the_release(app: &SlicerApp, stem: &str) {
+    assert_eq!(chosen(app), None);
+    assert_eq!(app.album, stem);
+    assert!(app.slice_tags("now").iter().all(Option::is_none), "no tags");
+    for (i, slice) in app.titled_slices().iter().enumerate() {
+        let name = crate::export::named_slice(i, slice, app.slice_tags("now")[i].as_ref(), "flac");
+        assert!(!name.contains("Nora Vale"), "{name}");
+    }
+    assert_eq!(app.tool_dot(Tool::Titles), Some(Dot::Bad));
+}
+
+#[test]
+fn the_next_side_of_the_same_name_takes_its_titles() {
+    let dir = settings_folder("next-side");
+    let mut app = side_a_of_a_release(&dir);
+    let side_a = app.titles.clone();
+    open_side(&mut app, &dir.join("Album Side B.wav"));
+    assert_eq!(chosen(&app).as_deref(), Some("B"));
+    assert_eq!(toast_text(&app), "Titles from side B");
+    let side_b = app.titles.clone();
+    assert_eq!(side_b, app.release_titles());
+    assert!(side_b != side_a && app.album.starts_with("Nora Vale"));
+    let tags = app.slice_tags("now");
+    assert_eq!(crate::discogs::tag(tags[0].as_ref().unwrap(), "TRACKNUMBER").unwrap(), &["06"]);
+    let name = crate::export::named_slice(0, &app.titled_slices()[0], tags[0].as_ref(), "flac");
+    assert!(name.contains("Nora Vale") && name.contains(&side_b[0]), "{name}");
+    app.undo();
+    nothing_of_the_release(&app, "Album Side B");
+    assert_eq!(app.titles[0], "Track 01");
+    assert!(!app.history.can_undo(), "one step");
+    app.redo();
+    assert_eq!((chosen(&app).as_deref(), &app.titles), (Some("B"), &side_b));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_release_is_not_used_for_an_unrelated_side() {
+    let dir = settings_folder("unrelated");
+    for name in ["Other Side B.wav", "Album Side C.wav", "Elsewhere/Album Side B.wav", "Album.wav"] {
+        let mut app = side_a_of_a_release(&dir);
+        open_side(&mut app, &dir.join(name));
+        let stem = std::path::Path::new(name).file_stem().unwrap().to_str().unwrap();
+        nothing_of_the_release(&app, stem);
+        assert_eq!(app.titles[0], "Track 01", "{name}");
+        assert!(!app.history.can_undo(), "{name}");
+        // Splitting again brings nothing in either.
+        app.redetect("Split again");
+        nothing_of_the_release(&app, stem);
+        // Nor does the sibling of a side that did not use it.
+        open_side(&mut app, &dir.join("Other Side A.wav"));
+        nothing_of_the_release(&app, "Other Side A");
+    }
+    let mut app = side_a_of_a_release(&dir);
+    open_side(&mut app, &dir.join("Album.wav"));
+    // The cut list names the file, not the release.
+    app.save_cut_list();
+    let cue = std::fs::read_to_string(dir.join("Album.cue")).unwrap();
+    assert!(!cue.contains("Nora Vale") && !cue.contains("Lantern"), "{cue}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_side_is_picked_for_a_file_that_names_none() {
+    let dir = settings_folder("pick");
+    let mut app = side_a_of_a_release(&dir);
+    open_side(&mut app, &dir.join("Album.wav"));
+    let mut w = drawn(app, [1440.0, 900.0]);
+    button(&w, "Titles, release not used");
+    assert!(w.query_by_label(NOT_USED).is_some() && w.query_by_label("Choose the side in this file.").is_some());
+    assert!(w.query_by_label_contains("Release lists").is_none());
+    button(&w, "B").click();
+    w.run_steps(3);
+    assert_eq!(chosen(w.state()).as_deref(), Some("B"));
+    assert!(w.query_by_label(NOT_USED).is_none());
+    let picked = w.state().titles.clone();
+    assert_eq!(picked, w.state().release_titles());
+    let tags = w.state().slice_tags("now");
+    let name = crate::export::named_slice(0, &w.state().titled_slices()[0], tags[0].as_ref(), "flac");
+    assert!(name.contains("Nora Vale") && name.contains(&picked[0]), "{name}");
+    w.state_mut().undo();
+    nothing_of_the_release(w.state(), "Album");
+    assert!(!w.state().history.can_undo());
+    w.state_mut().redo();
+    assert_eq!(chosen(w.state()).as_deref(), Some("B"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_release_of_one_unnamed_side_can_still_be_picked() {
+    let dir = settings_folder("one-side");
+    let mut app = demo_app();
+    app.tool = Some(Tool::Titles);
+    let mut release = super::titles::demo_release(&[5]);
+    for t in release.json["tracklist"].as_array_mut().unwrap() {
+        t["position"] = "".into();
+    }
+    app.set_release(release);
+    open_side(&mut app, &dir.join("Album.wav"));
+    let mut w = drawn(app, [1440.0, 900.0]);
+    button(&w, "All").click();
+    w.run_steps(3);
+    assert_eq!(w.state().titles, w.state().release_titles());
+    assert!(w.query_by_label(NOT_USED).is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_names_file_wins_on_the_next_side() {
+    let dir = settings_folder("names-win");
+    let mut app = side_a_of_a_release(&dir);
+    std::fs::write(dir.join("Album Side B-tracks.txt"), "First\nSecond\n").unwrap();
+    open_side(&mut app, &dir.join("Album Side B.wav"));
+    assert_eq!(chosen(&app).as_deref(), Some("B"));
+    assert_eq!(app.titles[..2], ["First", "Second"]);
+    assert_eq!(app.titles[2..], app.release_titles()[2..]);
+    std::fs::write(dir.join("Album-tracks.txt"), "Third\n").unwrap();
+    open_side(&mut app, &dir.join("Album.wav"));
+    nothing_of_the_release(&app, "Album");
+    assert_eq!(app.titles[0], "Third");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_removed_or_replaced_release_leaves_the_history_in_step() {
+    let mut app = titles_app("");
+    app.set_release(fixture_release());
+    app.remove_release();
+    app.record("Nothing changed");
+    app.undo();
+    assert_eq!(toast_text(&app), "Undone: Titles from Discogs", "no empty step after removing");
+    let mut app = titles_app("");
+    app.set_release(super::titles::demo_release(&[5]));
+    app.set_release(fixture_release());
+    app.undo();
+    assert_eq!(chosen(&app), None, "the titles before are not from this release");
+    app.redo();
+    assert!(chosen(&app).is_some());
+}
+
+#[test]
+fn opening_another_side_cancels_the_release_at_once() {
+    for demo in [false, true] {
+        let mut app = released_app();
+        let slot = release_job(&mut app);
+        let before = (chosen(&app), app.titles.clone(), app.album.clone());
+        if demo {
+            app.load_demo();
+        } else {
+            app.start_loading(std::path::PathBuf::from("no such side.wav"));
+        }
+        assert!(app.discogs_job.is_none());
+        // Canceling the opening leaves the old side as it was.
+        app.loading = None;
+        *slot.lock().unwrap() = Some(Ok(super::titles::demo_release(&[5])));
+        app.poll_jobs();
+        assert_eq!((chosen(&app), app.titles.clone(), app.album.clone()), before);
+    }
+}
+
+#[test]
+fn own_tags_say_why_they_cannot_be_typed() {
+    for (released, tagging, why) in [(false, true, "Load a release first"), (true, false, "Turn on Discogs tags in Export")] {
+        let mut app = if released { released_app() } else { titles_app("") };
+        app.discogs_tag = tagging;
+        app.tag_opts.encoded_by = "Kept".into();
+        app.open_folds.insert("own-tags".into());
+        let mut w = drawn(app, [1440.0, 900.0]);
+        for name in ["Encoded by", "Rating"] {
+            assert!(field(&w, name).accesskit_node().is_disabled(), "{name}: {why}");
+        }
+        field(&w, "Encoded by").hover();
+        w.run_steps(30);
+        assert!(w.query_by_label(why).is_some(), "{why}");
+        assert_eq!(w.state().tag_opts.encoded_by, "Kept");
+    }
+    let mut app = released_app();
+    app.open_folds.insert("own-tags".into());
+    let w = drawn(app, [1440.0, 900.0]);
+    assert!(!field(&w, "Encoded by").accesskit_node().is_disabled());
+}
+
+#[test]
+fn more_than_four_choices_are_a_list() {
+    for (sides, list) in [(&[3, 3, 3][..], false), (&[3, 3, 3, 3][..], true)] {
+        let mut app = titles_app("");
+        app.set_release(super::titles::demo_release(sides));
+        let w = drawn(app, [1440.0, 900.0]);
+        assert_eq!(w.query_by_label_contains("Side in file: ").is_some(), list, "{sides:?}");
+        assert_eq!(w.query_by_label("All").is_some(), !list, "{sides:?}");
+    }
+}
+
+#[test]
+fn removing_the_release_does_not_look_like_closing_the_panel() {
+    let w = drawn(released_app(), [1440.0, 900.0]);
+    let at = w.get_by_label("Remove release").rect();
+    let glyphs: Vec<String> = shapes(&w)
+        .iter()
+        .filter_map(|s| match s {
+            egui::Shape::Text(t) if at.contains(t.galley.rect.translate(t.pos.to_vec2()).center()) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(glyphs, ["\u{E4A6}"], "a trash can");
+}
+
+/// A real press and release on the strip.
+fn click_strip(w: &mut Side, name: &str) {
+    let at = button(w, name).rect().center();
+    press_release(w, at, egui::PointerButton::Primary);
+    w.run_steps(4);
+}
+
+#[test]
+fn what_is_being_typed_is_a_step_when_the_panel_goes() {
+    let mut w = drawn(titles_app(""), [1440.0, 900.0]);
+    field(&w, "Artist - Album").click();
+    w.run_steps(3);
+    w.event(egui::Event::Text(" live".into()));
+    w.run_steps(3);
+    click_strip(&mut w, "Split");
+    assert_eq!(w.state().tool, Some(Tool::Split));
+    let typed = w.state().album.clone();
+    assert!(typed.contains("live"), "{typed}");
+    w.state_mut().undo();
+    assert_eq!(w.state().album, "Demo");
+    // The panel closed by its own icon.
+    w.state_mut().tool = Some(Tool::Titles);
+    w.run_steps(3);
+    field(&w, "Artist - Album").click();
+    w.run_steps(3);
+    w.event(egui::Event::Text(" again".into()));
+    w.run_steps(3);
+    click_strip(&mut w, "Titles");
+    assert_eq!(w.state().tool, None);
+    w.state_mut().undo();
+    assert_eq!(w.state().album, "Demo");
+
+    let mut app = repair_app(&[(20.0, 21.0)]);
+    app.selected_fault = Some(0);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    field(&w, "End").click();
+    w.run_steps(3);
+    w.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    w.event(egui::Event::Text("0:22".into()));
+    w.run_steps(3);
+    click_strip(&mut w, "Split");
+    assert_eq!(w.state().faults[0].end, 22.0);
+}
+
+#[test]
+fn one_track_is_not_one_tracks() {
+    let mut app = titles_app("");
+    app.set_release(super::titles::demo_release(&[1]));
+    let w = drawn(app, [1440.0, 900.0]);
+    assert!(w.query_by_label("Release lists 1 track, found 5").is_some());
+}
+
+#[test]
+fn a_title_beyond_the_list_counts_for_where_titles_are_from() {
+    let mut app = demo_app();
+    app.tool = Some(Tool::Info);
+    app.set_release(super::titles::demo_release(&[3]));
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(w.query_by_label("Discogs").is_some());
+    w.state_mut().titles[4] = "Mine".into();
+    w.run_steps(3);
+    assert!(w.query_by_label("Typed by hand").is_some());
+    w.state_mut().discogs = None;
+    w.state_mut().names_read = vec!["Mine".into()];
+    w.state_mut().titles = ["Mine", "Track 02", "Track 03", "Track 04", "Mine"].map(String::from).to_vec();
+    w.run_steps(3);
+    assert!(w.query_by_label("Typed by hand").is_some(), "the fifth is not from the file");
+    w.state_mut().titles[4] = "Track 05".into();
+    w.run_steps(3);
+    assert!(w.query_by_label("Names file").is_some());
+}
+
+#[test]
+fn the_year_of_a_release_is_on_the_second_line() {
+    let mut app = titles_app("");
+    app.set_release(super::titles::demo_release(&[5]));
+    let w = drawn(app, [960.0, 600.0]);
+    assert!(w.query_by_label("Nora Vale Quartet – Harbour Lights").is_some());
+    assert!(w.query_by_label("1974 · Example Sound EXS 001").is_some());
 }

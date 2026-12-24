@@ -33,6 +33,7 @@ pub const FIT: &str = "\u{E534}"; // arrows-out-line-horizontal
 pub const WARNING: &str = "\u{E4E0}"; // warning
 pub const REPEAT: &str = "\u{E3F6}"; // repeat
 pub const RESET: &str = "\u{E038}"; // arrow-counter-clockwise
+pub const TRASH: &str = "\u{E4A6}"; // trash
 
 // Only for today's layout, outside the redesign's icon set: remove each one together
 // with its last use.

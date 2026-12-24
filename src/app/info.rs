@@ -35,16 +35,24 @@ impl SlicerApp {
 
     /// Where the titles of the table are from, and the file if it is one.
     fn titles_from(&self) -> (&'static str, String) {
-        // The first tracks as the source has them; it may list fewer or more.
-        let from = |names: &[String]| !names.is_empty() && self.titles.iter().zip(names).all(|(a, b)| a == b);
-        let numbered = |(i, t): (usize, &String)| *t == format!("Track {:02}", i + 1);
-        if from(&self.release_titles()) {
+        let number = |i: usize| format!("Track {:02}", i + 1);
+        let release = self.release_titles();
+        // Every title is as the source has it, then as `rest` has it, or else still its
+        // number: the source may list fewer tracks than there are.
+        let from = |source: &[String], rest: &[String]| {
+            !source.is_empty()
+                && self.titles.iter().enumerate().all(|(i, t)| match source.get(i).or(rest.get(i)) {
+                    Some(name) => t == name,
+                    None => *t == number(i),
+                })
+        };
+        if from(&release, &[]) {
             ("Discogs", String::new())
-        } else if from(&self.names_read) {
+        } else if from(&self.names_read, &release) {
             let path = self.audio.as_ref().and_then(|a| a.path.as_deref()).map(export::sidecars).map(|s| s.names);
             let name = path.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
             ("Names file", name.unwrap_or_default())
-        } else if self.titles.iter().enumerate().all(numbered) {
+        } else if self.titles.iter().enumerate().all(|(i, t)| *t == number(i)) {
             ("Not named", String::new())
         } else {
             ("Typed by hand", String::new())

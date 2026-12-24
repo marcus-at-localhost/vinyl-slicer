@@ -409,14 +409,27 @@ pub fn sides(release: &Value) -> Vec<(String, Vec<usize>)> {
 
 /// Side letter named in a file name: "... Side B", "... Seite B", "... - B", "..._B", "(B)".
 pub fn side_from_name(stem: &str) -> Option<String> {
+    split_side(stem).map(|(side, _)| side)
+}
+
+/// The side letter named in a file name, and the name without it (in lower case), by
+/// which the files of one release can be told from others.
+pub fn split_side(stem: &str) -> Option<(String, String)> {
     let low = stem.trim().to_ascii_lowercase();
+    let at = side_letter(&low)?;
+    let side = low[at..=at].to_ascii_uppercase();
+    Some((side, format!("{}{}", &low[..at], &low[at + 1..])))
+}
+
+/// Where in `low` the letter of the side stands.
+fn side_letter(low: &str) -> Option<usize> {
     for key in ["side ", "seite ", "side", "seite"] {
         if let Some(p) = low.rfind(key) {
             let rest = low[p + key.len()..].trim_start_matches([' ', '-', '_']);
             let mut ch = rest.chars();
             if let Some(c) = ch.next() {
                 if c.is_ascii_alphabetic() && ch.next().is_none_or(|n| !n.is_ascii_alphanumeric()) {
-                    return Some(c.to_ascii_uppercase().to_string());
+                    return Some(low.len() - rest.len());
                 }
             }
         }
@@ -425,25 +438,30 @@ pub fn side_from_name(stem: &str) -> Option<String> {
     let mut rev = trimmed.chars().rev();
     let last = rev.next()?;
     let before = rev.next()?;
-    if last.is_ascii_alphabetic() && matches!(before, ' ' | '-' | '_' | '(' | '[') {
-        return Some(last.to_ascii_uppercase().to_string());
-    }
-    None
+    (last.is_ascii_alphabetic() && matches!(before, ' ' | '-' | '_' | '(' | '[')).then(|| trimmed.len() - 1)
 }
 
 pub fn summary(release: &Value) -> String {
+    let (name, year, labels) = summary_parts(release);
+    let year = year.map(|y| format!(" ({y})")).unwrap_or_default();
+    let mut out = format!("{name}{year}");
+    if !labels.is_empty() {
+        out.push_str(&format!(" · {labels}"));
+    }
+    out
+}
+
+/// What `summary` is made of: "<Artist> – <Title>", the year, and the labels with their
+/// catalog numbers.
+pub fn summary_parts(release: &Value) -> (String, Option<u64>, String) {
     let artist = join_names(arr(&release["artists"]));
     let title = collapse(&s(&release["title"]));
-    let year = release["year"].as_u64().filter(|y| *y > 0).map(|y| format!(" ({y})")).unwrap_or_default();
+    let year = release["year"].as_u64().filter(|y| *y > 0);
     let labels: Vec<String> = arr(&release["labels"])
         .iter()
         .map(|l| format!("{} {}", clean_name(&s(&l["name"])), s(&l["catno"])).trim().to_string())
         .collect();
-    let mut out = format!("{artist} – {title}{year}");
-    if !labels.is_empty() {
-        out.push_str(&format!(" · {}", labels.join(", ")));
-    }
-    out
+    (format!("{artist} – {title}"), year, labels.join(", "))
 }
 
 /// "<Album artist> - <Album>" for the CUE sheet.
@@ -886,6 +904,16 @@ mod tests {
         assert_eq!(Failure::NotFound.to_string(), "not found on Discogs (404)");
         assert_eq!(Failure::Refused(401).to_string(), format!("Discogs: {}", StatusCode(401)));
         assert_eq!(failure(HostNotFound).unwrap().to_string(), format!("Discogs: {HostNotFound}"));
+    }
+
+    #[test]
+    fn the_name_without_its_side_is_the_same_for_both_sides() {
+        for (a, b) in [("Album Side A", "Album Side B"), ("x_a", "X_B"), ("Album (A)", "Album (B)")] {
+            let (a, b) = (split_side(a).unwrap(), split_side(b).unwrap());
+            assert_eq!((a.0.as_str(), b.0.as_str(), &a.1), ("A", "B", &b.1));
+        }
+        assert_ne!(split_side("Album Side A").unwrap().1, split_side("Other Side A").unwrap().1);
+        assert_eq!(split_side("Album"), None);
     }
 
     #[test]

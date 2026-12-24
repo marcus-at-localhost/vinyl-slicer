@@ -52,7 +52,9 @@ not for developers.
   or closed as you left it. Enter or "Load release" loads; "Remove release" is in
   the header. A release with another track count offers "Split into N", and says
   so first if that replaces hand-set cuts. What can go wrong says what to do.
-  "Discogs tags and names" and "Album folder" are in the Export dialog.
+  "Discogs tags and names" and "Album folder" are in the Export dialog. "Your
+  own tags" can be typed only when they are written: with a release and with
+  Discogs tags on.
 - File info shows the format, the folder (the path is in its tooltip), where the
   titles are from, and the levels of groove noise, music and threshold.
 - What is switched on, such as Bypass or the open tool, has a blue frame, so it
@@ -83,6 +85,11 @@ not for developers.
 - A start flag dragged far to the left and back leaves the pause as it was and
   no step to undo.
 - A title you are typing when a release arrives comes back with Undo.
+- "Artist - Album" or a fault time typed just before you switch panels is kept.
+- A loaded release no longer titles and tags the next side by itself. It follows
+  to a file in the same folder whose name differs only in the side ("Side A",
+  "Side B"), as one step you can undo. For any other file it stays unused, and
+  Titles says "Release not used yet", until you choose the side.
 
 ## [0.7.0] - 2026-12-20
 

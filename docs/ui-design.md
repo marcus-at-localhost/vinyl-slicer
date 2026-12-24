@@ -55,15 +55,23 @@ Preserve the CLI as an independent, supported way to use the same engine.
   tiles Recorded, Repaired and Close-up, Leave out, Crossfade, Remove mark and Save fault
   list (with "Changes not saved yet." until Save and the footer take it over); last
   "Mark at playhead" and "Find skips", which shows its progress with Cancel in place.
-- **Titles** (`src/app/titles.rs`): header with "Remove release" (also stops a load;
+- **Titles** (`src/app/titles.rs`): header with "Remove release" (a trash can; also stops a load;
   titles and album stay); "Artist - Album" and "Read from file" (its tooltip names
   `<name>-tracks.txt`, or says that there is none); "Discogs" with the Release field
   (Enter loads), the release on two lines, "Side in file" (segments up to four sides,
-  else a drop-down; "All" for a file with more than one), "Release lists N tracks,
+  choices counting "All", else a drop-down), "Release lists N tracks,
   found M" with "Split into N", which replaces hand-set cuts and says so first; the fold
-  "Your own tags" (`own-tags` in the window settings); last "Load release", or
+  "Your own tags" (`own-tags` in the window settings; its fields rest without a release
+  or with "Discogs tags and names" off); last "Load release", or
   "Loading release" with Cancel. A release that cannot be loaded is a problem in the
-  problem bar. Opening another side stops a load; a loaded release stays.
+  problem bar. Opening another side stops a load at once. A loaded release stays; it
+  follows to a file in the same folder whose name differs only in the side, if it has
+  that side (one step, "Titles from side B"; a names file still wins). Otherwise it is
+  unused: no side chosen, "Release not used yet", `Titles, release not used` with a
+  `BAD` dot, and nothing of it in titles, cut lists, tags or export until a side is
+  chosen. The chosen side is part of the history, so Undo keeps it and the titles in
+  step. "Read from file" looks for the names file when the side opens and when the
+  window comes back.
 - **File info** (`src/app/info.rs`): Format, Folder (name; path in the tooltip), Titles
   from (Discogs, Names file, Typed by hand, Not named); "Levels" with Groove noise,
   Music and Threshold.

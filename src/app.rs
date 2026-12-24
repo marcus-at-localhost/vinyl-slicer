@@ -260,6 +260,8 @@ struct Doc {
     threshold_db: f32,
     /// The marked faults (skips) with their brackets and settings.
     faults: Vec<Fault>,
+    /// The side of the release that titles the tracks, so that Undo keeps them in step.
+    release_side: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -294,10 +296,13 @@ struct ExportStatus {
 /// A loaded Discogs release and the side of it that this file holds.
 struct DiscogsState {
     release: discogs::Release,
-    summary: String,
+    /// "Artist – Title", and the year and labels under it.
+    name: String,
+    details: String,
     album: String,
     sides: Vec<(String, Vec<usize>)>,
-    side: String,
+    /// The side in the file; `None` while the release is not used for this side.
+    side: Option<String>,
 }
 
 type DiscogsSlot = Arc<Mutex<Option<Result<discogs::Release, discogs::Failure>>>>;
@@ -369,6 +374,11 @@ pub struct SlicerApp {
     release_jobs: Vec<u64>,
     /// The names last read from the file beside the side.
     names_read: Vec<String>,
+    /// Whether that file is there: looked up when the side opens and when the window
+    /// comes back, not while drawing.
+    names_file_there: bool,
+    /// The strip tool clicked in this frame, taken once the panel has been drawn.
+    tool_clicked: Option<frame::Tool>,
     /// Current Discogs token and whether it lives in the user environment (removable here).
     token: Option<String>,
     token_in_user_env: bool,
@@ -525,6 +535,8 @@ impl SlicerApp {
             #[cfg(test)]
             release_jobs: Vec::new(),
             names_read: Vec::new(),
+            names_file_there: false,
+            tool_clicked: None,
             token: if offline { None } else { discogs::env_token() },
             token_in_user_env: !offline && discogs::user_token().is_some(),
             token_input: String::new(),
@@ -716,6 +728,7 @@ impl SlicerApp {
     // ------------------------------------------------------------------ loading
 
     fn start_loading(&mut self, path: PathBuf) {
+        self.discogs_job = None;
         let slot: LoadSlot = Arc::new(Mutex::new(None));
         let out = slot.clone();
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -740,6 +753,7 @@ impl SlicerApp {
     }
 
     fn load_demo(&mut self) {
+        self.discogs_job = None;
         let slot: LoadSlot = Arc::new(Mutex::new(None));
         let out = slot.clone();
         std::thread::spawn(move || {
@@ -782,6 +796,10 @@ impl SlicerApp {
         self.fault_job = None;
         self.scroll_fault_to = None;
         self.opened_settings = self.settings.clone();
+        // The release is not used for the new side until `follow_release` or the person
+        // chooses a side of it.
+        let before = self.audio.as_ref().and_then(|a| a.path.clone());
+        let used = self.discogs.as_mut().and_then(|d| d.side.take()).is_some();
         self.meter = Default::default();
         let a = Arc::new(l.audio);
         self.player.set_audio(a.samples.clone(), a.channels, a.rate);
@@ -827,11 +845,47 @@ impl SlicerApp {
                 }
             }
         }
+        self.look_for_names_file();
         // Faults marked earlier for this side ("<name>-faults.txt").
         self.load_faults_beside();
         self.toast(found_text(tracks, unsure, names_read, self.faults.len()));
         // The history belongs to this side: the state as loaded is the first one.
         self.history.reset(self.doc());
+        if used {
+            self.follow_release(before.as_deref());
+        }
+    }
+
+    /// Takes the release on to the side just opened, if its file is named like the one
+    /// before apart from the side and the release has that side: one step.
+    fn follow_release(&mut self, before: Option<&Path>) {
+        let after = self.audio.as_ref().and_then(|a| a.path.clone());
+        let (Some(before), Some(after), Some(d)) = (before, after, &mut self.discogs) else { return };
+        let split = |p: &Path| p.file_stem().and_then(|s| discogs::split_side(&s.to_string_lossy()));
+        let (Some((_, was)), Some((side, name))) = (split(before), split(&after)) else { return };
+        if before.parent() != after.parent() || was != name || !d.sides.iter().any(|(k, _)| *k == side) {
+            return;
+        }
+        d.side = Some(side.clone());
+        self.apply_discogs_titles();
+        // The names file beside the side still wins.
+        let n = self.names_read.len().min(self.titles.len());
+        self.titles[..n].clone_from_slice(&self.names_read[..n]);
+        let step = format!("Titles from side {side}");
+        self.record(step.clone());
+        self.toast(step);
+    }
+
+    fn look_for_names_file(&mut self) {
+        let path = self.audio.as_ref().and_then(|a| a.path.as_deref()).map(export::sidecars);
+        self.names_file_there = path.is_some_and(|s| s.names.is_file());
+    }
+
+    /// Records a typed "Artist - Album" whose field went away before it was left.
+    fn keep_typed_album(&mut self) {
+        if self.history.current().is_some_and(|d| d.album != self.album) {
+            self.record("Artist - Album changed");
+        }
     }
 
     fn poll_jobs(&mut self) {
@@ -964,6 +1018,7 @@ impl SlicerApp {
         self.discogs_job = None;
         self.solved(About::Release);
         if self.discogs.take().is_some() {
+            self.history.rewrite(|d| d.release_side = None);
             self.renumber_placeholders();
             self.record("Discogs release removed");
         }
@@ -987,10 +1042,18 @@ impl SlicerApp {
     fn set_release(&mut self, release: discogs::Release) {
         self.keep_typed();
         self.solved(About::Release);
+        // The steps before belong to no side of another release.
+        if self.discogs.as_ref().is_none_or(|d| d.release.json["id"] != release.json["id"]) {
+            self.history.rewrite(|d| d.release_side = None);
+        }
         let sides = discogs::sides(&release.json);
-        let side = discogs::guess_side(&sides, &self.file_stem());
+        let side = Some(discogs::guess_side(&sides, &self.file_stem()));
+        let (name, year, labels) = discogs::summary_parts(&release.json);
+        let year = year.map(|y| y.to_string()).unwrap_or_default();
+        let details = [year, labels].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
         self.discogs = Some(DiscogsState {
-            summary: discogs::summary(&release.json),
+            name,
+            details,
             album: discogs::album_name(&release.json),
             sides,
             side,
@@ -1003,7 +1066,7 @@ impl SlicerApp {
     /// Track titles of the chosen side into the track table, the album into "Artist - Album".
     fn apply_discogs_titles(&mut self) {
         let titles = self.release_titles();
-        let Some(d) = &self.discogs else { return };
+        let Some(d) = self.discogs.as_ref().filter(|d| d.side.is_some()) else { return };
         self.album = d.album.clone();
         for (t, name) in self.titles.iter_mut().zip(&titles) {
             *t = name.clone();
@@ -1013,15 +1076,16 @@ impl SlicerApp {
     /// The titles the release has for the chosen side.
     fn release_titles(&self) -> Vec<String> {
         let Some(d) = &self.discogs else { return Vec::new() };
+        let Some(side) = &d.side else { return Vec::new() };
         let tags = discogs::build_album_tags(&d.release, &self.tag_opts);
-        discogs::side_titles(&tags, &d.sides, &d.side)
+        discogs::side_titles(&tags, &d.sides, side)
     }
 
     /// Takes the titles of another side of the release.
     fn choose_release_side(&mut self, side: String) {
         self.keep_typed();
         let Some(d) = &mut self.discogs else { return };
-        d.side = side;
+        d.side = Some(side);
         self.apply_discogs_titles();
         self.record("Discogs side changed");
     }
@@ -1033,19 +1097,21 @@ impl SlicerApp {
         self.redetect(&format!("Detected again for {n} tracks"));
     }
 
-    /// Tracks of the chosen side, or None without a release.
+    /// Tracks of the chosen side, or None while no release is used.
     fn discogs_side_count(&self) -> Option<usize> {
         let d = self.discogs.as_ref()?;
-        Some(d.sides.iter().find(|(k, _)| *k == d.side).map(|(_, v)| v.len()).unwrap_or_else(|| d.sides.iter().map(|(_, v)| v.len()).sum()))
+        let side = d.side.as_ref()?;
+        Some(d.sides.iter().find(|(k, _)| k == side).map(|(_, v)| v.len()).unwrap_or_else(|| d.sides.iter().map(|(_, v)| v.len()).sum()))
     }
 
     /// Discogs tags per slice (None for slices beyond the side's tracklist).
     fn slice_tags(&self, added: &str) -> Vec<Option<discogs::Tags>> {
-        match (&self.discogs, self.discogs_tag) {
-            (Some(d), true) => {
+        let used = self.discogs.as_ref().and_then(|d| Some((d, d.side.as_ref()?)));
+        match (used, self.discogs_tag) {
+            (Some((d, side)), true) => {
                 let opts = discogs::AlbumOptions { added: added.to_string(), ..self.tag_opts.clone() };
                 let tags = discogs::build_album_tags(&d.release, &opts);
-                discogs::slice_tags(&tags, &d.sides, &d.side, &self.titles)
+                discogs::slice_tags(&tags, &d.sides, side, &self.titles)
             }
             _ => vec![None; self.titles.len()],
         }
@@ -1134,6 +1200,7 @@ impl SlicerApp {
             applied: self.applied.clone(),
             threshold_db: self.threshold_db,
             faults: self.faults.clone(),
+            release_side: self.discogs.as_ref().and_then(|d| d.side.clone()),
         }
     }
 
@@ -1151,6 +1218,9 @@ impl SlicerApp {
         self.applied = d.applied.clone();
         self.threshold_db = d.threshold_db;
         self.faults = d.faults.clone();
+        if let Some(release) = &mut self.discogs {
+            release.side = d.release_side.clone();
+        }
         self.selected = self.selected.filter(|i| *i <= self.cuts.len());
         self.selected_fault = self.selected_fault.filter(|i| *i < self.faults.len());
     }
@@ -1279,6 +1349,7 @@ impl SlicerApp {
     fn load_names_from_side(&mut self) {
         let Some(p) = self.audio.as_ref().and_then(|a| a.path.as_deref()).map(export::sidecars).map(|s| s.names) else { return };
         self.keep_typed();
+        self.look_for_names_file();
         match std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display())).and_then(|t| {
             let names = export::parse_track_names(&t);
             if names.is_empty() { Err(format!("{} contains no track names", p.display())) } else { Ok(names) }
@@ -1343,6 +1414,7 @@ impl SlicerApp {
                 let names_path = export::sidecars(&path).names;
                 match export::write_track_names(&names_path, &self.titles) {
                     Ok(()) => {
+                        self.names_file_there = true;
                         w.push(names_path);
                         Ok(format!(
                             "Saved: {}",
@@ -1677,6 +1749,10 @@ impl SlicerApp {
         if self.emulate_focus {
             ctx.input_mut(|i| i.focused = true);
         }
+        let tool = self.tool;
+        if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true)))) {
+            self.look_for_names_file();
+        }
         self.poll_jobs();
         self.poll_updates(&ctx);
         self.poll_faults();
@@ -1701,6 +1777,10 @@ impl SlicerApp {
         self.footer(ui);
         self.strip(ui);
         self.panel(ui);
+        if let Some(clicked) = self.tool_clicked.take() {
+            self.toggle_tool(clicked);
+            ctx.request_repaint();
+        }
         egui::CentralPanel::default().frame(theme::canvas()).show(ui, |ui| {
             if self.audio.is_some() {
                 let low = ctx.content_rect().height() < metric::LOW_WINDOW;
@@ -1732,6 +1812,9 @@ impl SlicerApp {
 
         if self.player.is_playing() || self.meter.live || self.meter.moving() || self.loading.is_some() || self.export_job.is_some() || self.discogs_job.is_some() || self.updates.job.is_some() || self.fault_job.is_some() {
             ctx.request_repaint();
+        }
+        if self.tool != tool {
+            self.keep_typed_album();
         }
         self.screenshot_step(&ctx);
     }

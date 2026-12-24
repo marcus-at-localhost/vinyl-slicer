@@ -295,7 +295,10 @@ impl SlicerApp {
                 self.edited || self.settings != self.opened_settings
             }
             Tool::Repair => self.faults.iter().any(|f| f.remove),
-            Tool::Titles => self.discogs.is_some(),
+            Tool::Titles => match &self.discogs {
+                Some(d) if d.side.is_none() => return Some(Dot::Bad),
+                release => release.is_some(),
+            },
             Tool::Info => false,
         };
         changed.then_some(Dot::Changed)
@@ -320,14 +323,23 @@ impl SlicerApp {
     fn strip_tool(&mut self, ui: &mut Ui, tool: Tool) {
         let dot = self.tool_dot(tool);
         let name = match dot {
+            Some(Dot::Bad) if tool == Tool::Titles => format!("{}, release not used", tool.name()),
             Some(Dot::Bad) => format!("{}, cuts missing", tool.name()),
             Some(Dot::Changed) => format!("{}, changed", tool.name()),
             None => tool.name().to_string(),
         };
         let why = self.audio.is_none().then_some("Open a side first");
         let on = self.audio.is_some() && self.tool == Some(tool);
-        if w::strip_button(ui, tool.icon(), &name, on, dot, why).clicked() {
-            self.toggle_tool(tool);
+        let r = w::strip_button(ui, tool.icon(), &name, on, dot, why);
+        if r.clicked() {
+            // The panel is drawn once more before it gives way, so that a field being
+            // typed in there is left, not lost.
+            ui.memory_mut(|m| {
+                if let Some(field) = m.focused().filter(|f| *f != r.id) {
+                    m.surrender_focus(field);
+                }
+            });
+            self.tool_clicked = Some(tool);
         }
     }
 

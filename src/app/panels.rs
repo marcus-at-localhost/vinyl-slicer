@@ -182,7 +182,7 @@ impl SlicerApp {
             }
         }
         // What a release adds to the files.
-        if self.discogs.is_some() {
+        if self.discogs.as_ref().is_some_and(|d| d.side.is_some()) {
             w::checkbox(ui, &mut self.discogs_tag, "Discogs tags and names", "Tag the track files and name them from Discogs", None);
             w::checkbox(ui, &mut self.album_folder, "Album folder", "Artist \\ Artist - Year - Album", None);
         }

@@ -38,7 +38,7 @@ impl SlicerApp {
     pub(super) fn titles_icons(&mut self, ui: &mut Ui) {
         let none = self.discogs.is_none() && self.discogs_job.is_none();
         let why = none.then_some("Load a release first");
-        if w::icon_button(ui, icons::CLOSE, "Remove release", "Remove release; the titles stay", why).clicked() {
+        if w::icon_button(ui, icons::TRASH, "Remove release", "Remove release; the titles stay", why).clicked() {
             self.remove_release();
         }
     }
@@ -50,13 +50,14 @@ impl SlicerApp {
     fn title_sections(&mut self, ui: &mut Ui) -> bool {
         w::section(ui, true, None, |ui| {
             // Typed here, it is one step when the field is left.
-            if w::text_row(ui, "Artist - Album", "Written into cut lists as artist and album", "", &mut self.album).lost_focus() {
+            if w::text_row(ui, "Artist - Album", "Written into cut lists as artist and album", "", &mut self.album, None).lost_focus() {
                 self.record("Artist - Album changed");
             }
             self.read_from_file(ui);
         });
         w::section(ui, false, Some("Discogs"), |ui| {
-            let field = w::text_row(ui, "Release", "The release number or its web address", "number or web address", &mut self.discogs_ref);
+            let tip = "The release number or its web address";
+            let field = w::text_row(ui, "Release", tip, "number or web address", &mut self.discogs_ref, None);
             if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 self.start_discogs();
             }
@@ -72,7 +73,7 @@ impl SlicerApp {
             None => (String::new(), Some("The demo side has no file".to_string())),
             Some(p) => {
                 let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                if p.is_file() {
+                if self.names_file_there {
                     (about_file("Read ", &name, ""), None)
                 } else {
                     (String::new(), Some(about_file("No ", &name, " beside the side")))
@@ -87,20 +88,20 @@ impl SlicerApp {
     /// The release, the side of it in this file, and what does not fit.
     fn loaded_release(&mut self, ui: &mut Ui) {
         let Some(d) = &self.discogs else { return };
-        // "Artist – Title (year) · Label number": the label on a line of its own.
-        match d.summary.rsplit_once(" · ") {
-            Some((name, label)) => {
-                w::line(ui, name, false);
-                w::line(ui, label, true);
-            }
-            None => w::line(ui, &d.summary, false),
+        w::line(ui, &d.name, false);
+        if !d.details.is_empty() {
+            w::line(ui, &d.details, true);
+        }
+        if d.side.is_none() {
+            w::problem(ui, "Release not used yet", "Choose the side in this file.");
         }
         if let Some(side) = side_choice(ui, d) {
             self.choose_release_side(side);
         }
         let found = self.titles.len();
         let Some(n) = self.discogs_side_count().filter(|n| *n != found) else { return };
-        w::problem(ui, &format!("Release lists {n} tracks, found {found}"), "");
+        let s = if n == 1 { "" } else { "s" };
+        w::problem(ui, &format!("Release lists {n} track{s}, found {found}"), "");
         // As "Split again": it replaces hand-set cuts, and says so first.
         if self.edited {
             w::note(ui, "Replaces your hand-set cuts.");
@@ -115,10 +116,18 @@ impl SlicerApp {
     fn own_tags(&mut self, ui: &mut Ui) {
         let was = self.open_folds.contains(OWN_TAGS);
         let mut open = was;
+        // Without these they would be written nowhere.
+        let why = if self.discogs.is_none() {
+            Some("Load a release first")
+        } else {
+            (!self.discogs_tag).then_some("Turn on Discogs tags in Export")
+        };
         let tags = &mut self.tag_opts;
         w::fold(ui, &mut open, "Your own tags", |ui| {
-            w::text_row(ui, "Encoded by", "Written into the track files as ENCODED BY", "", &mut tags.encoded_by);
-            w::text_row(ui, "Rating", "Written into the track files as RATING", "", &mut tags.rating);
+            ui.add_enabled_ui(why.is_none(), |ui| {
+                w::text_row(ui, "Encoded by", "Written into the track files as ENCODED BY", "", &mut tags.encoded_by, why);
+                w::text_row(ui, "Rating", "Written into the track files as RATING", "", &mut tags.rating, why);
+            });
         });
         if open != was {
             if open {
@@ -147,30 +156,35 @@ impl SlicerApp {
 
 /// Which side of the release the file holds, or all of it. Returns a new choice.
 fn side_choice(ui: &mut Ui, d: &super::DiscogsState) -> Option<String> {
-    // A release without sides has nothing to choose.
-    if d.sides.len() <= 1 && d.sides.first().is_none_or(|s| s.0.is_empty()) {
+    let unlettered = d.sides.len() <= 1 && d.sides.first().is_none_or(|s| s.0.is_empty());
+    // A release without sides has nothing to choose, once it is used.
+    if unlettered && d.side.is_some() {
         return None;
     }
-    let name = |k: &str| if k.is_empty() { "–".to_string() } else { k.to_string() };
+    let name = |k: &str| match k {
+        "" if unlettered => "All".to_string(),
+        "" => "–".to_string(),
+        k => k.to_string(),
+    };
     let mut choices: Vec<(String, String, usize)> = d.sides.iter().map(|(k, v)| (k.clone(), name(k), v.len())).collect();
     if d.sides.len() > 1 {
         choices.push((discogs::ALL_SIDES.into(), "All".into(), d.sides.iter().map(|(_, v)| v.len()).sum()));
     }
     let tracks = |n: usize| format!("{n} track{}", if n == 1 { "" } else { "s" });
     let mut side = d.side.clone();
-    if d.sides.len() <= 4 {
+    if choices.len() <= 4 {
         let tips: Vec<String> = choices.iter().map(|c| tracks(c.2)).collect();
-        let options: Vec<(String, &str, &str)> =
-            choices.iter().zip(&tips).map(|((k, n, _), tip)| (k.clone(), n.as_str(), tip.as_str())).collect();
+        let options: Vec<(Option<String>, &str, &str)> =
+            choices.iter().zip(&tips).map(|((k, n, _), tip)| (Some(k.clone()), n.as_str(), tip.as_str())).collect();
         w::segmented(ui, "Side in file", &mut side, &options);
     } else {
         let names: Vec<String> = choices.iter().map(|(_, n, count)| format!("{n}, {}", tracks(*count))).collect();
-        let chosen = choices.iter().position(|c| c.0 == side).unwrap_or(0);
+        let chosen = choices.iter().position(|c| Some(&c.0) == side.as_ref());
         if let Some(i) = w::drop_down(ui, "Side in file", chosen, &names) {
-            side = choices[i].0.clone();
+            side = Some(choices[i].0.clone());
         }
     }
-    (side != d.side).then_some(side)
+    side.filter(|s| d.side.as_ref() != Some(s))
 }
 
 /// A made-up release with these many tracks on side A, B and so on, for `--screenshot`

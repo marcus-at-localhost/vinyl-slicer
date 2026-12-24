@@ -848,26 +848,30 @@ pub fn value_row_full(ui: &mut Ui, label: &str, value: &str, full: &str) {
 
 /// A text the person types: label above, the field over the whole width. A text too long
 /// for it ends in `…` and is whole in the tooltip. `label` is its accessible name.
-pub fn text_row(ui: &mut Ui, label: &str, tip: &str, hint: &str, text: &mut String) -> Response {
+pub fn text_row(ui: &mut Ui, label: &str, tip: &str, hint: &str, text: &mut String, why: Option<&str>) -> Response {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::XS;
         let ink = if ui.is_enabled() { color::LABEL } else { color::OFF };
-        tooltip(ui.add(Label::new(RichText::new(label).color(ink))), tip, None);
+        tooltip(ui.add(Label::new(RichText::new(label).color(ink))), tip, why);
         let (cell, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), metric::BUTTON_H), Sense::hover());
-        boxed_field(ui, cell, Id::unique(("text_row", label)), label, hint, text, true)
+        let field = boxed_field(ui, cell, Id::unique(("text_row", label)), label, hint, text, true);
+        match why {
+            Some(why) => field.on_disabled_hover_text(RichText::new(why).font(theme::small())),
+            None => field,
+        }
     })
     .inner
 }
 
 /// One choice out of five or more, or of long names: a drop-down under `label`. Returns
 /// the index newly chosen.
-pub fn drop_down(ui: &mut Ui, label: &str, chosen: usize, options: &[String]) -> Option<usize> {
+pub fn drop_down(ui: &mut Ui, label: &str, chosen: Option<usize>, options: &[String]) -> Option<usize> {
     let mut picked = None;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::XS;
         let ink = if ui.is_enabled() { color::LABEL } else { color::OFF };
         ui.add(Label::new(RichText::new(label).color(ink)));
-        let now = options.get(chosen).map_or("", String::as_str);
+        let now = chosen.and_then(|i| options.get(i)).map_or("Choose", String::as_str);
         let width = ui.available_width();
         let r = egui::ComboBox::from_id_salt(label)
             .width(width)
@@ -875,7 +879,7 @@ pub fn drop_down(ui: &mut Ui, label: &str, chosen: usize, options: &[String]) ->
             .selected_text(now)
             .show_ui(ui, |ui| {
                 for (i, name) in options.iter().enumerate() {
-                    if ui.selectable_label(i == chosen, name).clicked() && i != chosen {
+                    if ui.selectable_label(chosen == Some(i), name).clicked() && chosen != Some(i) {
                         picked = Some(i);
                     }
                 }

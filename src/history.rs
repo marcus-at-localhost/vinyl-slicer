@@ -90,6 +90,13 @@ impl<T: Clone + PartialEq> History<T> {
         true
     }
 
+    /// Changes every state, for what stops to hold for all of them.
+    pub fn rewrite(&mut self, change: impl Fn(&mut T)) {
+        for entry in &mut self.states {
+            change(&mut entry.state);
+        }
+    }
+
     /// Ends a gesture whose changes were coalesced.
     pub fn seal(&mut self) {
         self.sealed = true;
