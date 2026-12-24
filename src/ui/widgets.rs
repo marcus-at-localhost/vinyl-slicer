@@ -376,20 +376,18 @@ pub fn dialog(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui)) -> b
     modal.inner || modal.should_close()
 }
 
-/// An on/off icon of a bar or panel header; `name` is its tooltip and accessible name.
-#[allow(dead_code)] // Bypass in the Repair panel of the redesign (Task 8).
-pub fn icon_toggle(ui: &mut Ui, on: &mut bool, icon: &str, name: &str, why: Option<&str>) -> Response {
+/// An on/off icon of a bar or panel header; `name` is its accessible name, `tip` starts with it.
+pub fn icon_toggle(ui: &mut Ui, on: &mut bool, icon: &str, name: &str, tip: &str, why: Option<&str>) -> Response {
     let mut r = gated(ui, why, |ui| square_button(ui, icon, name, Some(*on)));
     if r.clicked() {
         *on = !*on;
         r.mark_changed();
     }
-    tooltip(r, name, why)
+    tooltip(r, tip, why)
 }
 
 /// One of a few tools an icon explains: the icon over its label. In a row the tiles
 /// have one width; otherwise a tile fills its column.
-#[allow(dead_code)] // The Repair panel of the redesign (Task 8).
 pub fn tile(ui: &mut Ui, icon: &str, text: &str, tip: &str, on: bool) -> Response {
     let width = if ui.layout().is_horizontal() { 72.0 } else { ui.available_width() };
     let (rect, r) = ui.allocate_exact_size(Vec2::new(width, metric::TILE_H), Sense::click());
@@ -505,7 +503,6 @@ pub fn segmented<T: PartialEq + Clone>(ui: &mut Ui, label: &str, value: &mut T, 
 
 /// How a slider's values are spread along its rail.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code)] // The sliders of the redesign's panels (Task 8).
 pub enum Scale {
     Linear,
     /// For times heard in ratios; `min` above zero.
@@ -516,7 +513,6 @@ pub enum Scale {
 
 /// What one slider is, apart from its value.
 #[derive(Clone, Copy)]
-#[allow(dead_code)] // The sliders of the redesign's panels (Task 8).
 pub struct SliderSpec {
     pub label: &'static str,
     pub min: f64,
@@ -531,7 +527,6 @@ pub struct SliderSpec {
 
 /// What a slider did in this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[allow(dead_code)] // The sliders of the redesign's panels (Task 8).
 pub struct Slid {
     /// The value changed.
     pub changed: bool,
@@ -540,7 +535,6 @@ pub struct Slid {
     pub finished: bool,
 }
 
-#[allow(dead_code)] // The sliders of the redesign's panels (Task 8).
 impl SliderSpec {
     fn share(&self, value: f64) -> f64 {
         let linear = ((value - self.min) / (self.max - self.min)).clamp(0.0, 1.0);
@@ -582,7 +576,6 @@ impl SliderSpec {
 }
 
 /// A number with a decimal comma or period and, behind it, a unit that is ignored.
-#[allow(dead_code)] // The sliders of the redesign's panels (Task 8).
 fn number(text: &str) -> Option<f64> {
     let text = text.trim().replace(',', ".").replace('\u{2212}', "-");
     let end = text.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '+' | '-'))).unwrap_or(text.len());
@@ -625,7 +618,6 @@ struct Typing {
 
 /// A number: label left, value right, the rail over the whole width below. Double-click
 /// resets, a click on the value lets the user type, arrow keys step.
-#[allow(dead_code)] // The sliders of the redesign's panels (Task 8).
 pub fn slider(ui: &mut Ui, spec: &SliderSpec, value: &mut f64, why: Option<&str>) -> Slid {
     const ROW: f32 = 24.0;
     const HANDLE: f32 = 7.0;
@@ -830,7 +822,6 @@ pub fn value_row(ui: &mut Ui, label: &str, value: &str, tip: &str) {
 }
 
 /// An exact time or short text: label left, field right. Returns the committed text.
-#[allow(dead_code)] // The Repair and Titles panels of the redesign (Tasks 8 and 9).
 pub fn field_row(ui: &mut Ui, id: Id, label: &str, value: &str) -> Option<String> {
     const FIELD_W: f32 = 112.0;
     ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), metric::BUTTON_H), Layout::left_to_right(Align::Center), |ui| {
@@ -969,7 +960,6 @@ pub fn toast(ctx: &egui::Context, bottom: egui::Pos2, text: &str) {
 }
 
 /// A running task: what it does, Cancel, and how far it is. True when Cancel was clicked.
-#[allow(dead_code)] // Find skips and Load release of the redesign (Tasks 8 and 9).
 pub fn progress(ui: &mut Ui, share: f32, text: &str) -> bool {
     let share = share.clamp(0.0, 1.0);
     let mut cancel = false;
@@ -1177,8 +1167,6 @@ pub fn check_mark(ui: &mut Ui, cell: Rect, text: &str, name: &str, tip: &str, ic
 pub enum Tone {
     Neutral,
     Success,
-    Warning,
-    Manual,
     /// A newer version of the program is available (accent, download symbol).
     Update,
 }
@@ -1188,8 +1176,6 @@ impl Tone {
         match self {
             Tone::Neutral => color::DIM,
             Tone::Success => color::OK,
-            Tone::Warning => color::WARN,
-            Tone::Manual => color::LABEL,
             Tone::Update => color::ACCENT,
         }
     }
@@ -1198,18 +1184,9 @@ impl Tone {
         match self {
             Tone::Neutral => icons::INFO,
             Tone::Success => icons::OK,
-            Tone::Warning => icons::WARNING,
-            Tone::Manual => icons::HAND,
             Tone::Update => icons::EXPORT,
         }
     }
-}
-
-/// A quiet icon button for the rows of the fault list. Goes with it (Task 8).
-pub fn row_icon_button(ui: &mut Ui, icon: &str, name: &str) -> Response {
-    let r = ui.add(egui::Button::new(RichText::new(icon).font(theme::icon(metric::ICON))).frame_when_inactive(false).min_size(Vec2::splat(26.0)));
-    describe(&r, egui::Role::Button, name, None);
-    r.on_hover_text(name)
 }
 
 /// A small uppercase label inside a section. Goes with the panels (Tasks 8 to 11).
@@ -1234,11 +1211,6 @@ pub fn property<R>(ui: &mut Ui, label: &str, tip: Option<&str>, add: impl FnOnce
         add(ui)
     })
     .inner
-}
-
-/// A status: symbol and text in the tone's color. Goes with the Split panel (Task 8).
-pub fn status(ui: &mut Ui, tone: Tone, text: &str) -> Response {
-    ui.label(RichText::new(icons::label(tone.icon(), text)).color(tone.color()))
 }
 
 /// A wrapped result message with the tone's symbol. Goes with the panels (Tasks 8 to
@@ -1487,7 +1459,7 @@ mod tests {
     fn checkbox_toggle_and_segments_change_their_value() {
         let mut w = harness((false, false, 0u8, 0u32), |ui, s| {
             checkbox(ui, &mut s.0, "Fade cuts", "", None);
-            icon_toggle(ui, &mut s.1, icons::POWER, "Bypass", None);
+            icon_toggle(ui, &mut s.1, icons::POWER, "Bypass", "Bypass", None);
             s.3 += u32::from(segmented(ui, "Format", &mut s.2, &[(0, "FLAC", ""), (1, "WAV", "")]));
         });
         for name in ["Fade cuts", "Bypass", "WAV", "WAV"] {

@@ -25,7 +25,6 @@ pub const INFO: &str = "\u{E2CE}"; // info
 pub const POWER: &str = "\u{E3DA}"; // power
 pub const OPEN: &str = "\u{E256}"; // folder-open
 pub const LISTEN: &str = "\u{E2A6}"; // headphones
-#[allow(dead_code)] // In the redesign's icon set; a later task of it places it.
 pub const FRAME: &str = "\u{E626}"; // frame-corners
 #[allow(dead_code)] // In the redesign's icon set; a later task of it places it.
 pub const ARROWS_SPLIT: &str = "\u{ED3C}"; // arrows-split
@@ -34,18 +33,14 @@ pub const ZOOM_OUT: &str = "\u{E30E}"; // magnifying-glass-minus
 pub const ZOOM_IN: &str = "\u{E310}"; // magnifying-glass-plus
 pub const FIT: &str = "\u{E534}"; // arrows-out-line-horizontal
 pub const WARNING: &str = "\u{E4E0}"; // warning
-#[allow(dead_code)] // In the redesign's icon set; a later task of it places it.
 pub const REPEAT: &str = "\u{E3F6}"; // repeat
-#[allow(dead_code)] // In the redesign's icon set; a later task of it places it.
 pub const RESET: &str = "\u{E038}"; // arrow-counter-clockwise
 
 // Only for today's layout, outside the redesign's icon set: remove each one together
 // with its last use.
-pub const VIEW: &str = "\u{E220}"; // eye
 pub const EXPORT: &str = "\u{E20C}"; // download-simple
 pub const OK: &str = "\u{E184}"; // check-circle
 pub const KEY: &str = "\u{E2D6}"; // key
-pub const HAND: &str = "\u{E298}"; // hand
 
 /// An icon followed by its visible label, as one text.
 pub fn label(icon: &str, text: &str) -> String {

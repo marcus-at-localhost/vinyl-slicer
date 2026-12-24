@@ -25,11 +25,13 @@ pub struct History<T> {
     states: Vec<Entry<T>>,
     /// Index of the current state.
     cursor: usize,
+    /// The current step is done: the next change starts a new one, whatever its label.
+    sealed: bool,
 }
 
 impl<T: Clone + PartialEq> History<T> {
     pub fn new() -> Self {
-        Self { states: Vec::new(), cursor: 0 }
+        Self { states: Vec::new(), cursor: 0, sealed: false }
     }
 
     /// Forgets everything and starts with `state` as the first state.
@@ -52,13 +54,13 @@ impl<T: Clone + PartialEq> History<T> {
         self.push(state, label.into())
     }
 
-    /// Like `commit`, but when the current step has the same label it is replaced
-    /// instead: many detection runs from one slider drag become one step.
+    /// Like `commit`, but when the current step has the same label and is not sealed it
+    /// is replaced instead: the many changes of one slider drag become one step.
     pub fn coalesce(&mut self, state: T, label: &str) -> bool {
         if self.is_current(&state) {
             return false;
         }
-        if self.cursor > 0 && self.states[self.cursor].label == label {
+        if self.cursor > 0 && !self.sealed && self.states[self.cursor].label == label {
             self.states[self.cursor].state = state;
             return true;
         }
@@ -70,6 +72,7 @@ impl<T: Clone + PartialEq> History<T> {
     }
 
     fn push(&mut self, state: T, label: String) -> bool {
+        self.sealed = false;
         self.states.truncate(self.cursor + 1);
         self.states.push(Entry { state, label });
         if self.states.len() > LIMIT {
@@ -79,12 +82,18 @@ impl<T: Clone + PartialEq> History<T> {
         true
     }
 
+    /// Ends a gesture whose changes were coalesced.
+    pub fn seal(&mut self) {
+        self.sealed = true;
+    }
+
     /// Goes back one step: the state now current and the label of the step that
     /// was undone (None at the first state).
     pub fn undo(&mut self) -> Option<(&T, &str)> {
         if self.cursor == 0 {
             return None;
         }
+        self.sealed = true;
         let undone = &self.states[self.cursor];
         self.cursor -= 1;
         Some((&self.states[self.cursor].state, undone.label.as_str()))
@@ -94,6 +103,7 @@ impl<T: Clone + PartialEq> History<T> {
     /// its label.
     pub fn redo(&mut self) -> Option<(&T, &str)> {
         let next = self.states.get(self.cursor + 1)?;
+        self.sealed = true;
         self.cursor += 1;
         Some((&self.states[self.cursor].state, next.label.as_str()))
     }
@@ -180,6 +190,22 @@ mod tests {
         assert_eq!(h.len(), 3);
         assert_eq!(h.undo(), Some((&1, "detected")));
         assert_eq!(h.undo(), Some((&0, "moved")));
+    }
+
+    #[test]
+    fn a_sealed_or_restored_step_is_not_replaced() {
+        let mut h = History::new();
+        h.reset(0);
+        h.coalesce(1, "slid");
+        h.seal();
+        h.coalesce(2, "slid");
+        h.commit(3, "typed");
+        assert_eq!(h.undo(), Some((&2, "typed")));
+        // The restored step has the label of the next change.
+        h.coalesce(4, "slid");
+        assert_eq!(h.undo(), Some((&2, "slid")));
+        assert_eq!(h.undo(), Some((&1, "slid")));
+        assert_eq!(h.undo(), Some((&0, "slid")));
     }
 
     #[test]

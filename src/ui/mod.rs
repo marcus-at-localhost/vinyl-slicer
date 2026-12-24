@@ -12,7 +12,7 @@ mod style_guard {
 
     /// Files of the window that are not rebuilt yet. Each task of the redesign removes the
     /// files it rebuilds and Task 11 deletes the list; a new file is never added.
-    const NOT_YET: &[&str] = &["app/panels.rs", "app/repairs.rs", "app/updates.rs"];
+    const NOT_YET: &[&str] = &["app/panels.rs", "app/updates.rs"];
 
     /// The source with comments and the text inside string and character literals blanked,
     /// line breaks kept, so that brackets and words in them are not mistaken for code.

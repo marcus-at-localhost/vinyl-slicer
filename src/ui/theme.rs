@@ -80,6 +80,8 @@ pub mod metric {
     /// Height of the track table in a window under `LOW_WINDOW` high.
     pub const TABLE_H_LOW: f32 = 180.0;
     pub const LOW_WINDOW: f32 = 760.0;
+    /// Under this window height a panel pins its last section at the bottom.
+    pub const SHORT_WINDOW: f32 = 900.0;
     /// A window narrower than this drops the format from the footer.
     pub const NARROW_WINDOW: f32 = 1200.0;
     pub const FOOT_H: f32 = 36.0;

@@ -16,6 +16,9 @@ not for developers.
 - The Wave to Spectrum setting is remembered for the next start.
 - An output level meter with a clip light that stays until you click it.
 - Opening a side can be canceled.
+- Looking for skips can be canceled.
+- Reset in the Split panel brings all split settings back to their defaults,
+  the track count too.
 
 ### Changed
 
@@ -26,6 +29,13 @@ not for developers.
   token and updates) open as dialogs.
 - Results show as short messages over the waveform that go away by themselves.
   Problems say what to do and stay in a bar above it until solved or dismissed.
+- New Split and Repair panels: sliders with the value beside the name
+  (double-click resets, click the value to type), "Pauses: Leave out / Keep",
+  and Split again only when it would change something. In Repair, a compact
+  fault list and, for the selected fault, the tiles Recorded, Repaired and
+  Close-up; Bypass plays the side as recorded. In a low window the main button
+  stays at the bottom of the panel. How to check a skip or thump by ear and eye
+  is in the README.
 - A calmer waveform: the selected track or fault has a frame and a tint while the
   other tracks keep their full picture. Lines and labels stay readable on the
   spectrum. Flags carry the track number; the titles below the waveform and the

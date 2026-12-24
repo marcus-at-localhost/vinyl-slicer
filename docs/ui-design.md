@@ -19,8 +19,9 @@ Preserve the CLI as an independent, supported way to use the same engine.
 - The waveform and track list are the main workspace. One selection is shared by the
   waveform and the track table; selecting in one shows the track in the other (the table
   scrolls, the waveform view follows).
-- The frame and the track table are built (see DESIGN.md, "Layout"). The panels and the
-  dialogs still hold the old sections until they are rebuilt.
+- The frame, the track table and the Split and Repair panels are built (see DESIGN.md,
+  "Layout"). The Titles panel and the dialogs still hold the old sections until they are
+  rebuilt.
 - Saving cut lists (CUE, RX and LosslessCut) and exporting audio files are different
   operations and stay in separate parts of the old save section, which both **Export…**
   and **Save** open in a dialog for now.
@@ -35,10 +36,24 @@ Preserve the CLI as an independent, supported way to use the same engine.
 - **Strip** (48, right): Split, Repair, Titles, and File info at the bottom. A click
   opens the tool's panel, a second one closes it. A dot is `BAD` when cuts are missing
   and `FOCUS` when the tool changed something; the name says it in words.
-- **Panel** (280): Split holds the detection settings and the "Level curve" checkbox;
-  Repair the fault list and the selected fault; Titles the Discogs release and, until it
-  is rebuilt, "Names from file"; File info format and length. It shows once a side is
-  open.
+- **Panel** (280): Split holds the detection settings and the "Level and threshold"
+  checkbox; Repair the fault list and the selected fault; Titles the Discogs release
+  and, until it is rebuilt, "Names from file"; File info format and length. It shows
+  once a side is open. Split and Repair end in their main action
+  (`SlicerApp::panel_with_action`): in a window under 900 high the content above
+  scrolls and that last section stays at the bottom.
+- **Split** (`src/app/split.rs`): header with Reset; Track count, Sensitivity, Shortest
+  pause and Shortest track, with "N of M pauses found" when the count asked for was not
+  reached; Pauses (Leave out, Keep) with Pre-roll and Post-roll; "Level and threshold";
+  "Split again". The sliders keep the units of `detect::Settings` and convert at the
+  edge (Sensitivity 5 to 75 % is 0.05 to 0.75).
+- **Repair** (`src/app/repairs.rs`): header with Bypass and "Load fault list…"; the list
+  (number, kind, start, scissors when left out, length; five rows, three under 900, then
+  it scrolls and a selection scrolls its row into view); for the selected fault Start,
+  End, Plays and Match or Above music, the off-turn problem with "Fit to N turns", the
+  tiles Recorded, Repaired and Close-up, Leave out, Crossfade, Remove mark and Save fault
+  list (with "Changes not saved yet." until Save and the footer take it over); last
+  "Mark at playhead" and "Find skips", which shows its progress with Cancel in place.
 - **Workspace**: overview of the whole side with the visible range, time ruler, flag
   strip and waveform lane; the track table below, 244 high (180 in a window under
   760). Track titles are in the table only.
@@ -111,17 +126,19 @@ Preserve the CLI as an independent, supported way to use the same engine.
 ## Shared controls (`src/ui/widgets.rs`)
 
 - Actions: `button` / `button_wide` (primary, secondary or quiet), `icon_button`,
-  `icon_toggle`, `dot_button`, `strip_button`, `save_button`, `row_icon_button` (rows
-  of the fault list), `segmented` (one choice out of a few).
+  `icon_toggle`, `dot_button`, `strip_button`, `save_button`, `tile`, `segmented` (one
+  choice out of a few).
+- Values: `slider` (`SliderSpec`), `checkbox`, `field_row`, `value_row`, `progress`,
+  `problem`.
 - Frame: `side_name`, `time_display`, `footer_text`, `footer_value`, `meter`,
   `clip_light`, `mix_slider`, `dialog`.
-- Structure: `panel_header`, `section`, `value_row`; `subheading` and `property` (label
+- Structure: `panel_header`, `section`; `subheading` and `property` (label
   column + control) belong to the sections not rebuilt yet.
-- Table: `toolbar`, `table_head`, `table_row`, `cell_text`, `cell_field`, `cell_time`,
+- Table (the fault list uses `table_row` and `cell_text` too): `toolbar`, `table_head`, `table_row`, `cell_text`, `cell_field`, `cell_time`,
   `check_mark`. A cell field is as high as its cell and has the same inner room with and
   without its frame, so that nothing moves when it is hovered or edited.
-- Messages: `status` (symbol + text in a tone), `note` (wrapped), `hint` (secondary
-  text), `busy` (spinner + text).
+- Messages: `message` (symbol + text in a tone), `note` (wrapped), `busy`
+  (spinner + text).
 - Fields: `committed_field` applies its text only on Enter or when the field is left;
   Escape cancels. `cell_time` does the same in the table.
 
@@ -138,8 +155,10 @@ Preserve the CLI as an independent, supported way to use the same engine.
   a drag of a flag records its step when the drag ends (putting it back is no step; a
   pause that a start was dragged past is where it was again),
   a typed time, a split, a join, a title, a new detection and titles from Discogs or
-  the names file record at once; one slider drag with automatic detections is one
-  step. Undo / redo also restores the detection settings of that state, so nothing
+  the names file record at once. One slider gesture is one step, also while hand-set
+  cuts keep it from splitting again: every change is coalesced under the slider's name
+  and the end of the gesture seals the step (`History::seal`). Reset and Pauses are
+  steps. Undo / redo also restores the detection settings of that state, so nothing
   detects again on its own afterwards. Esc during a drag puts the flag back.
   A toast says "Undone: …" / "Redone: …" with the step's name.
 - Flags are grabbed over all they show and at least 62 px, boundary lines 6 px to
@@ -148,7 +167,9 @@ Preserve the CLI as an independent, supported way to use the same engine.
   cut or bracket is the one under the press and moves as far as the pointer does.
   A start, dragged or typed, may go into the track before until 0.2 s of that track are
   left (`limit_start`); its end gives way (`slices`), a hand-set one too, and comes back
-  when the start does. A cut without a pause before it stays without one. Fault brackets are grabbed inside the lane within 7 px and win over a track
+  when the start does. A cut keeps the pause found before it (`Cut::pause`, none for a
+  hand-set cut); where the pause begins is derived from it and the cut, so a start moved
+  before its pause and back has the pause again. Fault brackets are grabbed inside the lane within 7 px and win over a track
   line there; Shift+drag in the lane marks a new fault (crosshair cursor, its length shown
   while dragging). A click on a fault selects it, opens Repair and puts the playhead 5 s
   before it; a click elsewhere clears the fault selection, Esc too. A click on a flag or
@@ -157,10 +178,13 @@ Preserve the CLI as an independent, supported way to use the same engine.
   the picture pans. `ui_tests.rs` covers each through the window.
 - Faults belong to the edit history like the cut list: found, marked, moved (one step
   per drag), typed, left out / kept, deleted and loaded are steps; a crossfade drag is one.
-- Listening to a fault: "From 5 s before" plays it as recorded (5 s before to 2 s after);
-  "Loop without it" loops 4 s before to 4 s after with it left out and follows the
-  brackets while they move. Playback leaves the parts marked for removal out unless
-  "Leave marked parts out while playing" is switched off.
+- Listening to a fault: the tile "Recorded" plays it as recorded (5 s before to 2 s
+  after); "Repaired" loops 4 s before to 4 s after with it left out, follows the brackets
+  while they move and stops on a second click. The tile of what plays is marked; another
+  start, stop or jump ends it (`Player::run`). Playback leaves the parts marked for
+  removal out unless Bypass is on; Bypass is for listening only and no export reads it.
+- A search for skips can be canceled and another side cancels it; its late result is
+  never read. A fault list that cannot be loaded or saved is a problem.
 - Loading, Discogs and export show their progress next to the operation (the start
   screen, the Titles panel, the Export dialog; the tooltip of `Export…` says how far an
   export is). Unavailable actions are disabled with a reason in their tooltip.
@@ -191,8 +215,8 @@ Preserve the CLI as an independent, supported way to use the same engine.
   are presentation only.
 - `src/app.rs` holds the state and operations (loading, detection, boundaries, Discogs,
   export) and puts the frame together. `src/app/frame.rs` draws the top bar, strip,
-  panel, footer, empty start, dialogs, toast and problem bar; `src/app/panels.rs` the
-  panel and dialog contents not rebuilt yet; `src/app/table.rs` the track table;
+  panel, footer, empty start, dialogs, toast and problem bar; `src/app/split.rs` the
+  Split panel; `src/app/panels.rs` the panel and dialog contents not rebuilt yet; `src/app/table.rs` the track table;
   `src/app/wave.rs` the waveform workspace; `src/app/updates.rs` the update check and the link routing;
   `src/app/repairs.rs` the Repair panel, listening and the fault list file.
 - `src/faults.rs` holds the fault regions, the skip search, the list format and the
@@ -229,7 +253,7 @@ these environment variables select other states, without which nothing changes:
   Find skips and shown in the waveform close-up; the pictures in the README's Skip
   repair section),
   `faults` (a skip left out and selected, a part only marked; the Repair panel with
-  the fault's editor),
+  the selected fault),
   `update` (a made-up newer version: the dot on Settings and the Settings dialog with
   example release notes; no network).
 

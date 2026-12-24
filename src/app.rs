@@ -6,6 +6,7 @@
 mod frame;
 mod panels;
 mod repairs;
+mod split;
 mod table;
 #[cfg(test)]
 mod ui_tests;
@@ -237,7 +238,7 @@ impl Cut {
 
 /// Label of the history step made when the detection runs on its own because a
 /// setting changed; such steps are coalesced, so one slider drag is one step.
-const AUTO_DETECT: &str = "Track splitting settings changed";
+const AUTO_DETECT: &str = "Split settings changed";
 
 /// Everything Undo restores: the cut list with its titles, whether it was edited
 /// by hand, and the detection settings and threshold that produced it.
@@ -255,7 +256,6 @@ struct Doc {
     settings: Settings,
     applied: Settings,
     threshold_db: f32,
-    detect_note: String,
     /// The marked faults (skips) with their brackets and settings.
     faults: Vec<Fault>,
 }
@@ -334,7 +334,6 @@ pub struct SlicerApp {
     album: String,
     edited: bool,
     selected: Option<usize>,
-    detect_note: String,
     view_start: f64,
     view_len: f64,
     drag: Option<Drag>,
@@ -401,12 +400,12 @@ pub struct SlicerApp {
     selected_fault: Option<usize>,
     /// "Find skips" running: progress 0..1 and the result.
     fault_job: Option<repairs::FaultSlot>,
-    /// Leave the parts marked for removal out while playing.
-    skip_playback: bool,
+    /// Play as recorded: nothing is left out while listening. Export is not affected.
+    bypass: bool,
     /// A fault being listened to (from 5 s before, or looped without it).
     audition: Option<repairs::Audition>,
-    /// What the last search, load or save of the fault list did.
-    faults_msg: Option<Result<String, String>>,
+    /// Scroll the fault list to this row once.
+    scroll_fault_to: Option<usize>,
     /// The list as last loaded or saved (to show "not saved").
     faults_saved: Vec<Fault>,
     /// Leave the marked faults out of FLAC / WAV exports.
@@ -420,7 +419,7 @@ fn shot_mix(value: Option<&str>) -> Option<f32> {
     value?.trim().parse().ok().filter(|mix| (0.0..=1.0).contains(mix))
 }
 
-/// The demo side with damage for the pictures that explain Skip repair: at 0:50 the
+/// The demo side with damage for the pictures that explain how to repair a skip: at 0:50 the
 /// needle jumps back one turn (1.8 s) twice, knocking as it lands, so that groove plays
 /// three times; at 1:32.37 it knocks once (as when it jumps forward).
 fn damaged_demo() -> audio::AudioData {
@@ -496,7 +495,6 @@ impl SlicerApp {
             album: String::new(),
             edited: false,
             selected: None,
-            detect_note: String::new(),
             view_start: 0.0,
             view_len: 1.0,
             drag: None,
@@ -544,9 +542,9 @@ impl SlicerApp {
             faults: Vec::new(),
             selected_fault: None,
             fault_job: None,
-            skip_playback: true,
+            bypass: false,
             audition: None,
-            faults_msg: None,
+            scroll_fault_to: None,
             faults_saved: Vec::new(),
             export_without_faults: true,
             updates: updates::Updates::new(offline),
@@ -650,7 +648,7 @@ impl SlicerApp {
             self.emulate_focus = true;
         }
         if has("faults") {
-            // Skip repair: a skip (left out, selected) and a part only marked.
+            // Repair: a skip (left out, selected) and a part only marked.
             self.faults = vec![
                 Fault { start: 52.304, end: 54.104, kind: faults::Kind::Repeat { lag: 1.8 }, remove: true, xfade_ms: 10.0, score: 0.86 },
                 Fault { start: 60.95, end: 61.32, kind: faults::Kind::Manual, remove: false, xfade_ms: 10.0, score: 0.0 },
@@ -659,7 +657,7 @@ impl SlicerApp {
             self.select_fault(Some(0), true);
         }
         if damaged {
-            // Skip repair explained: what "Find skips" marked on a damaged demo side, in
+            // Explained in the README: what "Find skips" marked on a damaged demo side, in
             // a close-up of the waveform, the way the person checks it.
             self.faults = found;
             self.history.reset(self.doc());
@@ -747,8 +745,11 @@ impl SlicerApp {
         // Another side ends what was about the one before: its dialogs and problems.
         self.dialog = None;
         self.problem.take_if(|p| {
-            matches!(p.about, About::Open | About::Time | About::Repeat { .. } | About::Export | About::CutList | About::Names)
+            matches!(p.about, About::Open | About::Time | About::Repeat { .. } | About::Export | About::CutList | About::Faults | About::Names)
         });
+        // A search of the side before is dropped with it.
+        self.fault_job = None;
+        self.scroll_fault_to = None;
         self.opened_settings = self.settings.clone();
         self.meter = Default::default();
         let a = Arc::new(l.audio);
@@ -846,6 +847,12 @@ impl SlicerApp {
     /// hand edits; then "Split again" is offered instead. (Undo brings replaced
     /// edits back, but they should not vanish behind a slider.)
     fn sync_detection(&mut self) {
+        self.settle_detection(AUTO_DETECT);
+    }
+
+    /// The same, with the history step named `step`; steps of one name are coalesced
+    /// until the history is sealed.
+    fn settle_detection(&mut self, step: &str) {
         let mut want = self.settings.clone();
         want.gapless = self.applied.gapless;
         self.settings_pending = false;
@@ -853,7 +860,9 @@ impl SlicerApp {
             if self.edited {
                 self.settings_pending = true;
             } else {
-                self.redetect(AUTO_DETECT);
+                self.detect_again();
+                let doc = self.doc();
+                self.history.coalesce(doc, step);
             }
         }
     }
@@ -862,6 +871,11 @@ impl SlicerApp {
 
     /// Finds the pauses again; `why` names the step in the history.
     fn redetect(&mut self, why: &str) {
+        self.detect_again();
+        self.record(why);
+    }
+
+    fn detect_again(&mut self) {
         let (Some(a), Some(an)) = (&self.audio, &self.analysis) else { return };
         let d = detect::detect(an, a.duration(), &self.settings);
         let (start, end, cuts) = detect::place(&d, a.duration(), &self.settings);
@@ -873,7 +887,6 @@ impl SlicerApp {
             .iter()
             .map(|c| Cut { pos: c.pos, pause: (c.gap_start < c.pos).then_some(c.gap_start), confidence: c.confidence, manual: false })
             .collect();
-        self.detect_note = d.note;
         self.applied = self.settings.clone();
         self.edited = false;
         self.selected = None;
@@ -881,12 +894,6 @@ impl SlicerApp {
         self.end_overrides.clear();
         self.fit_titles();
         self.apply_discogs_titles();
-        let doc = self.doc();
-        if why == AUTO_DETECT {
-            self.history.coalesce(doc, why);
-        } else {
-            self.history.commit(doc, why);
-        }
     }
 
     // ------------------------------------------------------------------ Discogs
@@ -1040,7 +1047,6 @@ impl SlicerApp {
             settings: self.settings.clone(),
             applied: self.applied.clone(),
             threshold_db: self.threshold_db,
-            detect_note: self.detect_note.clone(),
             faults: self.faults.clone(),
         }
     }
@@ -1058,7 +1064,6 @@ impl SlicerApp {
         self.settings = d.settings.clone();
         self.applied = d.applied.clone();
         self.threshold_db = d.threshold_db;
-        self.detect_note = d.detect_note.clone();
         self.faults = d.faults.clone();
         self.selected = self.selected.filter(|i| *i <= self.cuts.len());
         self.selected_fault = self.selected_fault.filter(|i| *i < self.faults.len());
@@ -1368,6 +1373,13 @@ impl SlicerApp {
     fn unsure_start(&self, i: usize) -> Option<f32> {
         let cut = self.cuts.get(i.checked_sub(1)?)?;
         (!cut.manual && cut.confidence < 0.6).then_some(cut.confidence)
+    }
+
+    /// The pauses found and asked for, when there are fewer tracks than the count the
+    /// side was split for.
+    fn missing_pauses(&self) -> Option<(usize, usize)> {
+        let want = self.applied.track_count as usize;
+        (self.cuts.len() + 1 < want).then(|| (self.cuts.len(), want - 1))
     }
 
     /// Track counts by how sure their start is (sure, to check, by hand); they add

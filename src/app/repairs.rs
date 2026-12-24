@@ -1,18 +1,19 @@
-//! Faults (skips) in the window: "Find skips", the Repair panel with the list and the selected fault, listening (from 5 s before, or
-//! looped with the fault left out) and the fault list beside the side. The regions
+//! Faults (skips) in the window: "Find skips", the Repair panel with the list and the
+//! selected fault, listening (as recorded from 5 s before, or looped with the fault left
+//! out) and the fault list beside the side. The regions
 //! themselves, the search and the file format are in `crate::faults`; the brackets in
 //! the waveform are drawn and dragged in `wave`.
 
 use std::sync::{Arc, Mutex};
 
-use eframe::egui::{self, Align2, CornerRadius, DragValue, Id, RichText, Sense, Stroke, Ui, UiBuilder, Vec2};
+use eframe::egui::{self, Id, Rect, Ui};
 
 use super::frame::{About, Tool};
 use super::{SlicerApp, fmt_ms};
 use crate::faults::{self, Fault, Kind};
 use crate::ui::icons;
-use crate::ui::theme::{self, alpha, color, metric, space};
-use crate::ui::widgets::{self as w, Kind as ButtonKind, Tone};
+use crate::ui::theme::metric;
+use crate::ui::widgets::{self as w, Kind as ButtonKind, Scale, SliderSpec};
 
 /// Progress (0..1) of "Find skips" and its result.
 pub(super) type FaultSlot = Arc<Mutex<(f32, Option<Vec<Fault>>)>>;
@@ -28,12 +29,23 @@ const MIN_LEN: f64 = 0.005;
 pub(super) struct Audition {
     pub fault: usize,
     pub fixed: bool,
+    /// The playback it was started as.
+    run: u64,
 }
 
-const CROSSFADE_TIP: &str = "Blends the end of the audio before and the start of the audio after the left-out part over this time. \
-    A skip plays the same groove again, so both sides match and 5–20 ms hide the small step at the join without smearing anything. \
-    A part marked by hand (e.g. a jump forward, music missing) joins two unrelated places; it is blended at equal power, and 10–30 ms soften the jump. \
-    0 ms is a hard, sample-exact cut: nothing but the left-out part changes.";
+const CROSSFADE: SliderSpec = SliderSpec {
+    label: "Crossfade",
+    min: 0.0,
+    max: 200.0,
+    step: 1.0,
+    default: faults::DEFAULT_XFADE_MS as f64,
+    scale: Scale::Square,
+    show: |v| format!("{v:.0} ms"),
+    tip: "Blends over the join; 0 ms is a hard cut",
+};
+
+/// How many faults the list shows before it scrolls, in a window with room and without.
+const ROWS: (f32, f32) = (5.0, 3.0);
 
 impl SlicerApp {
     // ------------------------------------------------------------------ operations
@@ -48,7 +60,6 @@ impl SlicerApp {
             out.lock().unwrap().1 = Some(found);
         });
         self.fault_job = Some(slot);
-        self.faults_msg = None;
     }
 
     /// Takes the result of "Find skips", ends a finished audition and tells the player
@@ -74,27 +85,11 @@ impl SlicerApp {
             let thumps = new_thumps;
             let skips = added - thumps;
             let counted = |n: i32, what: &str| (n > 0).then(|| format!("{n} {what}{}", if n == 1 { "" } else { "s" }));
-            let short = match (added, before) {
+            self.toast(match (added, before) {
                 (0, 0) => "No skips or thumps found".to_string(),
                 (0, _) => "Nothing new found".to_string(),
                 _ => format!("Found {}", [counted(skips, "skip"), counted(thumps, "thump")].into_iter().flatten().collect::<Vec<_>>().join(", ")),
-            };
-            self.toast(short);
-            let msg = match (added, before) {
-                (0, 0) => "No skips or thumps found. A jump forward without a knock leaves no trace – mark it by hand (Shift+drag).".to_string(),
-                (0, _) => "Nothing new found; the marked parts stay as they are.".to_string(),
-                _ => {
-                    let mut parts = Vec::new();
-                    if skips > 0 {
-                        parts.push(format!("{skips} skip{} marked for leaving out", if skips == 1 { "" } else { "s" }));
-                    }
-                    if thumps > 0 {
-                        parts.push(format!("{thumps} thump{} only marked (listen whether music is missing)", if thumps == 1 { "" } else { "s" }));
-                    }
-                    format!("{}. Listen to each before exporting.", parts.join(", "))
-                }
-            };
-            self.faults_msg = Some(Ok(msg));
+            });
             if added > 0 {
                 self.record(format!("Skips and thumps found ({added})"));
                 if self.selected_fault.is_none() {
@@ -103,6 +98,17 @@ impl SlicerApp {
             }
         }
 
+        if let Some(au) = self.audition {
+            match self.faults.get(au.fault) {
+                Some(f) if self.player.is_playing() && au.run == self.player.run() => {
+                    if au.fixed {
+                        // The loop follows the brackets while they are dragged.
+                        self.player.set_loop_range(f.start - LOOP_AROUND, f.end + LOOP_AROUND);
+                    }
+                }
+                _ => self.audition = None,
+            }
+        }
         if let Some(a) = self.audio.clone() {
             let list: Vec<Fault> = self
                 .faults
@@ -111,23 +117,12 @@ impl SlicerApp {
                 .filter_map(|(i, f)| {
                     let on = match self.audition {
                         Some(au) if au.fault == i => au.fixed,
-                        _ => self.skip_playback && f.remove,
+                        _ => !self.bypass && f.remove,
                     };
                     on.then(|| Fault { remove: true, ..f.clone() })
                 })
                 .collect();
             self.player.set_skips(faults::removals(&list, a.rate, a.frames()));
-        }
-        if let Some(au) = self.audition {
-            match self.faults.get(au.fault) {
-                Some(f) if self.player.is_playing() => {
-                    if au.fixed {
-                        // The loop follows the brackets while they are dragged.
-                        self.player.set_loop_range(f.start - LOOP_AROUND, f.end + LOOP_AROUND);
-                    }
-                }
-                _ => self.audition = None,
-            }
         }
     }
 
@@ -158,7 +153,7 @@ impl SlicerApp {
             }
         }
         if b - a < MIN_LEN || self.faults.iter().any(|g| g.start >= a && g.end <= b) {
-            self.toast("Already marked");
+            self.toast("Already marked here");
             return;
         }
         let i = self.insert_fault(Fault::manual(a, b));
@@ -207,6 +202,7 @@ impl SlicerApp {
         self.selected_fault = i.filter(|i| *i < self.faults.len());
         let Some(i) = self.selected_fault else { return };
         self.tool = Some(Tool::Repair);
+        self.scroll_fault_to = Some(i);
         if focus {
             let f = self.faults[i].clone();
             if !self.player.is_playing() {
@@ -240,24 +236,26 @@ impl SlicerApp {
     pub(super) fn listen_before(&mut self, i: usize) {
         let Some(f) = self.faults.get(i).cloned() else { return };
         self.player.play_range((f.start - LEAD_IN).max(0.0), Some(f.end + 2.0));
-        self.audition = Some(Audition { fault: i, fixed: false });
+        self.audition = Some(Audition { fault: i, fixed: false, run: self.player.run() });
     }
 
     /// Loops from 4 s before to 4 s after the fault with the fault left out; a second
     /// call stops the loop. The brackets can be dragged while it plays.
     pub(super) fn toggle_loop(&mut self, i: usize) {
-        if self.audition == Some(Audition { fault: i, fixed: true }) && self.player.is_playing() {
+        if self.playing(i, true) {
             self.player.stop();
             self.audition = None;
             return;
         }
         let Some(f) = self.faults.get(i).cloned() else { return };
-        self.audition = Some(Audition { fault: i, fixed: true });
         self.player.play_loop((f.start - LOOP_AROUND).max(0.0), f.end + LOOP_AROUND);
+        self.audition = Some(Audition { fault: i, fixed: true, run: self.player.run() });
     }
 
-    fn looping(&self, i: usize) -> bool {
-        self.audition == Some(Audition { fault: i, fixed: true }) && self.player.is_playing()
+    /// Whether fault `i` is being listened to, as it is or (`fixed`) without it.
+    fn playing(&self, i: usize, fixed: bool) -> bool {
+        let run = self.player.run();
+        self.audition == Some(Audition { fault: i, fixed, run }) && self.player.is_playing()
     }
 
     // ------------------------------------------------------------------ the list file
@@ -267,18 +265,17 @@ impl SlicerApp {
         self.faults.clear();
         self.selected_fault = None;
         self.audition = None;
-        self.faults_msg = None;
         self.faults_saved.clear();
         let Some(p) = self.audio.as_ref().and_then(|a| a.path.as_deref()).map(faults::list_path) else { return };
-        let Ok(text) = std::fs::read_to_string(&p) else { return };
-        match faults::parse_list(&text) {
+        if !p.exists() {
+            return;
+        }
+        match read_list(&p) {
             Ok(list) => {
-                let n = list.len();
                 self.faults = list;
                 self.faults_saved = self.faults.clone();
-                self.faults_msg = Some(Ok(format!("{n} marked parts read from {}.", file_name(&p))));
             }
-            Err(e) => self.faults_msg = Some(Err(format!("{}: {e}", file_name(&p)))),
+            Err(e) => self.list_not_loaded(&p, e),
         }
     }
 
@@ -287,261 +284,246 @@ impl SlicerApp {
         if let Some(dir) = self.audio.as_ref().and_then(|a| a.path.as_deref()).and_then(|p| p.parent()) {
             dlg = dlg.set_directory(dir);
         }
-        let Some(p) = dlg.pick_file() else { return };
-        match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| faults::parse_list(&t)) {
+        if let Some(p) = dlg.pick_file() {
+            self.load_faults_from(&p);
+        }
+    }
+
+    /// Takes the marks of the list at `p` in place of the present ones.
+    pub(super) fn load_faults_from(&mut self, p: &std::path::Path) {
+        match read_list(p) {
             Ok(list) => {
                 let n = list.len();
                 self.faults = list;
                 self.selected_fault = None;
                 self.audition = None;
                 self.faults_saved = self.faults.clone();
-                self.faults_msg = Some(Ok(format!("{n} marked parts read from {}.", file_name(&p))));
-                self.record(format!("Fault list {} loaded", file_name(&p)));
+                self.solved(About::Faults);
+                self.toast(format!("{n} fault{} loaded", if n == 1 { "" } else { "s" }));
+                self.record(format!("Fault list {} loaded", file_name(p)));
             }
-            Err(e) => self.faults_msg = Some(Err(format!("{}: {e}", file_name(&p)))),
+            Err(e) => self.list_not_loaded(p, e),
         }
     }
 
-    fn save_faults(&mut self) {
+    fn list_not_loaded(&mut self, p: &std::path::Path, cause: String) {
+        let fix = format!("Check {}, then load it again.", file_name(p));
+        self.report(About::Faults, "Can't load the fault list", fix).cause = cause;
+    }
+
+    pub(super) fn save_faults(&mut self) {
         let Some(p) = self.audio.as_ref().and_then(|a| a.path.as_deref()).map(faults::list_path) else { return };
         // A list this window did not read or write is only replaced after asking.
         if p.exists() && self.faults_saved.is_empty() && !Self::confirm_overwrite(&[file_name(&p)]) {
             return;
         }
-        let r = std::fs::write(&p, faults::list_text(&self.faults)).map_err(|e| format!("{}: {e}", file_name(&p)));
-        self.faults_msg = Some(match r {
+        match std::fs::write(&p, faults::list_text(&self.faults)) {
             Ok(()) => {
                 self.faults_saved = self.faults.clone();
-                Ok(format!("Saved: {} ({} marked parts). iZotope RX can import it as regions too.", file_name(&p), self.faults.len()))
+                self.solved(About::Faults);
+                self.toast("Fault list saved");
             }
-            Err(e) => Err(e),
-        });
+            Err(e) => {
+                let fix = "Check that the folder of the side can be written to, then save again.";
+                self.report(About::Faults, "Fault list not saved", fix).cause = format!("{}: {e}", file_name(&p));
+            }
+        }
     }
 
     // ------------------------------------------------------------------ panel
 
-    pub(super) fn faults_section(&mut self, ui: &mut Ui) {
-        w::note(ui, "Marked parts are left out; the audio file never changes.");
-        ui.add_space(space::XS);
-        let has = self.audio.is_some();
-        let progress = self.fault_job.as_ref().map(|j| j.lock().unwrap().0);
-        if let Some(p) = progress {
-            ui.add(
-                egui::ProgressBar::new(p)
-                    .desired_height(20.0)
-                    .fill(color::TINT)
-                    .text(RichText::new(format!("Looking for skips … {:.0} %", p * 100.0)).color(color::TEXT)),
-            );
-        } else {
-            let why = (!has).then_some("Open a side first");
-            if w::button_wide(ui, ButtonKind::Secondary, "Find skips", "Look for skips and thumps; takes a few seconds", why).clicked() {
-                self.start_find_skips();
-            }
+    /// The icons of the panel's header, from the right.
+    pub(super) fn repair_icons(&mut self, ui: &mut Ui) {
+        let why = self.audio.is_none().then_some("Open a side first");
+        if w::icon_button(ui, icons::OPEN, "Load fault list…", "Load fault list… or a marker list", why).clicked() {
+            self.load_faults_dialog();
         }
-        ui.horizontal_wrapped(|ui| {
-            let why = (!has).then_some("Open a side first");
-            if w::button(ui, ButtonKind::Secondary, "Mark at playhead", "Mark half a second here, or Shift+drag the waveform", why).clicked() {
-                let t = self.player.position();
-                self.add_fault(t, t + 0.5);
+        w::icon_toggle(ui, &mut self.bypass, icons::POWER, "Bypass", "Bypass: for listening only, export is not affected", why);
+    }
+
+    pub(super) fn repair_panel(&mut self, ui: &mut Ui) {
+        self.panel_with_action(ui, Tool::Repair, Self::fault_sections, Self::repair_action);
+    }
+
+    /// The list and the selected fault; false while there is nothing to show.
+    fn fault_sections(&mut self, ui: &mut Ui) -> bool {
+        let unsaved = self.faults != self.faults_saved;
+        if self.faults.is_empty() && !unsaved {
+            return false;
+        }
+        if !self.faults.is_empty() {
+            w::section(ui, true, None, |ui| self.fault_list(ui));
+        }
+        let selected = self.selected_fault.filter(|i| *i < self.faults.len());
+        w::section(ui, self.faults.is_empty(), None, |ui| {
+            if let Some(i) = selected {
+                ui.push_id(("fault", i), |ui| self.fault_editor(ui, i));
             }
-            if w::button(ui, ButtonKind::Secondary, "Load list…", "Read a fault list or an RX marker list", why).clicked() {
-                self.load_faults_dialog();
+            self.fault_buttons(ui, selected);
+        });
+        true
+    }
+
+    fn fault_list(&mut self, ui: &mut Ui) {
+        let room = ui.ctx().content_rect().height() >= metric::SHORT_WINDOW;
+        let height = if room { ROWS.0 } else { ROWS.1 } * metric::ROW_H;
+        let scroll_to = self.scroll_fault_to.take();
+        let mut select = None;
+        egui::ScrollArea::vertical().id_salt("faults").max_height(height).min_scrolled_height(height).auto_shrink([false, true]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (i, f) in self.faults.iter().enumerate() {
+                let selected = self.selected_fault == Some(i);
+                let kind = match f.kind {
+                    Kind::Repeat { .. } => "Skip",
+                    Kind::Thump { .. } => "Thump",
+                    Kind::Manual => "Fault",
+                };
+                let number = format!("{:02}", i + 1);
+                let (start, length) = (fmt_ms(f.start), format!("{:.2} s", f.len()));
+                let state = if f.remove { "left out" } else { "only marked" };
+                let name = format!("{number} {kind} {start}, {length}, {state}");
+                let width = ui.available_width();
+                let (row, r) = w::table_row(ui, width, &name, selected);
+                let cell = |from: f32, to: f32| Rect::from_x_y_ranges(row.left() + from..=row.left() + to, row.y_range());
+                w::cell_text(ui, cell(4.0, 30.0), &number, true, selected, false);
+                w::cell_text(ui, cell(30.0, 82.0), kind, false, selected, false);
+                w::cell_text(ui, cell(84.0, 156.0), &start, false, selected, false);
+                if f.remove {
+                    w::cell_text(ui, cell(156.0, 178.0), icons::SPLIT, false, selected, false);
+                }
+                w::cell_text(ui, cell(178.0, width - 2.0), &length, true, selected, true);
+                if scroll_to == Some(i) {
+                    r.scroll_to_me(None);
+                }
+                let tip = format!("{start} – {}, {state}", fmt_ms(f.end));
+                if w::pointer_tip(r, &tip).clicked() {
+                    select = Some(i);
+                }
             }
         });
-        let tip = "Off: hear the side exactly as recorded";
-        w::checkbox(ui, &mut self.skip_playback, "Leave marked parts out while playing", tip, None);
-        match &self.faults_msg {
-            Some(Ok(m)) => {
-                w::message(ui, Tone::Neutral, m);
-            }
-            Some(Err(e)) => {
-                w::problem(ui, e, "");
-            }
-            None => {}
-        }
-        if self.faults.is_empty() {
-            return;
-        }
-
-        ui.add_space(space::XS);
-        w::subheading(ui, "Marked parts");
-        let mut select = None;
-        let mut action: Option<(usize, u8)> = None;
-        for (i, f) in self.faults.iter().enumerate() {
-            let selected = self.selected_fault == Some(i);
-            let width = ui.available_width();
-            let (row, resp) = ui.allocate_exact_size(Vec2::new(width, metric::BUTTON_L), Sense::click());
-            let p = ui.painter().clone();
-            if selected {
-                p.rect_filled(row, CornerRadius::same(metric::RADIUS), color::HOVER);
-                p.rect_filled(egui::Rect::from_min_size(row.min, Vec2::new(3.0, row.height())), CornerRadius::ZERO, color::TEXT);
-            } else if resp.hovered() {
-                p.rect_filled(row, CornerRadius::same(metric::RADIUS), color::BUTTON);
-            }
-            let y = row.center().y;
-            // `DIM` is too faint on the selected row's fill.
-            let quiet = if selected { color::LABEL } else { color::DIM };
-            p.text(egui::pos2(row.left() + 8.0, y), Align2::LEFT_CENTER, format!("{:02}", i + 1), theme::body(), quiet);
-            p.text(egui::pos2(row.left() + 34.0, y), Align2::LEFT_CENTER, fmt_ms(f.start), theme::body(), color::TEXT);
-            // Left out (scissors, full strength) or only marked (quiet).
-            let (icon, col) = if f.remove { (icons::SPLIT, color::TEXT) } else { (icons::VIEW, quiet) };
-            p.text(egui::pos2(row.left() + 108.0, y), Align2::LEFT_CENTER, format!("{icon} {:.2} s", f.len()), theme::small(), col);
-            let tip = format!(
-                "{} · {} – {}\n{}\nClick: select, show in the waveform and put the playhead {LEAD_IN:.0} s before it.",
-                f.describe(),
-                fmt_ms(f.start),
-                fmt_ms(f.end),
-                if f.remove { "Left out while playing and exporting." } else { "Only marked: it is played and exported." }
-            );
-            if resp.on_hover_text(tip).clicked() {
-                select = Some(i);
-            }
-            // The row only listens; removing the mark lives in the editor below.
-            let buttons = egui::Rect::from_min_max(egui::pos2(row.right() - 2.0 * 30.0, row.top()), row.max);
-            let mut child = ui.new_child(UiBuilder::new().id_salt(("fault_row", i)).max_rect(buttons).layout(egui::Layout::right_to_left(egui::Align::Center)));
-            child.spacing_mut().item_spacing.x = 2.0;
-            let looping = self.looping(i);
-            let loop_icon = if looping { icons::PAUSE } else { icons::LISTEN };
-            if w::row_icon_button(&mut child, loop_icon, if looping { "Stop the loop" } else { "Loop 4 s before to 4 s after, with this part left out" }).clicked() {
-                action = Some((i, 1));
-            }
-            if w::row_icon_button(&mut child, icons::PLAY, "Play from 5 s before, as recorded").clicked() {
-                action = Some((i, 0));
-            }
-        }
         if let Some(i) = select {
             self.select_fault(Some(i), true);
-        }
-        match action {
-            Some((i, 0)) => {
-                self.select_fault(Some(i), false);
-                self.listen_before(i);
-            }
-            Some((i, 1)) => {
-                self.select_fault(Some(i), false);
-                self.toggle_loop(i);
-            }
-            _ => {}
-        }
-
-        if let Some(i) = self.selected_fault {
-            self.fault_editor(ui, i);
-        }
-
-        ui.add_space(space::S);
-        let has_file = self.audio.as_ref().is_some_and(|a| a.path.is_some());
-        let why = (!has_file).then_some("The demo side has no file to save next to");
-        if w::button_wide(ui, ButtonKind::Secondary, "Save fault list", "Writes <name>-faults.txt beside the side", why).clicked() {
-            self.save_faults();
-        }
-        if has_file && self.faults != self.faults_saved {
-            w::note(ui, "Changes not saved yet.");
         }
     }
 
     fn fault_editor(&mut self, ui: &mut Ui, i: usize) {
         let f = self.faults[i].clone();
-        ui.add_space(space::S);
-        egui::Frame::new()
-            .fill(color::FIELD)
-            .stroke(Stroke::new(1.0, alpha(color::TEXT, 0.6)))
-            .corner_radius(CornerRadius::same(metric::RADIUS))
-            .inner_margin(egui::Margin::same(space::S as i8))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(RichText::new(icons::label(icons::WARNING, &format!("Fault {:02}", i + 1))).font(theme::title()).color(color::TEXT));
-                let what = match f.kind {
-                    Kind::Repeat { lag } => {
-                        let times = (f.len() / lag).round() as u32 + 1;
-                        format!("Skip: {lag:.3} s of groove play {times} times ({:.0} % alike)", f.score * 100.0)
+        let start = w::field_row(ui, Id::unique(("fault_start", i)), "Start", &fmt_ms(f.start));
+        let end = w::field_row(ui, Id::unique(("fault_end", i)), "End", &fmt_ms(f.end));
+        for (text, end) in [(start, false), (end, true)] {
+            if let Some(text) = text {
+                match super::parse_time_input(&text) {
+                    Some(t) => {
+                        self.solved_time();
+                        self.set_fault_edge(i, end, t);
+                        self.record(format!("Fault {:02} {} set to {}", i + 1, if end { "end" } else { "start" }, fmt_ms(t)));
                     }
-                    Kind::Thump { db } => format!("Thump: a knock {db:.0} dB above the music."),
-                    Kind::Manual => "Marked by hand; joined with an equal-power fade.".into(),
-                };
-                w::note(ui, &what);
-                // How to check it: what to look for in the close-up and what to listen for.
-                let check = match f.kind {
-                    Kind::Repeat { .. } => Some("Check: the loop without it must flow without a hiccup."),
-                    Kind::Thump { .. } => Some("Leave it out only if the melody jumps ahead."),
-                    Kind::Manual => None,
-                };
-                if let Some(check) = check {
-                    w::note(ui, check);
-                    if w::button(ui, ButtonKind::Secondary, "Close-up in the waveform", "Zoom in on the fault in the waveform", None).clicked() {
-                        self.close_up(i);
-                    }
+                    None => self.bad_time(&text),
                 }
-                let tip = "Type m:ss.mmm or seconds. Enter applies, Esc cancels. For the exact millisecond, zoom in with the mouse wheel and drag the bracket.";
-                let start = w::property(ui, "Start", Some(tip), |ui| {
-                    let (_, v) = w::committed_field(ui, Id::unique(("fault_start", i)), &fmt_ms(f.start), 112.0, true);
-                    v
-                });
-                let end = w::property(ui, "End", Some(tip), |ui| {
-                    let (_, v) = w::committed_field(ui, Id::unique(("fault_end", i)), &fmt_ms(f.end), 112.0, true);
-                    v
-                });
-                w::property(ui, "Length", None, |ui| {
-                    ui.label(RichText::new(format!("{:.3} s", f.len())).font(theme::body()).color(color::TEXT));
-                });
-                for (text, end) in [(start, false), (end, true)] {
-                    if let Some(text) = text {
-                        match super::parse_time_input(&text) {
-                            Some(t) => {
-                                self.solved_time();
-                                self.set_fault_edge(i, end, t);
-                                self.record(format!("Fault {:02} {} set to {}", i + 1, if end { "end" } else { "start" }, fmt_ms(t)));
-                            }
-                            None => self.bad_time(&text),
-                        }
-                    }
+            }
+        }
+        match f.kind {
+            Kind::Repeat { lag } => {
+                let times = (f.len() / lag).round() as u32 + 1;
+                w::value_row(ui, "Plays", &format!("{times} times"), "How often this groove plays");
+                if f.score > 0.0 {
+                    w::value_row(ui, "Match", &format!("{:.0} %", f.score * 100.0), "How alike the plays are");
                 }
-                // A skip joins seamlessly only when whole repeats are left out.
-                if let Kind::Repeat { lag } = f.kind {
-                    let n = (f.len() / lag).round().max(1.0);
-                    if (f.len() - n * lag).abs() > 0.0005 {
-                        w::problem(ui, &format!("Not whole turns ({lag:.3} s each): the join may jump."), "");
-                        let text = format!("Fit to {} turns (about {:.3} s)", n, n * lag);
-                        if w::button(ui, ButtonKind::Secondary, &text, "Move the end to where the groove comes round again", None).clicked() {
-                            let fit = self.audio.as_ref().and_then(|a| faults::fit_join(a, f.start, lag, n as usize));
-                            let end = fit.unwrap_or(f.start + n * lag);
-                            self.set_fault_edge(i, true, end);
-                            let fitted = self.faults[i].len();
-                            self.faults[i].kind = Kind::Repeat { lag: fitted / n };
-                            self.record(format!("Fault {:02} fitted to the repeat", i + 1));
-                            if fit.is_none() {
-                                let about = About::Repeat { start: self.faults[i].start, end: self.faults[i].end };
-                                self.report(about, "No clear repeat here", "Listen to the join: the end follows the turn time only.");
-                            }
-                        }
-                    }
-                }
-                let mut remove = f.remove;
-                if w::checkbox(ui, &mut remove, "Leave this part out", "Off: stays marked, but is played and exported", None).changed() {
-                    self.faults[i].remove = remove;
-                    self.record(format!("Fault {:02} {}", i + 1, if remove { "left out" } else { "kept" }));
-                }
-                let mut xf = f.xfade_ms;
-                let r = w::property(ui, "Crossfade", Some(CROSSFADE_TIP), |ui| ui.add(DragValue::new(&mut xf).range(0.0..=200.0).speed(0.5).fixed_decimals(0).suffix(" ms")));
-                if r.changed() {
-                    self.faults[i].xfade_ms = xf.round();
-                    self.history.coalesce(self.doc(), &format!("Crossfade of fault {:02}", i + 1));
-                }
-                ui.add_space(space::XS);
-                ui.horizontal_wrapped(|ui| {
-                    if w::button(ui, ButtonKind::Secondary, "From 5 s before", "Play as recorded, from 5 s before to 2 s after", None).clicked() {
-                        self.listen_before(i);
-                    }
-                    let looping = self.looping(i);
-                    let text = if looping { "Stop loop" } else { "Loop without it" };
-                    if w::button(ui, ButtonKind::Secondary, text, "Repeat 4 s around it with this part left out", None).clicked() {
-                        self.toggle_loop(i);
-                    }
-                });
-                if w::button(ui, ButtonKind::Secondary, "Remove mark", "Forget this mark (Delete); the audio is untouched", None).clicked() {
+                self.off_turn(ui, i, lag);
+            }
+            Kind::Thump { db } => w::value_row(ui, "Above music", &format!("{db:.0} dB"), "How far the knock stands out"),
+            Kind::Manual => {}
+        }
+        ui.horizontal(|ui| {
+            if w::tile(ui, icons::PLAY, "Recorded", "Play as recorded, from 5 s before", self.playing(i, false)).clicked() {
+                self.listen_before(i);
+            }
+            if w::tile(ui, icons::REPEAT, "Repaired", "Loop 4 s before to 4 s after, without it", self.playing(i, true)).clicked() {
+                self.toggle_loop(i);
+            }
+            if w::tile(ui, icons::FRAME, "Close-up", "Zoom the waveform in on it", false).clicked() {
+                self.close_up(i);
+            }
+        });
+        let mut remove = f.remove;
+        if w::checkbox(ui, &mut remove, "Leave out", "Off: stays marked, but is played and exported", None).changed() {
+            self.faults[i].remove = remove;
+            self.record(format!("Fault {:02} {}", i + 1, if remove { "left out" } else { "kept" }));
+        }
+        let mut xfade = f64::from(self.faults[i].xfade_ms);
+        let slid = w::slider(ui, &CROSSFADE, &mut xfade, None);
+        if slid.changed {
+            self.faults[i].xfade_ms = xfade as f32;
+            let doc = self.doc();
+            self.history.coalesce(doc, &format!("Crossfade of fault {:02}", i + 1));
+        }
+        if slid.finished {
+            self.history.seal();
+        }
+    }
+
+    /// A skip joins seamlessly only when whole turns are left out.
+    fn off_turn(&mut self, ui: &mut Ui, i: usize, lag: f64) {
+        let f = &self.faults[i];
+        let (start, n) = (f.start, (f.len() / lag).round().max(1.0));
+        if (f.len() - n * lag).abs() <= 0.0005 {
+            return;
+        }
+        w::problem(ui, &format!("Not whole turns of {lag:.3} s"), "The join may jump.");
+        let text = format!("Fit to {n} turn{}", if n == 1.0 { "" } else { "s" });
+        if w::button(ui, ButtonKind::Secondary, &text, "Move the end to where the groove comes round", None).clicked() {
+            let fit = self.audio.as_ref().and_then(|a| faults::fit_join(a, start, lag, n as usize));
+            self.set_fault_edge(i, true, fit.unwrap_or(start + n * lag));
+            let fitted = self.faults[i].len();
+            self.faults[i].kind = Kind::Repeat { lag: fitted / n };
+            self.record(format!("Fault {:02} fitted to the repeat", i + 1));
+            if fit.is_none() {
+                let about = About::Repeat { start: self.faults[i].start, end: self.faults[i].end };
+                self.report(about, "No clear repeat here", "Listen to the join: the end follows the turn time only.");
+            }
+        }
+    }
+
+    /// Removing the selected mark, and saving the list beside the side.
+    fn fault_buttons(&mut self, ui: &mut Ui, selected: Option<usize>) {
+        let has_file = self.audio.as_ref().is_some_and(|a| a.path.is_some());
+        ui.horizontal(|ui| {
+            if let Some(i) = selected {
+                if w::button(ui, ButtonKind::Secondary, "Remove mark", "Remove mark (Delete); the audio stays", None).clicked() {
                     self.delete_fault(i);
                 }
-            });
+            }
+            let why = (!has_file).then_some("The demo side has no file to save next to");
+            if w::button(ui, ButtonKind::Quiet, "Save fault list", "Writes <name>-faults.txt beside the side", why).clicked() {
+                self.save_faults();
+            }
+        });
+        // Until the footer says what is unsaved.
+        if has_file && self.faults != self.faults_saved {
+            w::note(ui, "Changes not saved yet.");
+        }
     }
+
+    fn repair_action(&mut self, ui: &mut Ui) {
+        let why = self.audio.is_none().then_some("Open a side first");
+        let tip = "Mark half a second here, or Shift+drag the waveform";
+        if w::button_wide(ui, ButtonKind::Secondary, "Mark at playhead", tip, why).clicked() {
+            let t = self.player.position();
+            self.add_fault(t, t + 0.5);
+        }
+        if let Some(share) = self.fault_job.as_ref().map(|j| j.lock().unwrap().0) {
+            if w::progress(ui, share, "Looking for skips") {
+                // The search runs to its end unseen; its result is dropped.
+                self.fault_job = None;
+            }
+        } else if w::button_wide(ui, ButtonKind::Primary, "Find skips", "Look for skips and thumps; takes a few seconds", why).clicked() {
+            self.start_find_skips();
+        }
+    }
+}
+
+fn read_list(p: &std::path::Path) -> Result<Vec<Fault>, String> {
+    std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|t| faults::parse_list(&t))
 }
 
 fn file_name(p: &std::path::Path) -> String {

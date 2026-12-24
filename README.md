@@ -135,7 +135,7 @@ Keyboard shortcuts apply whenever no text input field is focused:
 | Audition transition | **Play transition** (plays from 4 s before to 4 s after the track start) |
 | Zoom / pan timeline | Mouse wheel to zoom; drag the waveform, `Shift` + wheel, horizontal scroll, or the overview bar to pan |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`) |
-| Mark a fault | `Shift` + drag across the waveform, or **Mark at playhead** in **Skip repair** |
+| Mark a fault | `Shift` + drag across the waveform, or **Mark at playhead** in **Repair** |
 | Adjust a fault | Drag its rose `[` start or `]` end bracket (zoom in for single milliseconds), or type the time |
 | Remove a fault mark | Select the fault, then `Delete` or **Remove mark** |
 
@@ -143,7 +143,7 @@ Every edit to boundaries, titles, Discogs assignments, or re-detection settings 
 
 ### Skip repair
 
-**Find skips** in the **Skip repair** group looks for two kinds of fault:
+**Find skips** in the **Repair** panel looks for two kinds of fault:
 
 - **Skips**: the needle jumped back into the groove one turn earlier, so a piece of 1.8 s (33⅓ rpm), 1.33 s (45 rpm) or 0.77 s (78 rpm) plays again – twice, or many times if the needle stays stuck. Skips are marked to be left out.
 - **Thumps**: the needle knocked – usually as it landed after jumping forward, where a piece of music is then missing, sometimes on a deep scratch. Thumps are only marked; you decide.
@@ -151,11 +151,11 @@ Every edit to boundaries, titles, Discogs assignments, or re-detection settings 
 Working with them:
 
 1. **Find skips** searches the side (a few seconds). Every fault found becomes a region in the waveform: rose and hatched when it is left out, faint when it is only marked.
-2. Click a fault in the list or the waveform: the view shows it and the playhead waits 5 s before it. **Close-up in the waveform** switches to the waveform and zooms in so you can check it (see below). **From 5 s before** plays it as recorded; **Loop without it** plays 4 s before to 4 s after again and again with the fault left out. Drag the `[` and `]` brackets while the loop plays; it follows.
-3. **Leave this part out** switches a fault on or off; **Remove mark** (or `Delete`) forgets the mark; the audio is not touched. **Crossfade** blends the audio before and after the left-out part (10 ms by default, 0 ms = a hard, sample-exact cut).
-4. **Save fault list** writes `<name>-faults.txt` beside the side. It is read again whenever the side is opened. **Load list ...** reads such a list, or any iZotope RX marker list (its regions become faults).
+2. Click a fault in the list or the waveform: the view shows it and the playhead waits 5 s before it. **Close-up** switches to the waveform and zooms in so you can check it (see below). **Recorded** plays it as recorded, from 5 s before; **Repaired** plays 4 s before to 4 s after again and again with the fault left out. Drag the `[` and `]` brackets while the loop plays; it follows.
+3. **Leave out** switches a fault on or off; **Remove mark** (or `Delete`) forgets the mark; the audio is not touched. **Crossfade** blends the audio before and after the left-out part (10 ms by default, 0 ms = a hard, sample-exact cut).
+4. **Save fault list** writes `<name>-faults.txt` beside the side. It is read again whenever the side is opened. **Load fault list…** (the folder icon of the panel) reads such a list, or any iZotope RX marker list (its regions become faults).
 
-Faults never change the audio file, the tracks or the cut lists (CUE, RX markers, LosslessCut). With **Leave marked parts out while playing** on, playback jumps over them; FLAC and WAV exports leave them out (**Leave out the marked faults** in **Save & export**), losslessly apart from the crossfade. `Original` export cannot cut them out and keeps them.
+Faults never change the audio file, the tracks or the cut lists (CUE, RX markers, LosslessCut). Playback jumps over them unless **Bypass** (the power icon of the panel) is on; FLAC and WAV exports leave them out (**Leave out the marked faults** in **Save & export**), losslessly apart from the crossfade. `Original` export cannot cut them out and keeps them.
 
 #### Checking a skip
 
@@ -164,7 +164,7 @@ Faults never change the audio file, the tracks or the cut lists (CUE, RX markers
 The demo side with a skip put in on purpose: at 0:49.9 the needle jumped back twice. In the close-up of a selected skip, dashed lines mark every turn of the record, labelled **1st play**, **2nd**, **3rd**. The first play lies just before the rose region; the region covers the repeats that are left out.
 
 - **Look:** the stretches between the dashed lines carry the same shape – the same peaks at the same distance from the line. If they look different, it is no skip.
-- **Listen:** **From 5 s before** – the same bit of music plays again (here three times in all). Then **Loop without it**: the music must flow on without a hiccup or a jump in rhythm.
+- **Listen:** **Recorded** – the same bit of music plays again (here three times in all). Then **Repaired**: the music must flow on without a hiccup or a jump in rhythm.
 - **If the join is not clean**, drag the `[` start; **Fit to n turns** then finds the end where the same groove comes round again, to the sample.
 
 #### Checking a thump
@@ -174,7 +174,7 @@ The demo side with a skip put in on purpose: at 0:49.9 the needle jumped back tw
 A needle knock put into the demo side on purpose, in the close-up (0.4 s of audio across the whole view). A thump is easiest to see in the **waveform**; in the spectrogram it is only a thin line.
 
 - **Look:** one or two tall strokes far beyond the music around them, and the music right after is back at the level it had – over within about 25 ms. A drum hit or a sung "b" or "p" is softer against the music and rings on much longer.
-- **Listen:** **From 5 s before** – a dull knock. If the melody or the words jump ahead at the knock, music is missing (the needle jumped forward): switch on **Leave this part out**; the crossfade hides the jump. If the music is all there, the needle only knocked: keep it, and remove the knock in a restoration tool if it bothers you.
+- **Listen:** **Recorded** – a dull knock. If the melody or the words jump ahead at the knock, music is missing (the needle jumped forward): switch on **Leave out**; the crossfade hides the jump. If the music is all there, the needle only knocked: keep it, and remove the knock in a restoration tool if it bothers you.
 
 #### How faults are found
 

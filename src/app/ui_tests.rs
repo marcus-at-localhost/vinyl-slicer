@@ -352,7 +352,11 @@ fn found_faults_are_a_short_toast() {
     app.poll_faults();
     assert_eq!(toast_text(&app), "Found 1 skip, 1 thump");
     app.add_fault(20.1, 20.2);
-    assert_eq!(toast_text(&app), "Already marked");
+    assert_eq!(toast_text(&app), "Already marked here");
+    let again = vec![fault(20.0, faults::Kind::Repeat { lag: 0.5 })];
+    app.fault_job = Some(Arc::new(Mutex::new((1.0, Some(again)))));
+    app.poll_faults();
+    assert_eq!(toast_text(&app), "Nothing new found");
 }
 
 #[test]
@@ -663,7 +667,7 @@ fn the_old_side_cannot_be_changed_while_another_opens() {
     let mut w = window(app, [1440.0, 900.0]);
     w.run_steps(3);
     assert_eq!(w.state().dialog, None, "nothing is saved from the side that is going away");
-    for name in ["Save", "Save options", "Export…", "Undo", "Redo", "Defaults"] {
+    for name in ["Save", "Save options", "Export…", "Undo", "Redo", "Reset"] {
         assert!(disabled(&w, name), "{name}");
     }
     w.key_press(egui::Key::Delete);
@@ -673,7 +677,7 @@ fn the_old_side_cannot_be_changed_while_another_opens() {
     assert_eq!((w.state().cuts.len(), w.state().faults.len()), (cuts, faults));
     button(&w, "Cancel").click();
     w.run_steps(3);
-    for name in ["Save", "Export…", "Undo", "Defaults"] {
+    for name in ["Save", "Export…", "Undo", "Reset"] {
         assert!(!disabled(&w, name), "{name}");
     }
 }
@@ -2161,5 +2165,461 @@ fn a_found_pause_survives_its_start_moving_before_it_and_back() {
         move_start(&mut w, by, 2, before[2].0);
         starts_at(&w, by, 2, before[2].0);
         assert!((w.state().slices()[1].1 - before[1].1).abs() < 0.001, "{by:?}: {:?} / {before:?}", w.state().slices());
+    }
+}
+
+// ------------------------------------------------------------------ the Split panel
+
+const NOTE: &str = "Replaces your hand-set cuts.";
+
+fn drawn(app: SlicerApp, size: [f32; 2]) -> Side {
+    let mut app = app;
+    app.spectro_mix = 0.0;
+    let mut w = window(app, size);
+    w.run_steps(4);
+    w
+}
+
+/// Presses the slider `name` at the first share of its rail, moves through the others
+/// and lets go.
+fn slide(w: &mut Side, name: &str, shares: &[f32]) {
+    let r = w.get_by_label(name).rect();
+    let at = |s: f32| egui::pos2(r.left() + s * r.width(), r.center().y);
+    w.drag_at(at(shares[0]));
+    w.run_steps(2);
+    for &s in &shares[1..] {
+        w.hover_at(at(s));
+        w.run_steps(2);
+    }
+    w.drop_at(at(shares[shares.len() - 1]));
+    w.run_steps(3);
+}
+
+#[test]
+fn the_split_note_appears_only_with_hand_set_cuts() {
+    let mut w = drawn(demo_app(), [1440.0, 900.0]);
+    assert!(disabled(&w, "Split again"), "already split with these settings");
+    // Without hand edits a changed setting splits at once.
+    w.state_mut().settings.min_gap += 0.3;
+    w.run_steps(3);
+    assert!(w.query_by_label(NOTE).is_none() && disabled(&w, "Split again"));
+    split_third(w.state_mut());
+    w.run_steps(3);
+    assert!(w.query_by_label(NOTE).is_none() && disabled(&w, "Split again"));
+    let cuts = w.state().cuts.len();
+    w.state_mut().settings.min_gap += 0.3;
+    w.run_steps(3);
+    assert!(w.query_by_label(NOTE).is_some());
+    assert_eq!(w.state().cuts.len(), cuts, "the cuts wait");
+    button(&w, "Split again").click();
+    w.run_steps(3);
+    assert!(w.query_by_label(NOTE).is_none() && !w.state().edited);
+}
+
+#[test]
+fn missing_pauses_are_a_problem() {
+    let mut app = demo_app();
+    app.settings.track_count = 40;
+    let w = drawn(app, [1440.0, 900.0]);
+    let found = w.state().cuts.len();
+    assert!(w.query_by_label(&format!("{found} of 39 pauses found")).is_some());
+    assert!(w.query_by_label("Double-click the waveform to add a cut.").is_some());
+    let w = drawn(demo_app(), [1440.0, 900.0]);
+    assert!(w.query_by_label_contains("pauses found").is_none());
+}
+
+#[test]
+fn one_slider_drag_is_one_step() {
+    // With and without hand-set cuts: the setting is never without its step.
+    for by_hand in [false, true] {
+        let mut app = demo_app();
+        if by_hand {
+            split_third(&mut app);
+        }
+        app.history.reset(app.doc());
+        let mut w = drawn(app, [1440.0, 900.0]);
+        let start = w.state().settings.sensitivity;
+        slide(&mut w, "Sensitivity", &[0.4, 0.5, 0.6, 0.7, 0.8]);
+        let first = w.state().settings.sensitivity;
+        assert!(first > 0.5, "{first}");
+        slide(&mut w, "Sensitivity", &[0.8, 0.6, 0.2]);
+        assert!(w.state().settings.sensitivity < 0.3);
+        w.state_mut().undo();
+        assert_eq!(w.state().settings.sensitivity, first, "by hand: {by_hand}");
+        w.state_mut().undo();
+        assert_eq!(w.state().settings.sensitivity, start);
+        assert!(!w.state().history.can_undo(), "by hand: {by_hand}");
+    }
+}
+
+#[test]
+fn a_slider_keeps_the_units_of_the_detection() {
+    let mut w = drawn(demo_app(), [1440.0, 900.0]);
+    for (name, shown) in [("Track count", "Auto"), ("Sensitivity", "30 %"), ("Shortest pause", "0.80 s"), ("Shortest track", "20 s"), ("Pre-roll", "0.30 s"), ("Post-roll", "0.50 s")] {
+        assert_eq!(w.get_by_label(name).value().as_deref(), Some(shown), "{name}");
+    }
+    w.get_by_label("Sensitivity, type a value").click();
+    w.run_steps(3);
+    w.event(egui::Event::Text("45".into()));
+    w.key_press(egui::Key::Enter);
+    w.run_steps(4);
+    assert_eq!(w.state().settings.sensitivity, 0.45);
+    w.state_mut().undo();
+    assert_eq!(w.state().settings.sensitivity, 0.30);
+}
+
+#[test]
+fn keeping_the_pauses_is_a_step() {
+    let mut w = drawn(demo_app(), [1440.0, 900.0]);
+    button(&w, "Keep").click();
+    w.run_steps(3);
+    assert!(w.state().settings.gapless);
+    assert_eq!(w.state().slices()[1].1, w.state().slices()[2].0);
+    w.state_mut().undo();
+    assert!(!w.state().settings.gapless && !w.state().history.can_undo());
+}
+
+#[test]
+fn reset_brings_the_defaults_back() {
+    let mut app = demo_app();
+    app.settings.track_count = 3;
+    app.settings.sensitivity = 0.5;
+    app.settings.gapless = true;
+    let mut w = drawn(app, [1440.0, 900.0]);
+    let changed = w.state().settings.clone();
+    let cuts = w.state().cuts.len();
+    button(&w, "Reset").click();
+    w.run_steps(3);
+    assert!(w.state().settings == detect::Settings::default());
+    assert_eq!(w.state().tool_dot(Tool::Split), None);
+    w.state_mut().undo();
+    w.run_steps(3);
+    assert!(w.state().settings == changed);
+    assert_eq!(w.state().cuts.len(), cuts);
+}
+
+#[test]
+fn reset_keeps_hand_set_cuts_and_says_that_split_again_replaces_them() {
+    let mut app = demo_app();
+    app.settings.sensitivity = 0.5;
+    app.redetect("Detected again");
+    split_third(&mut app);
+    let cuts = app.cuts.len();
+    let mut w = drawn(app, [1440.0, 900.0]);
+    button(&w, "Reset").click();
+    w.run_steps(3);
+    assert_eq!(w.state().cuts.len(), cuts);
+    assert!(w.query_by_label(NOTE).is_some());
+    w.state_mut().undo();
+    assert_eq!(w.state().settings.sensitivity, 0.5);
+}
+
+#[test]
+fn level_and_threshold_can_be_turned_off() {
+    let mut w = drawn(demo_app(), [1440.0, 900.0]);
+    w.get_by_label("Level and threshold").click();
+    w.run_steps(3);
+    assert!(!w.state().show_level());
+}
+
+fn split_again(w: &Side) -> egui::Rect {
+    button(w, "Split again").rect()
+}
+
+#[test]
+fn split_fits_900_and_its_last_section_is_pinned_below() {
+    for count in [0, 40] {
+        let mut app = demo_app();
+        app.settings.track_count = count;
+        let w = drawn(app, [1440.0, 900.0]);
+        let level = w.get_by_label("Level and threshold").rect();
+        let button = split_again(&w);
+        assert!(button.top() > level.bottom() && button.bottom() <= 900.0 - 36.0, "{button:?}");
+    }
+    // The smallest window, and the same at 150 % zoom.
+    for size in [[960.0, 600.0], [640.0, 400.0]] {
+        let mut w = drawn(demo_app(), size);
+        let at = split_again(&w);
+        assert!(at.bottom() <= size[1] - 36.0 && at.bottom() > size[1] - 36.0 - 30.0, "{size:?}: {at:?}");
+        scroll_panel(&mut w, -3000.0);
+        assert_eq!(split_again(&w), at, "it stays");
+        let level = w.get_by_label("Level and threshold").rect();
+        assert!(level.bottom() <= at.top() && level.top() >= 44.0 + 32.0, "{size:?}: {level:?} / {at:?}");
+    }
+}
+
+fn scroll_panel(w: &mut Side, dy: f32) {
+    let width = w.ctx.content_rect().width();
+    w.hover_at(egui::pos2(width - 48.0 - 10.0, 150.0));
+    w.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, dy), modifiers: egui::Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel });
+    w.run_steps(20);
+}
+
+// ------------------------------------------------------------------ the Repair panel
+
+/// The demo side with a skip and a thump in it, as Find skips marks them.
+fn damaged_app() -> SlicerApp {
+    let mut app = demo_app();
+    let a = super::damaged_demo();
+    let spectro = Spectro::build(&a);
+    let found = faults::find_faults(&a, &|_| {});
+    app.set_loaded(Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a });
+    app.faults = found;
+    app.history.reset(app.doc());
+    app.tool = Some(Tool::Repair);
+    app
+}
+
+fn repair_app(spans: &[(f64, f64)]) -> SlicerApp {
+    let mut app = demo_app();
+    app.faults = spans.iter().map(|&(a, b)| faults::Fault::manual(a, b)).collect();
+    app.history.reset(app.doc());
+    app.tool = Some(Tool::Repair);
+    app
+}
+
+#[test]
+fn a_skip_shows_plays_and_match() {
+    let app = damaged_app();
+    let thump = app.faults.iter().position(|f| f.lag().is_none()).unwrap();
+    let mut w = drawn(app, [1440.0, 900.0]);
+    w.state_mut().select_fault(Some(1 - thump), false);
+    w.run_steps(3);
+    let score = w.state().faults[1 - thump].score;
+    for text in ["Plays", "3 times", "Match", &format!("{:.0} %", score * 100.0)] {
+        assert!(w.query_by_label(text).is_some(), "{text}");
+    }
+    assert!(w.query_by_label("Above music").is_none());
+    for name in ["Recorded", "Repaired", "Close-up", "Remove mark", "Mark at playhead", "Find skips"] {
+        button(&w, name);
+    }
+    for name in ["Start", "End", "Crossfade", "Leave out"] {
+        assert!(w.query_by_label(name).is_some(), "{name}");
+    }
+    w.state_mut().select_fault(Some(thump), false);
+    w.run_steps(3);
+    assert!(w.query_by_label("Above music").is_some());
+    assert!(w.query_by_label("Plays").is_none() && w.query_by_label("Match").is_none());
+}
+
+#[test]
+fn a_skip_off_the_turn_can_be_fitted() {
+    let app = damaged_app();
+    let i = app.faults.iter().position(|f| f.lag().is_some()).unwrap();
+    let mut w = drawn(app, [1440.0, 900.0]);
+    w.state_mut().select_fault(Some(i), false);
+    w.run_steps(3);
+    assert!(w.query_by_label("Fit to 2 turns").is_none());
+    let end = w.state().faults[i].end;
+    w.state_mut().set_fault_edge(i, true, end + 0.3);
+    w.run_steps(3);
+    button(&w, "Fit to 2 turns").click();
+    w.run_steps(3);
+    assert!((w.state().faults[i].end - end).abs() < 0.01);
+}
+
+#[test]
+fn bypass_plays_as_recorded() {
+    let mut w = drawn(repair_app(&[(20.0, 21.0)]), [1440.0, 900.0]);
+    assert_eq!(w.state().player.skips().len(), 1);
+    button(&w, "Bypass").click();
+    w.run_steps(3);
+    assert!(w.state().bypass && w.state().player.skips().is_empty());
+    button(&w, "Bypass").click();
+    w.run_steps(3);
+    assert_eq!(w.state().player.skips().len(), 1);
+}
+
+#[test]
+fn the_tiles_say_what_is_playing() {
+    let mut app = repair_app(&[(20.0, 21.0)]);
+    app.selected_fault = Some(0);
+    app.selected = Some(1);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    let on = |w: &Side, name: &str| button(w, name).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True);
+    assert!(!on(&w, "Recorded") && !on(&w, "Repaired"));
+    button(&w, "Recorded").click();
+    w.run_steps(3);
+    assert!(on(&w, "Recorded") && !on(&w, "Repaired"));
+    assert!(w.state().player.skips().is_empty(), "as recorded");
+    assert!((w.state().player.position() - 15.0).abs() < 0.001, "from 5 s before");
+    button(&w, "Repaired").click();
+    w.run_steps(3);
+    assert!(on(&w, "Repaired") && !on(&w, "Recorded"));
+    assert_eq!(w.state().player.skips().len(), 1);
+    // Something else is played: neither is.
+    button(&w, "Play track").click();
+    w.run_steps(3);
+    assert!(w.state().player.is_playing() && !on(&w, "Repaired") && !on(&w, "Recorded"));
+    button(&w, "Repaired").click();
+    w.run_steps(3);
+    button(&w, "Repaired").click();
+    w.run_steps(3);
+    assert!(!w.state().player.is_playing() && !on(&w, "Repaired"), "a second click stops the loop");
+    button(&w, "Close-up").click();
+    w.run_steps(3);
+    assert!((w.state().view_len - 5.0).abs() < 0.001, "the fault and its surroundings");
+}
+
+#[test]
+fn each_crossfade_drag_is_one_step() {
+    let mut app = repair_app(&[(20.0, 21.0)]);
+    app.selected_fault = Some(0);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert_eq!(w.get_by_label("Crossfade").value().as_deref(), Some("10 ms"));
+    slide(&mut w, "Crossfade", &[0.5, 0.6, 0.7]);
+    let first = w.state().faults[0].xfade_ms;
+    slide(&mut w, "Crossfade", &[0.7, 0.9]);
+    assert!(w.state().faults[0].xfade_ms > first && first > 10.0);
+    w.state_mut().undo();
+    assert_eq!(w.state().faults[0].xfade_ms, first);
+    w.state_mut().undo();
+    assert_eq!(w.state().faults[0].xfade_ms, 10.0);
+    assert!(!w.state().history.can_undo());
+}
+
+fn job(app: &mut SlicerApp) -> super::repairs::FaultSlot {
+    let slot: super::repairs::FaultSlot = Arc::new(Mutex::new((0.3, None)));
+    app.fault_job = Some(slot.clone());
+    slot
+}
+
+#[test]
+fn find_skips_can_be_canceled() {
+    let mut app = repair_app(&[]);
+    let slot = job(&mut app);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(w.query_by_label("Find skips").is_none(), "progress in its place");
+    assert!(!disabled(&w, "Mark at playhead") && !disabled(&w, "Play"));
+    button(&w, "Cancel").click();
+    w.run_steps(3);
+    assert!(w.state().fault_job.is_none());
+    slot.lock().unwrap().1 = Some(vec![faults::Fault::manual(20.0, 21.0)]);
+    w.run_steps(3);
+    assert!(w.state().faults.is_empty() && w.state().toast.as_ref().is_none_or(|t| !t.text.starts_with("Found")));
+    button(&w, "Find skips");
+}
+
+#[test]
+fn another_side_cancels_the_search() {
+    let mut app = demo_app();
+    let slot = job(&mut app);
+    open_demo_again(&mut app);
+    assert!(app.fault_job.is_none());
+    slot.lock().unwrap().1 = Some(vec![faults::Fault::manual(20.0, 21.0)]);
+    app.poll_faults();
+    assert!(app.faults.is_empty());
+}
+
+#[test]
+fn a_fault_list_that_cannot_be_loaded_or_saved_is_a_problem() {
+    let dir = settings_folder("faultlist");
+    let mut app = app_with_file(&dir.join("missing"));
+    app.add_fault(20.0, 21.0);
+    app.toast = None;
+    app.save_faults();
+    let p = app.problem.as_ref().unwrap();
+    assert_eq!(p.what, "Fault list not saved");
+    assert_eq!(p.fix, "Check that the folder of the side can be written to, then save again.");
+    assert!(app.toast.is_none() && app.faults_saved.is_empty());
+
+    let folder = dir.display().to_string();
+    for (name, content) in [("gone.txt", None), ("notes.txt", Some("no list"))] {
+        let path = dir.join(name);
+        if let Some(c) = content {
+            std::fs::write(&path, c).unwrap();
+        }
+        app.load_faults_from(&path);
+        let p = app.problem.as_ref().unwrap();
+        assert_eq!(p.what, "Can't load the fault list");
+        assert_eq!(p.fix, format!("Check {name}, then load it again."));
+        assert!(!p.what.contains(&folder) && !p.fix.contains(&folder) && !p.cause.is_empty());
+        assert_eq!(app.faults.len(), 1, "the marks stay");
+    }
+
+    let mut app = app_with_file(&dir);
+    app.add_fault(20.0, 21.0);
+    app.report(About::Faults, "Fault list not saved", "");
+    app.save_faults();
+    assert_eq!(toast_text(&app), "Fault list saved");
+    assert!(app.problem.is_none() && app.faults_saved == app.faults);
+    app.faults.clear();
+    app.load_faults_from(&dir.join("Side A-faults.txt"));
+    assert_eq!(toast_text(&app), "1 fault loaded");
+    assert_eq!(app.faults.len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn saving_the_fault_list_stays_in_the_panel() {
+    let dir = settings_folder("faultsave");
+    let mut app = app_with_file(&dir);
+    app.add_fault(20.0, 21.0);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(w.query_by_label("Changes not saved yet.").is_some());
+    button(&w, "Save fault list").click();
+    w.run_steps(3);
+    assert!(dir.join("Side A-faults.txt").exists());
+    assert!(w.query_by_label("Changes not saved yet.").is_none());
+    let w = drawn(repair_app(&[(20.0, 21.0)]), [1440.0, 900.0]);
+    assert!(disabled(&w, "Save fault list"), "the demo side has no file");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn repair_works_with_no_fault_one_and_faults_at_the_ends() {
+    let w = drawn(repair_app(&[]), [960.0, 600.0]);
+    button(&w, "Mark at playhead");
+    button(&w, "Find skips");
+    assert!(w.query_by_label("Remove mark").is_none());
+    let end = demo_app().duration();
+    for spans in [vec![(20.0, 21.0)], vec![(0.0, 0.5), (end - 0.5, end)]] {
+        for i in 0..spans.len() {
+            let mut app = repair_app(&spans);
+            app.selected_fault = Some(i);
+            let mut w = drawn(app, [1440.0, 900.0]);
+            for name in ["Recorded", "Repaired", "Close-up"] {
+                button(&w, name).click();
+                w.run_steps(3);
+            }
+            button(&w, "Remove mark").click();
+            w.run_steps(3);
+            assert_eq!(w.state().faults.len(), spans.len() - 1);
+        }
+    }
+}
+
+#[test]
+fn many_faults_scroll_in_their_list() {
+    let spans: Vec<(f64, f64)> = (0..200).map(|i| (f64::from(i) * 0.7 + 4.0, f64::from(i) * 0.7 + 4.2)).collect();
+    for size in [[1440.0, 900.0], [960.0, 600.0], [640.0, 400.0]] {
+        let mut w = drawn(repair_app(&spans), size);
+        let find = button(&w, "Find skips").rect();
+        assert!(find.bottom() <= size[1] - 36.0, "{size:?}: {find:?}");
+        // Selected in the waveform: its row comes into view.
+        w.state_mut().select_fault(Some(199), false);
+        w.run_steps(20);
+        let row = w.get_by_label_contains("200 Fault").rect();
+        assert!(row.top() >= 44.0 + 32.0 && row.bottom() <= find.top(), "{size:?}: {row:?}");
+    }
+    // At 900 the whole panel is in view.
+    let mut app = repair_app(&spans);
+    app.selected_fault = Some(0);
+    let w = drawn(app, [1440.0, 900.0]);
+    assert!(button(&w, "Find skips").rect().bottom() <= 900.0 - 36.0);
+}
+
+#[test]
+fn every_control_of_repair_is_reachable_in_the_smallest_window() {
+    for size in [[960.0, 600.0], [640.0, 400.0]] {
+        let mut app = damaged_app();
+        app.selected_fault = Some(0);
+        let mut w = drawn(app, size);
+        let find = button(&w, "Find skips").rect();
+        assert!(find.bottom() <= size[1] - 36.0 && find.bottom() > size[1] - 36.0 - 30.0, "{size:?}: {find:?}");
+        assert!(button(&w, "Mark at playhead").rect().bottom() <= find.top());
+        scroll_panel(&mut w, -3000.0);
+        let last = button(&w, "Remove mark").rect();
+        assert!(last.bottom() <= find.top() && last.top() >= 44.0 + 32.0, "{size:?}: {last:?}");
     }
 }

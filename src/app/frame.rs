@@ -105,6 +105,7 @@ pub(super) enum About {
     Browser,
     Export,
     CutList,
+    Faults,
     Names,
     Time,
     /// No repeat was found to fit the fault with these edges.
@@ -286,7 +287,7 @@ impl SlicerApp {
         self.audio.as_ref()?;
         let changed = match t {
             Tool::Split => {
-                if self.cuts.len() + 1 < self.settings.track_count as usize {
+                if self.missing_pauses().is_some() {
                     return Some(Dot::Bad);
                 }
                 self.edited || self.settings != self.opened_settings
@@ -337,28 +338,60 @@ impl SlicerApp {
             .frame(theme::chrome(Margin::ZERO))
             .show(ui, |ui| {
                 let header = Margin { left: metric::PANEL_X as i8, right: space::M as i8, top: space::S as i8, bottom: 0 };
-                egui::Frame::new().inner_margin(header).show(ui, |ui| w::panel_header(ui, tool.name(), |_| {}));
-                egui::ScrollArea::vertical().id_salt(tool).auto_shrink([false, false]).show(ui, |ui| {
-                    let body = Margin { left: metric::PANEL_X as i8, right: metric::PANEL_X as i8, top: space::XS as i8, bottom: space::L as i8 };
-                    egui::Frame::new().inner_margin(body).show(ui, |ui| {
-                        ui.set_width(metric::PANEL_W - 2.0 * metric::PANEL_X);
-                        if self.loading.is_some() {
-                            ui.disable();
-                        }
-                        ui.push_id(tool, |ui| self.panel_body(ui, tool));
+                if self.loading.is_some() {
+                    ui.disable();
+                }
+                egui::Frame::new().inner_margin(header).show(ui, |ui| {
+                    w::panel_header(ui, tool.name(), |ui| match tool {
+                        Tool::Split => self.split_icons(ui),
+                        Tool::Repair => self.repair_icons(ui),
+                        Tool::Titles | Tool::Info => {}
                     });
                 });
+                match tool {
+                    Tool::Split => self.split_panel(ui),
+                    Tool::Repair => self.repair_panel(ui),
+                    Tool::Titles | Tool::Info => {
+                        scroll_body(ui, tool, |ui| self.panel_body(ui, tool));
+                    }
+                }
             });
+    }
+
+    /// A panel with its main action: what `body` draws and `action` as the last
+    /// section. In a window under 900 high the body scrolls and the last section stays
+    /// at the bottom. `body` returns whether it drew anything.
+    pub(super) fn panel_with_action(
+        &mut self,
+        ui: &mut Ui,
+        tool: Tool,
+        body: impl FnOnce(&mut Self, &mut Ui) -> bool,
+        action: impl FnOnce(&mut Self, &mut Ui),
+    ) {
+        if ui.ctx().content_rect().height() < metric::SHORT_WINDOW {
+            egui::Panel::bottom(("panel_action", tool))
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(egui::Frame::NONE.inner_margin(body_margin(0)))
+                .show(ui, |ui| {
+                    ui.set_width(metric::PANEL_W - 2.0 * metric::PANEL_X);
+                    ui.push_id(tool, |ui| w::section(ui, false, None, |ui| action(self, ui)));
+                });
+            scroll_body(ui, tool, |ui| {
+                body(self, ui);
+            });
+        } else {
+            scroll_body(ui, tool, |ui| {
+                let first = !body(self, ui);
+                w::section(ui, first, None, |ui| action(self, ui));
+            });
+        }
     }
 
     fn panel_body(&mut self, ui: &mut Ui, tool: Tool) {
         match tool {
-            Tool::Split => {
-                self.detection_section(ui);
-                let tip = "Level curve and threshold on the waveform";
-                w::checkbox(ui, &mut self.level_on, "Level curve", tip, None);
-            }
-            Tool::Repair => self.faults_section(ui),
+            // Drawn with their main action, see `panel_with_action`.
+            Tool::Split | Tool::Repair => {}
             Tool::Titles => self.discogs_section(ui),
             Tool::Info => {
                 if let Some(a) = &self.audio {
@@ -509,6 +542,20 @@ impl SlicerApp {
             self.dialog = None;
         }
     }
+}
+
+fn body_margin(top: i8) -> Margin {
+    Margin { left: metric::PANEL_X as i8, right: metric::PANEL_X as i8, top, bottom: space::L as i8 }
+}
+
+/// What lies under a panel's header, scrolling where it does not fit.
+fn scroll_body(ui: &mut Ui, tool: Tool, body: impl FnOnce(&mut Ui)) {
+    egui::ScrollArea::vertical().id_salt(tool).auto_shrink([false, false]).show(ui, |ui| {
+        egui::Frame::new().inner_margin(body_margin(space::XS as i8)).show(ui, |ui| {
+            ui.set_width(metric::PANEL_W - 2.0 * metric::PANEL_X);
+            ui.push_id(tool, body);
+        });
+    });
 }
 
 /// "44.1 kHz, 16-bit, stereo".

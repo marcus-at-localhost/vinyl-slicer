@@ -2,11 +2,10 @@
 //! drop outline. Built from the shared components in `crate::ui`.
 
 use eframe::egui::{
-    self, Align2, Button, CornerRadius, DragValue, Id, Label, RichText, Slider, Stroke, TextEdit, Ui,
+    self, Align2, Button, CornerRadius, Id, Label, RichText, Stroke, TextEdit, Ui,
 };
 
 use super::{ExportStatus, SlicerApp, is_lossy};
-use crate::detect::Settings;
 use crate::discogs;
 use crate::export::Format;
 use crate::ui::icons;
@@ -25,81 +24,6 @@ impl SlicerApp {
         painter.rect_filled(rect, CornerRadius::same(8), theme::alpha(color::CANVAS, 0.75));
         painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(2.0, color::ACCENT), egui::StrokeKind::Inside);
         painter.text(rect.center(), Align2::CENTER_CENTER, icons::label(icons::OPEN, "Drop to open the side"), theme::title(), color::TEXT);
-    }
-
-    pub(super) fn detection_section(&mut self, ui: &mut Ui) {
-        let slider_w = |ui: &mut Ui| ui.spacing_mut().slider_width = (ui.available_width() - 72.0).max(40.0);
-        w::property(
-            ui,
-            "Track count",
-            Some("If you know the track count (e.g. from Discogs), enter it here: exactly that many cuts are then placed at the clearest pauses. 0 = automatic."),
-            |ui| {
-                ui.add(DragValue::new(&mut self.settings.track_count).range(0..=60));
-                ui.label(RichText::new(if self.settings.track_count == 0 { "automatic" } else { "fixed" }).color(color::DIM));
-            },
-        );
-        w::property(
-            ui,
-            "Sensitivity",
-            Some("Where the threshold sits between groove noise (0 %) and typical music level (100 %). Higher = finds dirty pauses too, but more wrong cuts in quiet passages."),
-            |ui| {
-                slider_w(ui);
-                ui.add(Slider::new(&mut self.settings.sensitivity, 0.05..=0.75).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)));
-            },
-        );
-        w::property(ui, "Min. pause", Some("The shortest silence that counts as a pause between tracks."), |ui| {
-            slider_w(ui);
-            ui.add(Slider::new(&mut self.settings.min_gap, 0.25..=5.0).suffix(" s"));
-        });
-        w::property(ui, "Min. track", Some("The shortest length a track may have."), |ui| {
-            slider_w(ui);
-            ui.add(Slider::new(&mut self.settings.min_track, 5.0..=240.0).suffix(" s"));
-        });
-        w::property(ui, "Pre-roll", Some("How much pause is kept before the first sound of each track."), |ui| {
-            slider_w(ui);
-            ui.add(Slider::new(&mut self.settings.pre_roll, 0.0..=2.0).suffix(" s"));
-        });
-        w::property(ui, "Post-roll", Some("How much is kept after each track fades out, before the pause begins."), |ui| {
-            slider_w(ui);
-            ui.add(Slider::new(&mut self.settings.post_roll, 0.0..=4.0).suffix(" s"));
-        });
-        w::segmented(
-            ui,
-            "Pauses",
-            &mut self.settings.gapless,
-            &[(false, "Leave out", "Pauses belong to no track; CUE marks them INDEX 00"), (true, "Gapless", "Each pause stays on the track before it")],
-        );
-        if self.settings_pending {
-            w::note(ui, "Replaces your hand-set cuts.");
-        }
-        ui.horizontal_wrapped(|ui| {
-            let why = self.audio.is_none().then_some("Open a side first");
-            if w::button(ui, Kind::Secondary, "Split again", "Find the pauses again; Undo brings the cuts back", why).clicked() {
-                self.redetect("Split again");
-            }
-            if w::button(ui, Kind::Secondary, "Defaults", "Reset these settings; the track count stays", None).clicked() {
-                let count = self.settings.track_count;
-                self.settings = Settings { track_count: count, ..Settings::default() };
-            }
-        });
-        if !self.detect_note.is_empty() {
-            w::problem(ui, &self.detect_note, "");
-        }
-        if let Some(an) = &self.analysis {
-            let (floor, music, threshold) = (an.floor_db, an.music_db, self.threshold_db);
-            ui.add_space(space::XS);
-            w::subheading(ui, "Result");
-            let (sure, unsure, manual) = self.track_counts();
-            ui.horizontal_wrapped(|ui| {
-                w::status(ui, Tone::Success, &format!("{sure} sure")).on_hover_text("Tracks whose start was found after a clear pause (or the lead-in)");
-                w::status(ui, if unsure > 0 { Tone::Warning } else { Tone::Neutral }, &format!("{unsure} to check"))
-                    .on_hover_text("Tracks whose start pause is unclear: listen to the transition");
-                if manual > 0 {
-                    w::status(ui, Tone::Manual, &format!("{manual} by hand"));
-                }
-            });
-            w::note(ui, &format!("Groove noise {floor:.0} dB · Music {music:.0} dB · Threshold {threshold:.0} dB"));
-        }
     }
 
     // ------------------------------------------------------------------ Discogs

@@ -31,6 +31,8 @@ pub struct Player {
     shared: Arc<Mutex<Shared>>,
     stream: Option<cpal::Stream>,
     pub error: Option<String>,
+    /// Counts the starts, stops and jumps: what was started is over when it moved on.
+    run: u64,
 }
 
 impl Player {
@@ -49,6 +51,7 @@ impl Player {
             })),
             stream: None,
             error: None,
+            run: 0,
         }
     }
 
@@ -75,6 +78,12 @@ impl Player {
     #[cfg(test)]
     pub fn put_peaks(&mut self, peaks: [f32; 2]) {
         self.shared.lock().unwrap().peaks = peaks;
+    }
+
+    /// The parts the output jumps over: tests hear nothing.
+    #[cfg(test)]
+    pub fn skips(&self) -> Vec<Removal> {
+        self.shared.lock().unwrap().skips.clone()
     }
 
     fn ensure_stream(&mut self) -> bool {
@@ -105,8 +114,16 @@ impl Player {
         self.shared.lock().unwrap().playing
     }
 
+    /// The number of the playback under way; a jump inside a loop keeps it.
+    pub fn run(&self) -> u64 {
+        self.run
+    }
+
     pub fn seek(&mut self, t: f64) {
         let mut s = self.shared.lock().unwrap();
+        if s.looped.is_none() {
+            self.run += 1;
+        }
         s.pos = t.max(0.0) * s.rate as f64;
         s.stop_at = None;
     }
@@ -115,6 +132,7 @@ impl Player {
         if !self.ensure_stream() {
             return;
         }
+        self.run += 1;
         let mut s = self.shared.lock().unwrap();
         s.pos = from.max(0.0) * s.rate as f64;
         s.stop_at = to.map(|t| t * s.rate as f64);
@@ -127,6 +145,7 @@ impl Player {
         if !self.ensure_stream() {
             return;
         }
+        self.run += 1;
         let mut s = self.shared.lock().unwrap();
         let r = s.rate as f64;
         s.pos = from.max(0.0) * r;
@@ -153,6 +172,7 @@ impl Player {
     }
 
     pub fn stop(&mut self) {
+        self.run += 1;
         let mut s = self.shared.lock().unwrap();
         s.playing = false;
         s.looped = None;
@@ -162,6 +182,7 @@ impl Player {
         if self.is_playing() {
             self.stop();
         } else if self.ensure_stream() {
+            self.run += 1;
             let mut s = self.shared.lock().unwrap();
             s.stop_at = None;
             s.looped = None;

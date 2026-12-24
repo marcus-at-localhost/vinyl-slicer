@@ -77,15 +77,6 @@ impl Fault {
             Kind::Thump { .. } | Kind::Manual => None,
         }
     }
-
-    /// A short description: "Repeat 1.803 s (94 %)" or "By hand".
-    pub fn describe(&self) -> String {
-        match self.kind {
-            Kind::Repeat { lag } => format!("Repeat {lag:.3} s ({:.0} %)", self.score * 100.0),
-            Kind::Thump { db } => format!("Thump +{db:.0} dB"),
-            Kind::Manual => "By hand".into(),
-        }
-    }
 }
 
 /// A part to leave out, in source frames, with its crossfade length in frames.
