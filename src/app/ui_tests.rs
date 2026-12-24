@@ -7609,3 +7609,150 @@ fn a_fault_list_with_impossible_values_does_no_harm() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// ------------------------------------------------------------------ the picture is kept
+
+/// The spectrum picture that is painted, if any. Every new one has another number.
+fn spectrum_picture(w: &Side) -> Option<egui::TextureId> {
+    shapes(w).iter().map(egui::Shape::texture_id).find(|id| *id != egui::TextureId::default())
+}
+
+#[test]
+fn the_spectrum_picture_is_made_again_only_when_it_changes() {
+    let mut app = demo_app();
+    app.spectro_mix = 0.5;
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(4);
+    let mut last = spectrum_picture(&w).expect("a picture");
+    let mut frame = |what: &str, new: bool, change: fn(&mut SlicerApp)| {
+        change(w.state_mut());
+        w.step();
+        let now = spectrum_picture(&w).expect(what);
+        assert_eq!(now != last, new, "{what}");
+        w.run_steps(3);
+        assert_eq!(spectrum_picture(&w), Some(now), "{what}: once is enough");
+        last = now;
+    };
+    frame("nothing changed", false, |_| ());
+    frame("playing", false, |app| app.player.toggle());
+    frame("the playhead", false, |app| app.player.seek(50.0));
+    frame("the selection", false, |app| app.selected = Some(1));
+    frame("the opacity", false, |app| app.spectro_mix = 0.3);
+    frame("a fault", false, |app| app.add_fault(20.0, 21.0));
+    frame("zoomed", true, |app| app.show_range(10.0, 60.0));
+    frame("panned", true, |app| app.view_start += 1.0);
+    frame("another end of the view", true, |app| app.view_len += 1.0);
+    frame("another side", true, |app| {
+        let (view_start, view_len) = (app.view_start, app.view_len);
+        app.set_loaded(super::demo_side(true).0);
+        (app.view_start, app.view_len) = (view_start, view_len);
+    });
+    // A panel takes from its width, a window of another height from its height.
+    frame("no panel", true, |app| app.tool = None);
+    w.set_size(egui::vec2(1440.0, 880.0));
+    w.run_steps(2);
+    let smaller = spectrum_picture(&w);
+    assert_ne!(smaller, Some(last), "another height");
+    w.run_steps(2);
+    assert_eq!(spectrum_picture(&w), smaller);
+    // Hidden for a while, it is still there.
+    w.state_mut().spectro_mix = 0.0;
+    w.run_steps(2);
+    assert_eq!(spectrum_picture(&w), None);
+    w.state_mut().spectro_mix = 1.0;
+    w.run_steps(2);
+    assert_eq!(spectrum_picture(&w), smaller);
+}
+
+#[test]
+fn the_spectrum_picture_shows_the_loudest_of_every_pixel() {
+    let sp = Spectro::build(&super::demo_side(false).0.audio);
+    let end = demo_app().duration();
+    let views = [(0.0, end), (40.0, 47.3), (100.0, 100.05), (end - 0.4, end), (end - 1.0, end + 5.0)];
+    for (t0, t1) in views {
+        for [cols, rows] in [[1101, 470], [640, 127], [333, 128], [97, 1], [1, 60]] {
+            let picture = super::wave::spectro_image(&sp, (t0, t1), [cols, rows]);
+            assert_eq!(picture.resolution(), [cols, rows]);
+            for (i, pixel) in picture.pixels().iter().enumerate() {
+                let (px, py) = (i % cols, i / cols);
+                let slice = |px: usize| ((t0 + (t1 - t0) * px as f64 / cols as f64) / super::SPEC_HOP_S) as usize;
+                let first = slice(px).min(sp.cols - 1);
+                let last = slice(px + 1).clamp(first + 1, sp.cols);
+                // The top row is the highest frequency.
+                let band = ((rows - 1 - py) as f64 * (sp.rows - 1) as f64 / (rows - 1).max(1) as f64).round() as usize;
+                let loudest = (first..last).map(|c| sp.db[c * sp.rows + band]).fold(f32::MIN, f32::max);
+                let color = if loudest <= -90.0 { crate::ui::theme::color::CLEAR } else { Spectro::color(loudest) };
+                assert_eq!(*pixel, color, "{t0} to {t1}, {cols} x {rows}: {px}, {py}");
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ time per frame
+
+/// 25 minutes of noise in five tracks with a pause of 3 s after each.
+fn long_side() -> Loaded {
+    const RATE: u32 = 44_100;
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let samples: Vec<f32> = (0..25 * 60 * RATE)
+        .flat_map(|i| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let noise = (seed >> 40) as f32 / 8_388_608.0 - 1.0;
+            let v = noise * if (i / RATE) % 300 < 297 { 0.4 } else { 0.001 };
+            [v, v * 0.9]
+        })
+        .collect();
+    let a = audio::AudioData { rate: RATE, channels: 2, bits: 16, samples: Arc::new(samples), name: "Long side".into(), path: None };
+    Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro: Spectro::build(&a), audio: a }
+}
+
+/// Measures how long a frame of the playing window takes up to the triangles for the
+/// graphics card, which gets the picture after that:
+/// `cargo test --release time_per_frame -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, only meaningful in a release build"]
+fn time_per_frame() {
+    type Move = fn(&mut SlicerApp, usize);
+    let views: [(&str, Move); 4] = [
+        ("whole side", |app, _| app.show_range(0.0, 1500.0)),
+        ("zoomed in", |app, _| app.show_range(290.0, 310.0)),
+        ("panning", |app, i| app.show_range(100.0 + i as f64, 1300.0 + i as f64)),
+        ("zooming", |app, i| app.show_range(i as f64, 1500.0 - i as f64)),
+    ];
+    let mut app = SlicerApp::fresh(None);
+    app.set_loaded(long_side());
+    app.toast = None;
+    app.player.toggle();
+    for size in [[1440.0, 900.0], [2560.0, 1400.0]] {
+        for mix in [0.5, 0.0] {
+            app.spectro_mix = mix;
+            for (name, change) in views {
+                let ctx = egui::Context::default();
+                crate::ui::theme::apply(&ctx);
+                let mut times: Vec<f64> = (0..40)
+                    .map(|i| {
+                        change(&mut app, i);
+                        let input = egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size.into())),
+                            time: Some(i as f64 / 60.0),
+                            ..Default::default()
+                        };
+                        let start = std::time::Instant::now();
+                        let mut out = ctx.run_ui(input, |ui| app.draw(ui));
+                        let triangles = ctx.tessellate(out.shapes, out.pixels_per_point);
+                        let time = start.elapsed().as_secs_f64() * 1000.0;
+                        out.textures_delta.clear();
+                        assert!(!triangles.is_empty());
+                        time
+                    })
+                    .skip(5)
+                    .collect();
+                times.sort_by(f64::total_cmp);
+                let (median, worst) = (times[times.len() / 2], times[times.len() - 1]);
+                println!("{:>4} x {:<4} mix {mix} {name:<10} median {median:6.1} ms, worst {worst:6.1} ms", size[0], size[1]);
+            }
+        }
+    }
+}

@@ -93,6 +93,8 @@ person using the program, not for developers.
 - Moving or typing the start or end of a fault can no longer crash the program. A
   loaded fault list with faults that overlap or lie outside the side is made to fit,
   and a message says how many could not be loaded.
+- The window no longer stutters while the spectrum is shown, above all during playback
+  in a large window and when you move or zoom the view of a long side.
 - A time typed wrongly says what to type, and a typed time that changes nothing is
   no step to undo.
 

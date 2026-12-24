@@ -63,6 +63,11 @@ Contents: [Code structure](#code-structure), [Shared controls](#shared-controls-
   framed (`selection_frame`), the others stay as they are. The level curve (solid),
   threshold (dashed) and groove noise (dotted) show only while Split is open and its
   checkbox is on (`SlicerApp::show_level`).
+- The spectrum picture is made by `spectro_image` and kept with the egui context
+  (`SpectroPicture`): it is made again only for another side, view or size. The opacity is
+  a tint of the kept picture. Anything new the picture depends on belongs into that check.
+  `time_per_frame` in `ui_tests.rs` measures a frame of a 25 minute side (ignored; run it
+  in a release build).
 - Status colours always come with a symbol or a text, never alone.
 - A fault (skip) is a second kind of region, never a cut: a `[` bracket at its start
   and a `]` bracket at its end over the whole lane height, in `TEXT`. A part left out is

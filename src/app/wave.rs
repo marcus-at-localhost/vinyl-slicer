@@ -4,7 +4,7 @@
 //! Lines over the picture have a dark outline and texts a dark backing, so both stay
 //! readable on every color of the spectrum.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, Galley, Id, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind,
@@ -664,8 +664,8 @@ impl SlicerApp {
     }
 
     /// The spectrogram in the lane as one image (not single cells, which would be far
-    /// too many draw calls): one pixel column per visible time slice, logarithmic
-    /// frequency scale (low at the bottom), colors from `Spectro::color`.
+    /// too many draw calls). It is kept while the side, the view and the size stay as they
+    /// are: only then is there a new picture for the graphics card.
     fn draw_spectro(&self, ui: &mut Ui, rect: Rect, t0: f64, t1: f64, opacity: f32) {
         let Some(sp) = &self.spectro else { return };
         if rect.width() < 1.0 || rect.height() < 1.0 {
@@ -673,30 +673,19 @@ impl SlicerApp {
         }
         let cols = rect.width().max(1.0) as usize;
         let rows = rect.height().max(1.0) as usize;
-        let mut pixels = vec![color::CLEAR; cols * rows];
-        for px in 0..cols {
-            let ta = t0 + (t1 - t0) * px as f64 / cols as f64;
-            let tb = t0 + (t1 - t0) * (px + 1) as f64 / cols as f64;
-            let ca = ((ta / SPEC_HOP_S) as usize).min(sp.cols.saturating_sub(1));
-            let cb = ((tb / SPEC_HOP_S) as usize).clamp(ca + 1, sp.cols.max(ca + 1));
-            for py in 0..rows {
-                // Row 0 of the picture is the top = highest frequency.
-                let b = ((rows - 1 - py) as f64 * (sp.rows - 1) as f64 / (rows - 1).max(1) as f64).round() as usize;
-                let mut v = f32::MIN;
-                for c in ca..cb.min(sp.cols) {
-                    v = v.max(sp.db[c * sp.rows + b]);
-                }
-                if v <= -90.0 {
-                    continue;
-                }
-                pixels[py * cols + px] = Spectro::color(v);
-            }
-        }
-        let image = egui::ColorImage::new([cols, rows], pixels);
-        let texture = ui.ctx().load_texture("spectrogram", image, egui::TextureOptions::NEAREST);
+        // With the window it belongs to, like the picture itself.
+        let kept = ui.ctx().data(|d| d.get_temp::<SpectroPicture>(Id::unique(SPECTRO_PICTURE)));
+        let picture = kept.filter(|p| std::ptr::eq(p.of.as_ptr(), Arc::as_ptr(sp)) && p.view == (t0, t1) && p.texture.resolution() == [cols, rows]);
+        let picture = picture.unwrap_or_else(|| {
+            let image = spectro_image(sp, (t0, t1), [cols, rows]);
+            let texture = ui.ctx().load_texture("spectrogram", image, egui::TextureOptions::NEAREST);
+            let picture = SpectroPicture { of: Arc::downgrade(sp), view: (t0, t1), texture };
+            ui.ctx().data_mut(|d| d.insert_temp(Id::unique(SPECTRO_PICTURE), picture.clone()));
+            picture
+        });
         let uv = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
         let painter = ui.painter_at(rect);
-        painter.image(texture.id(), rect, uv, theme::image_tint(opacity));
+        painter.image(picture.texture.id(), rect, uv, theme::image_tint(opacity));
     }
 
     fn overview_ui(&mut self, ui: &mut Ui, rect: Rect, dur: f64) {
@@ -839,6 +828,48 @@ impl SlicerApp {
         let text = format!("Threshold {}", db(self.threshold_db));
         tags.push(Tag::new(painter, at, Align2::LEFT_BOTTOM, text, color::TEXT, color::CANVAS));
     }
+}
+
+/// The drawn spectrogram and all it depends on, its size being that of the texture. The
+/// opacity is not in the picture.
+#[derive(Clone)]
+struct SpectroPicture {
+    /// Weak, so that it does not keep the side before; its address is not used again.
+    of: Weak<Spectro>,
+    view: (f64, f64),
+    texture: egui::TextureHandle,
+}
+
+const SPECTRO_PICTURE: &str = "spectrogram picture";
+
+/// The spectrogram between two times: one pixel column per visible time slice, logarithmic
+/// frequency scale (low at the bottom), colors from `Spectro::color`.
+pub(super) fn spectro_image(sp: &Spectro, (t0, t1): (f64, f64), [cols, rows]: [usize; 2]) -> egui::ColorImage {
+    // One line per frequency band; the rows of the picture are copies of them.
+    let mut lines = vec![color::CLEAR; cols * sp.rows];
+    let mut loudest = vec![f32::MIN; sp.rows];
+    for px in 0..cols {
+        let ta = t0 + (t1 - t0) * px as f64 / cols as f64;
+        let tb = t0 + (t1 - t0) * (px + 1) as f64 / cols as f64;
+        let ca = ((ta / SPEC_HOP_S) as usize).min(sp.cols.saturating_sub(1));
+        let cb = ((tb / SPEC_HOP_S) as usize).clamp(ca + 1, sp.cols.max(ca + 1)).min(sp.cols);
+        loudest.iter_mut().for_each(|v| *v = f32::MIN);
+        for slice in sp.db[ca * sp.rows..cb * sp.rows].chunks_exact(sp.rows) {
+            for (v, db) in loudest.iter_mut().zip(slice) {
+                *v = v.max(*db);
+            }
+        }
+        for (b, v) in loudest.iter().enumerate().filter(|(_, v)| **v > -90.0) {
+            lines[b * cols + px] = Spectro::color(*v);
+        }
+    }
+    let mut pixels = Vec::with_capacity(cols * rows);
+    for py in 0..rows {
+        // Row 0 of the picture is the top = highest frequency.
+        let b = ((rows - 1 - py) as f64 * (sp.rows - 1) as f64 / (rows - 1).max(1) as f64).round() as usize;
+        pixels.extend_from_slice(&lines[b * cols..(b + 1) * cols]);
+    }
+    egui::ColorImage::new([cols, rows], pixels)
 }
 
 /// A line over the picture: on a dark line that is a point wider on both sides.
