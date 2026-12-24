@@ -319,6 +319,12 @@ impl SlicerApp {
         files
     }
 
+    /// Whether the files Save would write are there and hold just that.
+    pub(super) fn is_written(&self) -> bool {
+        let Some(side) = self.side_path() else { return false };
+        self.files_to_save(&side).iter().all(|f| std::fs::read(&f.path).is_ok_and(|now| now == f.text.as_bytes()))
+    }
+
     /// Whether replacing this file could lose something.
     fn is_foreign(&self, f: &SaveFile) -> bool {
         could_lose(&f.path, f.text.as_bytes(), self.may_replace.get(&f.path))
@@ -390,7 +396,7 @@ impl SlicerApp {
         if written.contains(&What::Names) {
             self.names_file_there = true;
         }
-        self.was_saved |= !written.is_empty();
+        self.was_saved = failed.is_empty() && !written.is_empty();
         if failed.is_empty() {
             self.solved(About::Save);
             if let Some((what, fix)) = left_out {

@@ -238,7 +238,7 @@ fn a_side_that_cannot_be_opened_is_a_problem_until_one_opens() {
     fail_to_open(&mut app, load_error(&dir, "ffmpeg not found"));
     let p = app.problem.as_ref().unwrap();
     assert_eq!(p.what, "Can't open Side B.opus");
-    assert_eq!(p.fix, "This format needs ffmpeg. Install ffmpeg, then open the side again.");
+    assert_eq!(p.fix, "This format needs ffmpeg, a free helper program.");
     assert!(p.cause.starts_with("Can't recognize the audio format"), "{}", p.cause);
     open_demo_again(&mut app);
     assert!(app.problem.is_none());
@@ -299,7 +299,7 @@ fn app_with_file(folder: &std::path::Path) -> SlicerApp {
 fn a_save_is_a_toast_and_solves_the_problem_before() {
     let dir = settings_folder("cutlist");
     let mut app = app_with_file(&dir);
-    app.problem = Some(Problem { about: About::Save, what: "Side A.cue not saved".into(), fix: String::new(), cause: String::new() });
+    app.problem = Some(Problem { about: About::Save, what: "Side A.cue not saved".into(), fix: String::new(), cause: String::new(), needs_ffmpeg: false });
     app.save(&egui::Context::default(), None);
     assert_eq!(toast_text(&app), "Saved, 3 files");
     assert!(app.problem.is_none(), "solved");
@@ -531,7 +531,7 @@ fn the_empty_start_offers_a_side() {
     assert!(w.query_by_label("Drop a vinyl side here").is_some());
     button(&w, "Open side…");
     button(&w, "Try demo side");
-    for name in ["Play", "Export…", "Save", "Split", "Repair", "Titles", "File info", "Zoom in", "Wave"] {
+    for name in ["Play", "Export…", "Save cut list", "Split", "Repair", "Titles", "File info", "Zoom in", "Wave"] {
         assert!(disabled(&w, name), "{name}");
     }
     assert!(!disabled(&w, "Settings"), "updates and the token need no side");
@@ -587,7 +587,7 @@ fn nothing_in_the_bars_overlaps_or_is_cut_off() {
         app.audio = Some(Arc::new(a));
         let mut w = window(app, size);
         w.run_steps(3);
-        let mut top = vec!["Open…", "Go to music start", "Play", "Undo", "Redo", "Settings", "Save", "Save options"];
+        let mut top = vec!["Open…", "Go to music start", "Play", "Undo", "Redo", "Settings", "Save cut list", "Save options"];
         if exporting {
             top.extend(["Exporting 12 of 24", "Cancel export"]);
             // The name is what gives way, down to nothing.
@@ -676,7 +676,7 @@ fn the_old_side_cannot_be_changed_while_another_opens() {
     let mut w = window(app, [1440.0, 900.0]);
     w.run_steps(3);
     assert_eq!(w.state().dialog, None, "nothing is saved from the side that is going away");
-    for name in ["Save", "Save options", "Export…", "Undo", "Redo", "Reset"] {
+    for name in ["Save cut list", "Save options", "Export…", "Undo", "Redo", "Reset"] {
         assert!(disabled(&w, name), "{name}");
     }
     w.key_press(egui::Key::Delete);
@@ -2791,7 +2791,7 @@ fn file_info_shows_the_levels() {
     }
 }
 
-const RELEASE_FIELD: &str = "Release";
+const RELEASE_FIELD: &str = "Release link";
 
 /// Titles open, with `text` in the Release field.
 fn titles_app(text: &str) -> SlicerApp {
@@ -2814,7 +2814,7 @@ fn enter_in_the_release_field_loads_it() {
     assert!(disabled(&w, "Load release"));
     button(&w, "Load release").hover();
     w.run_steps(30);
-    assert!(w.query_by_label("Enter a release first").is_some());
+    assert!(w.query_by_label("Enter a release link first").is_some());
     field(&w, RELEASE_FIELD).click();
     w.run_steps(3);
     w.event(egui::Event::Text("r123".into()));
@@ -2909,7 +2909,7 @@ fn a_release_that_cannot_be_loaded_says_what_to_do() {
     let mut app = titles_app("my favourite record");
     app.start_discogs();
     assert!(app.release_jobs.is_empty() && app.discogs_job.is_none());
-    assert_eq!(app.problem.as_ref().unwrap().what, "That is no release number");
+    assert_eq!(app.problem.as_ref().unwrap().what, "That is no Discogs release");
     app.discogs_ref = "123".into();
     app.start_discogs();
     assert!(app.problem.is_none(), "the next try ends it");
@@ -3700,7 +3700,7 @@ fn replacing_is_asked_once_per_file() {
     let mut app = saving_app(&dir);
     app.save_faults_too = false;
     let mut w = drawn(app, [1440.0, 900.0]);
-    button(&w, "Save").click();
+    button(&w, "Save cut list").click();
     w.run_steps(3);
     assert!(w.query_by_label("Replace 1 file?").is_some());
     assert!(w.query_by_label("Side A.cue").is_some());
@@ -3709,7 +3709,7 @@ fn replacing_is_asked_once_per_file() {
     assert_eq!(files_in(&dir), ["Side A.cue"], "nothing is written before the answer");
     assert_eq!(read(&dir, "Side A.cue"), "my own sheet");
 
-    button(&w, "Save").click();
+    button(&w, "Save cut list").click();
     w.run_steps(3);
     answer(&mut w, "Replace");
     assert_eq!(w.state().dialog, None);
@@ -3718,7 +3718,7 @@ fn replacing_is_asked_once_per_file() {
 
     let at = second_track_middle(w.state());
     w.state_mut().add_cut(at);
-    button(&w, "Save").click();
+    button(&w, "Save cut list").click();
     w.run_steps(3);
     assert_eq!(w.state().dialog, None, "the app wrote these");
     assert!(w.state().unsaved().is_empty());
@@ -3726,7 +3726,7 @@ fn replacing_is_asked_once_per_file() {
     // Another program changed them since.
     std::fs::write(dir.join("Side A.cue"), "my own sheet").unwrap();
     std::fs::write(dir.join("Side A.txt"), "my own markers").unwrap();
-    button(&w, "Save").click();
+    button(&w, "Save cut list").click();
     w.run_steps(3);
     assert!(w.query_by_label("Replace 2 files?").is_some());
     answer(&mut w, "Cancel");
@@ -3797,10 +3797,10 @@ fn the_demo_side_never_asks() {
     cut_and_mark(&mut app);
     assert!(app.unsaved().is_empty());
     let mut w = drawn(app, [1440.0, 900.0]);
-    for name in ["Save", "Save options"] {
+    for name in ["Save cut list", "Save options"] {
         assert!(disabled(&w, name), "{name}");
     }
-    button(&w, "Save").hover();
+    button(&w, "Save cut list").hover();
     w.run_steps(30);
     assert!(w.query_by_label("The demo side can't be saved").is_some());
     assert!(!canceled(&request_close(&mut w)));
@@ -3824,14 +3824,14 @@ fn the_save_menu_picks_what_is_written() {
         w.get_by_label(name).click();
         w.run_steps(3);
     }
-    assert!(disabled(&w, "Save"), "no kind is chosen");
+    assert!(disabled(&w, "Save cut list"), "no kind is chosen");
     assert!(!disabled(&w, "Save options"), "so that one can be");
     w.get_by_label("LosslessCut project").click();
     w.run_steps(3);
-    assert!(!disabled(&w, "Save"), "the menu stays open for more than one choice");
+    assert!(!disabled(&w, "Save cut list"), "the menu stays open for more than one choice");
     w.key_press(egui::Key::Escape);
     w.run_steps(3);
-    button(&w, "Save").click();
+    button(&w, "Save cut list").click();
     w.run_steps(3);
     assert_eq!(files_in(&dir), ["Side A-proj.llc", "Side A-tracks.txt"]);
     assert_eq!(toast_text(w.state()), "Saved, 2 files");
@@ -3878,7 +3878,7 @@ fn leaving_after_save_stays_when_something_is_not_covered() {
 fn saving_an_unchanged_side_writes_the_lists() {
     let dir = settings_folder("first-save");
     let mut w = drawn(saving_app(&dir), [1440.0, 900.0]);
-    button(&w, "Save").click();
+    button(&w, "Save cut list").click();
     w.run_steps(3);
     assert_eq!(files_in(&dir), ["Side A-tracks.txt", "Side A.cue", "Side A.txt"], "no fault list without faults");
     std::fs::remove_dir_all(&dir).unwrap();
@@ -3888,11 +3888,11 @@ fn saving_an_unchanged_side_writes_the_lists() {
 fn the_footer_says_what_is_unsaved() {
     let dir = settings_folder("footer");
     let mut w = drawn(saving_app(&dir), [1440.0, 900.0]);
-    assert!(w.query_by_label("No changes").is_some());
+    assert!(w.query_by_label("Not saved yet").is_some());
     cut_and_mark(w.state_mut());
     w.run_steps(3);
     assert!(w.query_by_label("Unsaved: tracks, faults").is_some());
-    button(&w, "Save").click();
+    button(&w, "Save cut list").click();
     w.run_steps(3);
     assert!(w.query_by_label("Saved").is_some());
     w.state_mut().undo();
@@ -5744,7 +5744,7 @@ fn tab_follows_the_reading_order() {
         let mut w = drawn(app, [1440.0, height]);
         let seen = tab_order(&mut w);
         in_order(&seen, &[
-            "Open…", "Go to music start", "Play", "Undo", "Export…", "Settings", "Save", "Save options",
+            "Open…", "Go to music start", "Play", "Undo", "Export…", "Settings", "Save cut list", "Save options",
             "Play track", "Join with previous", "Track 1", "Title of track 1", "Start of track 1", "End of track 1", "Track 2",
             "Reset", "Track count", "Track count, type a value", "Sensitivity", "Level and threshold", "Split again",
             "Split, changed", "Repair, changed", "Titles", "File info",
@@ -6121,11 +6121,11 @@ fn enter_on_save_keeps_the_focus_there() {
     let mut app = saving_app(&dir);
     cut_and_mark(&mut app);
     let mut w = drawn(app, [1440.0, 900.0]);
-    focus(&mut w, "Save");
+    focus(&mut w, "Save cut list");
     press(&mut w, egui::Key::Enter);
     w.run_steps(3);
     assert!(dir.join("Side A.cue").exists());
-    assert!(has_focus(&w, "Save"), "{:?}", focused(&w));
+    assert!(has_focus(&w, "Save cut list"), "{:?}", focused(&w));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -6611,7 +6611,7 @@ fn everything_stays_inside_at_960_by_600() {
             let what = format!("{tool:?} at {size:?}");
             controls_are_inside(&w, size, &what);
             texts_are_whole(&w, &what);
-            let fixed = ["Open…", "Play", "Undo", "Redo", "Settings", "Save", "Save options", "Export…", "Wave", "Spectrum", "Zoom in", "Fit side", "Output level", "Clip", "Play track", "Join with previous"];
+            let fixed = ["Open…", "Play", "Undo", "Redo", "Settings", "Save cut list", "Save options", "Export…", "Wave", "Spectrum", "Zoom in", "Fit side", "Output level", "Clip", "Play track", "Join with previous"];
             let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
             let rects: Vec<_> = fixed.iter().copied().chain(action).map(|n| (n, w.get_by_role_and_label(if n == "Output level" { egui::accesskit::Role::ProgressIndicator } else { egui::accesskit::Role::Button }, n).rect())).collect();
             for (i, (name, r)) in rects.iter().enumerate() {
@@ -7085,7 +7085,7 @@ fn the_empty_start_stays_inside_at_640_by_400() {
     let w = drawn(SlicerApp::fresh(None), size);
     texts_are_whole(&w, "no file");
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
-    for name in ["Open…", "Open side…", "Try demo side", "Play", "Settings", "Save", "Export…", "Wave", "Zoom in"] {
+    for name in ["Open…", "Open side…", "Try demo side", "Play", "Settings", "Save cut list", "Export…", "Wave", "Zoom in"] {
         let r = w.get_by_role_and_label(egui::accesskit::Role::Button, name).rect();
         assert!(window.contains_rect(r), "{name}: {r:?}");
     }
@@ -7097,7 +7097,7 @@ fn a_problem_bar_fits_at_640_by_400() {
     let size = [640.0 + 2.0 * EDGE_PAD, 400.0 + 2.0 * EDGE_PAD];
     let mut app = crowded_app();
     app.tool = Some(Tool::Split);
-    app.report(About::Open, format!("Can't open {}.opus", long_word()), "This format needs ffmpeg. Install ffmpeg, then open the side again.");
+    app.report(About::Open, format!("Can't open {}.opus", long_word()), "This format needs ffmpeg, a free helper program.");
     let w = drawn(app, size);
     controls_are_inside(&w, size, "problem");
     texts_are_whole(&w, "problem");
@@ -7866,5 +7866,121 @@ fn time_per_frame() {
                 println!("{:>4} x {:<4} mix {mix} {name:<10} median {median:6.1} ms, worst {worst:6.1} ms", size[0], size[1]);
             }
         }
+    }
+}
+
+// ------------------------------------------------------------------ clear words
+
+/// Whether the Save button is drawn in the accent color.
+fn save_is_blue(w: &Side) -> bool {
+    let at = button(w, "Save cut list").rect();
+    w.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect == at && r.fill == crate::ui::theme::color::ACCENT))
+}
+
+#[test]
+fn save_is_blue_exactly_while_something_is_not_saved() {
+    let dir = settings_folder("due");
+    let mut w = drawn(saving_app(&dir), [1440.0, 900.0]);
+    assert!(save_is_blue(&w) && w.query_by_label("Not saved yet").is_some());
+    button(&w, "Save cut list").click();
+    w.run_steps(3);
+    w.hover_at(egui::pos2(500.0, 300.0));
+    w.run_steps(3);
+    assert!(!save_is_blue(&w) && w.query_by_label("Saved").is_some());
+    assert!(!disabled(&w, "Save cut list"));
+
+    // Another file type is not written yet; without it all is as before.
+    button(&w, "Save options").click();
+    w.run_steps(3);
+    assert!(w.query_by_label("Text files next to the audio").is_some());
+    w.get_by_label("LosslessCut project").click();
+    w.run_steps(3);
+    assert!(save_is_blue(&w) && w.query_by_label("Not saved yet").is_some());
+    w.get_by_label("LosslessCut project").click();
+    w.run_steps(3);
+    assert!(!save_is_blue(&w) && w.query_by_label("Saved").is_some());
+
+    // The same side, opened again: its files hold it.
+    let w = drawn(saving_app(&dir), [1440.0, 900.0]);
+    assert!(!save_is_blue(&w) && w.query_by_label("Saved").is_some());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_save_that_failed_is_not_called_saved() {
+    let dir = settings_folder("half");
+    std::fs::create_dir(dir.join("Side A.cue")).unwrap();
+    let mut w = drawn(saving_app(&dir), [1440.0, 900.0]);
+    button(&w, "Save cut list").click();
+    w.run_steps(3);
+    assert!(w.state().problem.is_some());
+    assert!(w.query_by_label("Saved").is_none() && w.query_by_label("Not saved yet").is_some());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_side_that_needs_ffmpeg_offers_to_get_and_to_choose_it() {
+    let dir = settings_folder("needs");
+    let mut app = SlicerApp::fresh(None);
+    app.opening = Some(dir.join("Side B.opus"));
+    app.ffmpeg = None;
+    fail_to_open(&mut app, load_error(&dir, "ffmpeg not found"));
+    app.system.pick_ffmpeg = || Some("tools/ffmpeg.exe".into());
+    app.system.is_ffmpeg = |_| false;
+    let mut w = drawn(app, [640.0, 400.0]);
+    texts_are_whole(&w, "needs ffmpeg");
+    button(&w, "Get ffmpeg").click();
+    w.run_steps(3);
+    assert_eq!(w.state().opened, [crate::update::FFMPEG_GUIDE]);
+
+    button(&w, "Choose ffmpeg…").click();
+    w.run_steps(3);
+    let p = w.state().problem.as_ref().unwrap();
+    assert_eq!((p.what.as_str(), p.needs_ffmpeg), ("This is not ffmpeg", true));
+    assert!(w.state().ffmpeg.is_none() && w.state().loading.is_none());
+
+    w.state_mut().system.is_ffmpeg = |_| true;
+    button(&w, "Choose ffmpeg…").click();
+    w.step();
+    assert_eq!(w.state().ffmpeg.as_deref(), Some(std::path::Path::new("tools/ffmpeg.exe")));
+    assert_eq!(loading(w.state()), Some("Side B.opus"), "the side is opened again");
+    assert!(w.state().problem.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn only_a_missing_ffmpeg_offers_ffmpeg() {
+    let dir = settings_folder("other");
+    let mut app = demo_app();
+    fail_to_open(&mut app, load_error(&dir, "ffmpeg cannot read the file: Invalid data"));
+    assert!(!app.problem.as_ref().unwrap().needs_ffmpeg);
+    fail_to_open(&mut app, "Can't read the file: gone".into());
+    assert!(!app.problem.as_ref().unwrap().needs_ffmpeg);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn titles_say_where_the_release_link_comes_from() {
+    let note = "Copy the link of your record's page on Discogs.";
+    let mut w = drawn(titles_app(""), [1440.0, 900.0]);
+    assert!(w.query_by_label(note).is_some());
+    w.state_mut().discogs_ref = "https://www.discogs.com/master/123-Some-Record".into();
+    w.run_steps(3);
+    assert!(w.query_by_label(note).is_none());
+    button(&w, "Load release").click();
+    w.run_steps(3);
+    assert!(w.state().release_jobs.is_empty());
+    assert_eq!(w.state().problem.as_ref().unwrap().what, "That link covers several versions");
+}
+
+#[test]
+fn split_and_join_are_words_where_there_is_room() {
+    for (size, words) in [([1440.0, 900.0], true), ([960.0, 600.0], true), ([640.0, 400.0], false)] {
+        let w = table_with(Some(2), size);
+        for name in ["Split at playhead", "Join with previous"] {
+            let r = button(&w, name).rect();
+            assert_eq!(r.width() > 60.0, words, "{name} at {size:?}: {r:?}");
+        }
+        controls_are_inside(&w, size, "track actions");
     }
 }

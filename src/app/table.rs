@@ -7,7 +7,7 @@ use eframe::egui::{self, Id, Rect, ScrollArea, Ui, UiBuilder, Vec2};
 use super::{SlicerApp, fmt_time};
 use crate::ui::icons;
 use crate::ui::theme::{metric, space};
-use crate::ui::widgets as w;
+use crate::ui::widgets::{self as w, Kind};
 
 /// The room left of the table inside the waveform area; on the right the table keeps
 /// its own, for the scrollbar.
@@ -267,10 +267,26 @@ impl SlicerApp {
                 (icons::PLAY, "Play track", "Play track, from its start", none, Action::Play),
                 (icons::LISTEN, "Play transition", "Play transition, 4 s before to 4 s after the start", later, Action::Transition),
                 (icons::FRAME, "Show track", "Show track in the waveform", none, Action::Show),
-                (icons::ARROWS_SPLIT, "Split at playhead", "Split at playhead (M)", split, Action::Split),
-                (icons::JOIN, "Join with previous", "Join with previous (Delete)", later, Action::Join),
             ] {
                 if w::icon_button(ui, icon, name, tip, why).clicked() {
+                    action = Some(what);
+                }
+            }
+            // What corrects a cut is named in words, as long as there is room.
+            let fixes = [
+                (icons::ARROWS_SPLIT, "Split at playhead", "Split at playhead (M)", split, Action::Split),
+                (icons::JOIN, "Join with previous", "Join with previous (Delete)", later, Action::Join),
+            ];
+            let wanted: f32 = fixes.iter().map(|f| w::button_width(ui, f.1) + space::S).sum();
+            let words = ui.available_width() >= wanted;
+            for (icon, name, tip, why, what) in fixes {
+                let r = if words {
+                    ui.add_space(space::S - space::XS);
+                    w::button(ui, Kind::Secondary, name, tip, why)
+                } else {
+                    w::icon_button(ui, icon, name, tip, why)
+                };
+                if r.clicked() {
                     action = Some(what);
                 }
             }

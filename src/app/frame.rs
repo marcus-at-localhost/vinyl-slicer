@@ -19,6 +19,8 @@ pub(super) use crate::ui::widgets::Dot;
 const TOAST_S: f64 = 3.5;
 /// The longest toast, in characters.
 pub(super) const TOAST_CHARS: usize = 40;
+/// The name of the Save button.
+const SAVE: &str = "Save cut list";
 const NO_OUTPUT: &str = "No sound output found";
 pub(super) const EXPORT_FIX: &str = "Check the target folder and free space, then export again.";
 /// The lower end of the output meter.
@@ -122,6 +124,8 @@ pub(super) struct Problem {
     pub fix: String,
     /// What the system said, for the tooltip; it may hold a full path.
     pub cause: String,
+    /// ffmpeg solves it: the bar offers to get and to choose it.
+    pub needs_ffmpeg: bool,
 }
 
 impl SlicerApp {
@@ -144,7 +148,7 @@ impl SlicerApp {
         } else if self.problem.as_ref().is_some_and(|p| p.about == About::ExportRun) {
             self.export_held = self.problem.take();
         }
-        self.problem.insert(Problem { about, what: what.into(), fix: fix.into(), cause: String::new() })
+        self.problem.insert(Problem { about, what: what.into(), fix: fix.into(), cause: String::new(), needs_ffmpeg: false })
     }
 
     /// Removes the problem about `about`, now that it is solved.
@@ -174,15 +178,43 @@ impl SlicerApp {
             self.problem = self.export_held.take();
         }
         let Some(p) = &self.problem else { return };
-        let mut dismissed = false;
+        let actions: &[(&str, &str)] =
+            if p.needs_ffmpeg { &[("Get ffmpeg", "Open the guide with the download"), ("Choose ffmpeg…", "Choose ffmpeg.exe and open the side again")] } else { &[] };
+        let (mut dismissed, mut clicked) = (false, None);
         egui::Panel::top("problem")
             .resizable(false)
             .show_separator_line(false)
             .frame(egui::Frame::NONE)
-            .show(ui, |ui| dismissed = w::problem_bar(ui, &p.what, &p.fix, &p.cause));
+            .show(ui, |ui| (dismissed, clicked) = w::problem_bar(ui, &p.what, &p.fix, &p.cause, actions));
         if dismissed {
             self.problem = None;
             ui.ctx().request_repaint();
+        }
+        match clicked {
+            Some(0) => self.open_link(crate::update::FFMPEG_GUIDE),
+            Some(_) => self.choose_ffmpeg_and_open(ui.ctx()),
+            None => {}
+        }
+    }
+
+    /// Takes the ffmpeg the person picks, remembers it and opens the side that needed it.
+    fn choose_ffmpeg_and_open(&mut self, ctx: &egui::Context) {
+        let Some(exe) = (self.system.pick_ffmpeg)() else { return };
+        let failed = if !(self.system.is_ffmpeg)(&exe) {
+            Some(("This is not ffmpeg", "Choose the file ffmpeg.exe.", exe.display().to_string()))
+        } else {
+            crate::ffmpeg::remember(&exe).err().map(|e| ("ffmpeg choice not saved", "Try again.", e.to_string()))
+        };
+        if let Some((what, fix, cause)) = failed {
+            let p = self.report(About::Open, what, fix);
+            p.cause = cause;
+            p.needs_ffmpeg = true;
+            return;
+        }
+        self.ffmpeg = Some(exe);
+        self.solved(About::Open);
+        if let Some(side) = self.opening.clone() {
+            self.leave(ctx, Leave::Open(side));
         }
     }
 
@@ -249,7 +281,9 @@ impl SlicerApp {
             end -= width;
             rect
         };
-        let save_at = slot(w::save_button_width(ui, "Save"), 0.0);
+        // Named in full where there is room: a bare Save would promise the songs.
+        let save_text = if ui.ctx().content_rect().width() < TIGHT_W { "Save" } else { SAVE };
+        let save_at = slot(w::save_button_width(ui, save_text), 0.0);
         let settings_at = slot(metric::BUTTON_L, space::XS + space::S);
         let export_at = slot(export_w, space::XS);
         let redo_at = slot(metric::BUTTON_L, space::XS + before_undo);
@@ -328,7 +362,7 @@ impl SlicerApp {
         let no_file = held.or((self.side_path().is_none()).then_some("The demo side can't be saved"));
         let why = no_file.or(self.no_kind());
         let mut at = part(ui, "save", save_at);
-        let (save, options) = w::save_button(&mut at, "Save", "Save cut lists, titles and fault list", "Save options", why, no_file);
+        let (save, options) = w::save_button(&mut at, save_text, SAVE, self.save_is_due(), "Save cut list, titles and fault list, no audio", "Save options", why, no_file);
         if save.clicked() {
             self.save(at.ctx(), None);
         }
@@ -342,11 +376,17 @@ impl SlicerApp {
 
     /// The file types Save writes beside the titles file.
     fn save_menu(&mut self, ui: &mut Ui) {
-        ui.set_width(180.0);
+        ui.set_width(200.0);
+        let chosen = |app: &Self| (app.sidecar.cue, app.sidecar.markers, app.sidecar.llc, app.save_faults_too);
+        let before = chosen(self);
+        w::note(ui, "Text files next to the audio");
         w::checkbox(ui, &mut self.sidecar.cue, "CUE sheet", "", None);
         w::checkbox(ui, &mut self.sidecar.markers, "RX marker list", "", None);
         w::checkbox(ui, &mut self.sidecar.llc, "LosslessCut project", "", None);
         w::checkbox(ui, &mut self.save_faults_too, "Fault list", "", None);
+        if chosen(self) != before {
+            self.was_saved = self.is_written();
+        }
     }
 
     // ------------------------------------------------------------------ strip and panel
@@ -553,6 +593,11 @@ impl SlicerApp {
         self.view_controls(&mut right, slider_w);
     }
 
+    /// Whether Save has anything to do: the button is blue then, and gray with "Saved".
+    fn save_is_due(&self) -> bool {
+        self.side_path().is_some() && !(self.was_saved && self.unsaved().is_empty())
+    }
+
     /// What the footer says about saving. The demo side only knows whether anything was
     /// changed.
     fn save_state(&self) -> String {
@@ -566,7 +611,7 @@ impl SlicerApp {
         match (unsaved.is_empty(), self.was_saved) {
             (false, _) => format!("Unsaved: {}", unsaved.join(", ")),
             (true, true) => "Saved".into(),
-            (true, false) => "No changes".into(),
+            (true, false) => "Not saved yet".into(),
         }
     }
 

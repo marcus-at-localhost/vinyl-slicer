@@ -37,7 +37,7 @@ A problem the user must solve also shows in the panel, and does not count as the
 | Tooltip | At most 60 characters, shortcut last. An icon button's starts with its name. | `Split at playhead (M)` |
 | Disabled control | The tooltip says what is missing | `Mark a fault first` |
 | Toast | The result, at most 40 characters | `Exported, 6 FLAC files` |
-| Error | What went wrong, then what to do. Stays until solved or dismissed. | `Can't open Side B.opus` / `Opus files need ffmpeg.` |
+| Error | What went wrong, then what to do. Stays until solved or dismissed. | `Can't open Side B.opus` / `This format needs ffmpeg, a free helper program.` |
 
 ### Before and after
 
@@ -138,6 +138,8 @@ The smallest window is 960 × 600. A panel fits a 900-high window without scroll
 | Window under 760 high | The table is 180 high and scrolls |
 | Window under 500 high (a large zoom) | The table shows its head and two rows, and the waveform gives up margins, so that the wave stays 120 high (at least 60 while a problem bar is shown) |
 | Window under 1200 wide | The footer drops the format (it is in File info) and export progress drops its bar |
+| Window under 800 wide (a large zoom) | `Save cut list` shows `Save`, with the whole as accessible name |
+| No room for the words above the table | `Split at playhead` and `Join with previous` are icons |
 | Waveform area under 800 wide | Table columns narrow, and `Check start` shows only its icon with the text as tooltip and accessible name |
 
 Long names end in `…`, but never shrink to only `…`: then they are left out, and the tooltip keeps them. Nothing else is hidden, and the waveform takes all remaining space.
@@ -157,10 +159,11 @@ One shared widget per job. Never style a control inside a panel. A test must fai
 | A fact | Value row: label left, value right |
 
 - **Sliders** all look the same: no icon, no unit in the label, no reset button. Double-click resets, a click on the value lets the user type, one drag is one undo step. The unit follows the value: `0.80 s`, `10 ms`, `−44 dB`. Show `+` or `−` when the range goes both ways. Time ranges are logarithmic where that matches hearing.
-- **Buttons:** Primary (accent fill, at most one per panel or dialog; Save is separate), Secondary (gray fill), Quiet (no fill until hovered). Text buttons have no icon and icon buttons no text. Tiles are the only mix.
-- **Save** writes the chosen cut lists, titles and fault list. The arrow beside it picks the file types. What the chosen types cannot hold stays unsaved, with a problem that names the type to add: a CUE sheet has no end for the last track, so a hand-set one gives `Last track's end not saved`.
+- **Buttons:** Primary (accent fill, at most one per panel or dialog; Save is separate), Secondary (gray fill), Quiet (no fill until hovered). Text buttons have no icon and icon buttons no text. What corrects a cut above the table has words, because a newcomer cannot guess the icons. Tiles are the only mix.
+- **Save** is labeled `Save cut list`, because a bare `Save` would promise the songs. It is blue while something is not saved (`Not saved yet`, `Unsaved: titles`), and gray with `Saved`. It writes the chosen cut lists, titles and fault list. The arrow beside it picks the file types. What the chosen types cannot hold stays unsaved, with a problem that names the type to add: a CUE sheet has no end for the last track, so a hand-set one gives `Last track's end not saved`.
 - **Confirmation:** only before replacing files and before closing or leaving a side with unsaved changes. Never for what Undo can take back. Closing during an export asks `Cancel the export?` (`Cancel export`, `Keep exporting`) first; an export that fails keeps the window open, so that the problem is seen.
 - **Status:** a dot on a strip icon is `BAD` when something is missing and `FOCUS` when the tool changed something. The accessible name says it in words: `Split, cuts missing`. No badges.
+- **A problem** the app can help with has the buttons for it beside the text, such as `Get ffmpeg` and `Choose ffmpeg…`.
 - **Progress** shows where the action started, with Cancel if it takes over two seconds. The rest of the app stays usable.
 - **Dialogs** are for decisions or setup, never information: a title, the choices, and Cancel beside one primary button named after the action, `Export` and not `OK`.
 - **No imitation hardware:** no knobs, metal, wood, LEDs or glow, and no turning record.

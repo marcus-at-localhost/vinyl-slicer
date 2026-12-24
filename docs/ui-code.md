@@ -202,7 +202,7 @@ Contents: [Code structure](#code-structure), [Shared controls](#shared-controls-
   character stays empty. A footer list of unsaved parts that does not fit becomes
   `Unsaved`, with the list as tooltip. A dialog scrolls its body and keeps its buttons.
   Whatever overflows shows its thin scrollbar all the time; in a dialog the bar stands
-  beside the body. In the problem bar each of the two lines takes two lines at most (the second only one
+  beside the body. `problem_bar` takes buttons for what solves the problem; `Problem::needs_ffmpeg` shows the two for ffmpeg, and the side in `opening` is opened again after a choice. In the problem bar each of the two lines takes two lines at most (the second only one
   in a window under 502 high), with the whole text as tooltip.
 
 ## Panels and dialogs
@@ -267,7 +267,7 @@ also removes temporary files of killed runs from the target folder: exact names 
 
 ## Saving and leaving a side
 
-`app/save.rs`. **Save** writes the chosen cut lists, the titles file (always) and the
+`app/save.rs`. The button is due (blue) until `was_saved` is true and `unsaved` is empty; opening a side and changing the file types set `was_saved` from the files on disk (`is_written`). **Save** writes the chosen cut lists, the titles file (always) and the
 fault list (when chosen, and there are marks or the list held some). The arrow opens the
 menu `CUE sheet`, `RX marker list`, `LosslessCut project`, `Fault list`; the choice lasts
 while the program runs. With nothing chosen Save is off. Each file is written to a

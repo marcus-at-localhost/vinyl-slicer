@@ -270,7 +270,7 @@ pub fn save_button_width(ui: &Ui, text: &str) -> f32 {
 
 /// Save and, beside it, the arrow that picks what it writes, each with its own reason
 /// to be off. Returns both.
-pub fn save_button(ui: &mut Ui, text: &str, tip: &str, arrow: &str, why: Option<&str>, arrow_why: Option<&str>) -> (Response, Response) {
+pub fn save_button(ui: &mut Ui, text: &str, name: &str, due: bool, tip: &str, arrow: &str, why: Option<&str>, arrow_why: Option<&str>) -> (Response, Response) {
     let galley = ui.painter().layout_no_wrap(text.to_owned(), theme::heading(), Color32::PLACEHOLDER);
     let main_w = galley.size().x + 2.0 * space::M;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(main_w + 1.0 + ARROW_W, metric::BUTTON_L), Sense::hover());
@@ -286,8 +286,10 @@ pub fn save_button(ui: &mut Ui, text: &str, tip: &str, arrow: &str, why: Option<
         let (hovered, focused) = look(&r);
         let (fill, ink) = match (enabled, hovered) {
             (false, _) => (color::BUTTON, color::OFF),
-            (true, false) => (color::ACCENT, color::CANVAS),
-            (true, true) => (color::ACCENT_HOVER, color::CANVAS),
+            (true, false) if due => (color::ACCENT, color::CANVAS),
+            (true, true) if due => (color::ACCENT_HOVER, color::CANVAS),
+            (true, false) => (color::BUTTON, color::TEXT),
+            (true, true) => (color::HOVER, color::TEXT),
         };
         painter(ui).rect_filled(at, radius, fill);
         if focused {
@@ -296,7 +298,7 @@ pub fn save_button(ui: &mut Ui, text: &str, tip: &str, arrow: &str, why: Option<
         (r, ink)
     };
     let n = metric::RADIUS;
-    let (main_r, main_ink) = part(ui, main, text, CornerRadius { nw: n, sw: n, ne: 0, se: 0 }, why);
+    let (main_r, main_ink) = part(ui, main, name, CornerRadius { nw: n, sw: n, ne: 0, se: 0 }, why);
     let (side_r, side_ink) = part(ui, side, arrow, CornerRadius { nw: 0, sw: 0, ne: n, se: n }, arrow_why);
     let p = painter(ui);
     p.galley(main.center() - galley.size() / 2.0, galley, main_ink);
@@ -1271,12 +1273,23 @@ fn problem_lines(ui: &mut Ui, what: &str, fix: &str, cause: &str, fix_rows: usiz
 
 /// The bar for a problem of the whole window: what went wrong, how to fix it, and a
 /// button to dismiss it. True when that was clicked.
-pub fn problem_bar(ui: &mut Ui, what: &str, fix: &str, cause: &str) -> bool {
-    let mut dismissed = false;
+pub fn problem_bar(ui: &mut Ui, what: &str, fix: &str, cause: &str, actions: &[(&str, &str)]) -> (bool, Option<usize>) {
+    let (mut dismissed, mut clicked) = (false, None);
     Frame::new().fill(color::CHROME).inner_margin(Margin::symmetric(space::M as i8, space::S as i8)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                 dismissed = icon_button(ui, icons::CLOSE, "Dismiss", "Dismiss", None).clicked();
+                if !actions.is_empty() {
+                    let gap = ui.spacing().item_spacing.x;
+                    let width = actions.iter().map(|a| button_width(ui, a.0) + gap).sum::<f32>() - gap;
+                    ui.allocate_ui_with_layout(Vec2::new(width, metric::BUTTON_L), Layout::left_to_right(Align::Center), |ui| {
+                        for (i, (text, tip)) in actions.iter().enumerate() {
+                            if button(ui, Kind::Secondary, text, tip, None).clicked() {
+                                clicked = Some(i);
+                            }
+                        }
+                    });
+                }
                 // It can hold what a decoder said, and must leave the waveform its room.
                 // Up to 2 points over a tiny window, two lines of it would leave the wave
                 // less than 60.
@@ -1285,7 +1298,7 @@ pub fn problem_bar(ui: &mut Ui, what: &str, fix: &str, cause: &str) -> bool {
             });
         });
     });
-    dismissed
+    (dismissed, clicked)
 }
 
 /// A short result over the waveform, centered with its lower edge at `bottom`.

@@ -53,7 +53,7 @@ Vinyl Slicer decodes WAV, FLAC, AIFF, MP3, M4A/AAC, and Ogg Vorbis natively. Ins
 2. Under **Assets**, download the static 64-bit `.zip` archive:
    - On `GyanD/codexffmpeg`, pick **`ffmpeg-...-essentials_build.zip`** (skip `.7z` archives unless you use 7-Zip, and skip `-shared` builds because they require extra `.dll` files).
    - On `FFmpeg-Builds`, pick **`ffmpeg-master-latest-win64-gpl.zip`**.
-3. Open the `.zip`, open its `bin` folder, and copy **`ffmpeg.exe`** into the same folder as `vinyl-slicer.exe` (`ffplay.exe` and `ffprobe.exe` are not needed). Alternatively, keep `ffmpeg.exe` anywhere and select it once in **Settings** (the gear): next to **ffmpeg** click **Choose…**, then **Save settings**.
+3. Open the `.zip`, open its `bin` folder, and copy **`ffmpeg.exe`** into the same folder as `vinyl-slicer.exe` (`ffplay.exe` and `ffprobe.exe` are not needed). Alternatively, keep `ffmpeg.exe` anywhere and select it once: with **Choose ffmpeg…** in the message about a side that needs it, or in **Settings** (the gear): next to **ffmpeg** click **Choose…**, then **Save settings**.
 
 #### Option B: Install via Winget (Windows 10/11)
 
@@ -83,7 +83,7 @@ Start `vinyl-slicer.exe`.
 2. The side is already split. Look at the flags and the track list. Click the second track or a later one, then the headphones above the list to hear how it begins.
 3. Fix what is wrong: drag a flag, double-click in the waveform to add a cut, or right-click a start flag to remove it.
 4. For titles, open **Titles** on the right, enter the Discogs release and click **Load release**.
-5. Click **Save** for cut lists beside your recording, or **Export…** for one file per track.
+5. Click **Save cut list** for text files with the cuts beside your recording, or **Export…** for one file per track.
 
 ### On the command line
 
@@ -120,9 +120,9 @@ vinyl-slicer "Artist - Album - Side B.flac" --discogs 25004809 --split tracks
 
 ### The window
 
-- **Top bar:** **Open…** and the name of the side, the buttons to go to the start of the music and to play or pause, the time, then Undo, Redo, **Export…**, Settings (the gear) and **Save**.
+- **Top bar:** **Open…** and the name of the side, the buttons to go to the start of the music and to play or pause, the time, then Undo, Redo, **Export…**, Settings (the gear) and **Save cut list** (only **Save** in a very narrow window). Save is blue while something is not saved.
 - **Waveform:** at the top a small picture of the whole side; drag in it to move. Below it the time and the flags. A flag pointing right is the start of a track, a flag pointing left is its end. The number is the track number.
-- **Track list:** title, start, end and length. Type into a title or a time to change it. The buttons above the list act on the selected track: **Play track**, **Play transition** (4 seconds before the start to 4 seconds after it), **Show track**, **Split at playhead** and **Join with previous**.
+- **Track list:** title, start, end and length. Type into a title or a time to change it. The buttons above the list act on the selected track: **Play track**, **Play transition** (4 seconds before the start to 4 seconds after it), **Show track**, **Split at playhead** and **Join with previous** (the last two are icons where there is no room for the words).
 - **Right edge:** four icons open one panel at a time: **Split**, **Repair**, **Titles** and **File info**. Click the icon again to close the panel. A blue dot means the tool changed something; a red dot means something is missing.
 - **Bottom line:** format (in wide windows only), output level with a clip light (click it to reset), what is not saved yet, the **Wave** to **Spectrum** slider and zoom.
 
@@ -196,7 +196,7 @@ The demo side with two marked parts. The hatched one is left out. The one with b
 - Drag the `[` and `]` brackets to move the edges, or type the times. **Crossfade** blends the two sides of the join (10 ms to begin with, 0 ms is a hard cut). You can drag the brackets while **Repaired** plays.
 - To mark something yourself, hold `Shift` and drag across the waveform, or click **Mark at playhead**. Your mark is left out at once, in playback and in FLAC or WAV export; switch off **Leave out** to keep that part.
 - The power icon at the top of the panel (**Bypass**) plays everything as recorded. It is only for listening; export is not affected.
-- **Save** writes the marks to `<name>-faults.txt`, and they are read again when you open the side. The folder icon (**Load fault list…**) reads such a list, or any iZotope RX marker list. It replaces the marks you have (**Undo** brings them back), and every region of an RX marker list becomes a fault that is left out. So do not load the `<name>.txt` that **Save** wrote for your tracks: every track would be left out.
+- **Save cut list** writes the marks to `<name>-faults.txt`, and they are read again when you open the side. The folder icon (**Load fault list…**) reads such a list, or any iZotope RX marker list. It replaces the marks you have (**Undo** brings them back), and every region of an RX marker list becomes a fault that is left out. So do not load the `<name>.txt` that **Save** wrote for your tracks: every track would be left out.
 
 Playback and FLAC or WAV export in the window leave out what you chose to leave out (`--split` on the command line does not). Cut lists stay as they are, and `Original` export keeps the faults.
 
@@ -233,7 +233,7 @@ A loaded release fills in the titles.
 
 - **Artist - Album** is written into cut lists. It starts as the file name.
 - **Read from file** takes the titles from `<name>-tracks.txt` beside your recording (see [Track names](#track-names-and-discogs-tagging)). Such a file is also read by itself when you open the side.
-- **Release:** enter the Discogs release number or its web address, then press `Enter` or click **Load release**.
+- **Release link:** find your record on Discogs, copy the link of its page and paste it here (the release number works too). Take the page of one version: a link with `/master/` stands for all versions together. Then press `Enter` or click **Load release**.
 - **Side in file:** which side of the record your file holds, or **All**.
 - If the release has another number of tracks than were found, **Split into N** splits for that number.
 - **Your own tags** (**Encoded by**, **Rating**) are written into the track files and remembered. They need a loaded release.
@@ -246,9 +246,9 @@ A loaded release goes on to the next file only if that file is in the same folde
 
 ### Save and export
 
-**Save** writes text files beside your recording. The audio is not copied or changed:
+**Save cut list** writes text files beside your recording, not songs; those come from **Export…**. The audio is not copied or changed:
 
-- the cut lists you chose with the arrow beside **Save**: **CUE sheet**, **RX marker list** (both on at the start), **LosslessCut project**
+- the cut lists you chose with the arrow beside **Save cut list**: **CUE sheet**, **RX marker list** (both on at the start), **LosslessCut project**
 - the titles, as `<name>-tracks.txt`
 - your faults, as `<name>-faults.txt` (**Fault list**)
 

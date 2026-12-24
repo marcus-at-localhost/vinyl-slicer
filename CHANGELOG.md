@@ -16,8 +16,8 @@ person using the program, not for developers.
   order, Enter presses what has the focus, Space plays or pauses, Esc closes one
   thing per press, and screen readers get a name for each control. On the
   waveform, Left and Right move the playhead by 1 s, with Shift by 0.1 s.
-- One **Save** for cut lists, track names and the fault list. The arrow beside it
-  picks the file types.
+- One **Save cut list** for cut lists, track names and the fault list. The arrow
+  beside it picks the file types. It is blue while something is not saved.
 - A question before unsaved changes are lost, when you open another side, drop a
   file or close the window. The bottom line says what is unsaved.
 - The Wave to Spectrum setting is remembered for the next start.
@@ -25,6 +25,10 @@ person using the program, not for developers.
 - Opening a side, looking for skips, loading a release and exporting can be
   canceled. Track files already written stay, and closing the window during an
   export asks first.
+- A side that needs ffmpeg offers **Get ffmpeg** and **Choose ffmpeg…**, and opens
+  after the choice.
+- Titles says where the Discogs link comes from, and what to do with a link that
+  stands for all versions of a record.
 - **Reset** in the Split panel brings all split settings back to their defaults.
 
 ### Changed

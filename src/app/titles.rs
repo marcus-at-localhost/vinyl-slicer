@@ -56,10 +56,13 @@ impl SlicerApp {
             self.read_from_file(ui);
         });
         w::section(ui, false, Some("Discogs"), |ui| {
-            let tip = "The release number or its web address";
-            let field = w::text_row(ui, "Release", tip, "number or web address", &mut self.discogs_ref, None);
+            let tip = "The page of your record on Discogs, or its number";
+            let field = w::text_row(ui, "Release link", tip, "link or number", &mut self.discogs_ref, None);
             if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 self.start_discogs();
+            }
+            if self.discogs.is_none() && self.discogs_job.is_none() && self.discogs_ref.trim().is_empty() {
+                w::note(ui, "Copy the link of your record's page on Discogs.");
             }
             self.loaded_release(ui);
         });
@@ -147,7 +150,7 @@ impl SlicerApp {
             }
             return;
         }
-        let why = self.discogs_ref.trim().is_empty().then_some("Enter a release first");
+        let why = self.discogs_ref.trim().is_empty().then_some("Enter a release link first");
         if w::button_wide(ui, Kind::Primary, "Load release", "Titles and tags from Discogs", why).clicked() {
             self.start_discogs();
         }

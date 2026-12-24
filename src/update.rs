@@ -21,6 +21,8 @@ pub const REPO: &str = "marcus-at-localhost/vinyl-slicer";
 /// The releases list of the GitHub API (newest first, drafts only for the owner).
 const API_URL: &str = "https://api.github.com/repos/marcus-at-localhost/vinyl-slicer/releases?per_page=30";
 /// The page with every published version.
+/// How to get ffmpeg, step by step.
+pub const FFMPEG_GUIDE: &str = "https://github.com/marcus-at-localhost/vinyl-slicer#optional-ffmpeg";
 pub const RELEASES_PAGE: &str = "https://github.com/marcus-at-localhost/vinyl-slicer/releases";
 /// The automatic check runs at most this often (seconds).
 pub const CHECK_EVERY_S: u64 = 24 * 3600;

@@ -493,6 +493,8 @@ pub struct SlicerApp {
     saved: Saved,
     /// Something was written since the side was opened.
     was_saved: bool,
+    /// The file opened last, also when that failed.
+    opening: Option<PathBuf>,
     /// The files of this side that may be replaced without asking, each with the content
     /// this window knows.
     may_replace: BTreeMap<PathBuf, Vec<u8>>,
@@ -696,6 +698,7 @@ impl SlicerApp {
             pending: None,
             saved: Default::default(),
             was_saved: false,
+            opening: None,
             may_replace: Default::default(),
             save_faults_too: true,
             closing: false,
@@ -958,6 +961,7 @@ impl SlicerApp {
     // ------------------------------------------------------------------ loading
 
     fn start_loading(&mut self, path: PathBuf) {
+        self.opening = Some(path.clone());
         let slot: LoadSlot = Arc::new(Mutex::new(None));
         let out = slot.clone();
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -989,7 +993,7 @@ impl SlicerApp {
         let fix = match error.split_once("; ") {
             Some(_) if unknown => "The file may be damaged or not audio. Try another file.".to_string(),
             Some((found, _)) => format!("{found}. Try another file."),
-            None if unknown => "This format needs ffmpeg. Install ffmpeg, then open the side again.".to_string(),
+            None if unknown => "This format needs ffmpeg, a free helper program.".to_string(),
             None => error.to_string(),
         };
         let (fix, cause) = match error.strip_prefix("Can't read the file") {
@@ -997,7 +1001,10 @@ impl SlicerApp {
             None if fix == error => (fix, ""),
             None => (fix, error),
         };
-        self.report(About::Open, format!("Can't open {name}"), fix).cause = cause.into();
+        let needs_ffmpeg = unknown && !error.contains("; ");
+        let p = self.report(About::Open, format!("Can't open {name}"), fix);
+        p.cause = cause.into();
+        p.needs_ffmpeg = needs_ffmpeg;
     }
 
     fn set_loaded(&mut self, l: Loaded) {
@@ -1093,6 +1100,7 @@ impl SlicerApp {
             self.follow_release(before.as_deref());
         }
         self.mark_saved();
+        self.was_saved = self.is_written();
     }
 
     /// Takes the release on to the side just opened, if its file is named like the one
@@ -1328,7 +1336,12 @@ impl SlicerApp {
             return;
         }
         let Some(id) = discogs::parse_release_ref(&self.discogs_ref) else {
-            self.report(About::Release, "That is no release number", "Type the number or paste the web address.");
+            // The page Discogs shows first is often that of all versions together.
+            if self.discogs_ref.contains("/master/") {
+                self.report(About::Release, "That link covers several versions", "Open one version on Discogs and copy its link.");
+            } else {
+                self.report(About::Release, "That is no Discogs release", "Paste the link of the record's page, or its number.");
+            }
             return;
         };
         self.solved(About::Release);

@@ -283,11 +283,13 @@ impl SlicerApp {
         };
         let mut text = draft.token.clone().unwrap_or_default();
         let why = outside.then_some("Set outside this program");
-        w::secret_row(ui, TOKEN_LABEL, "Without a token Discogs answers more slowly", hint, &mut text, why);
+        let tip = if present { "Without a token Discogs answers more slowly" } else { "" };
+        w::secret_row(ui, TOKEN_LABEL, tip, hint, &mut text, why);
         draft.token = (!text.is_empty()).then_some(text);
         draft.remove_token &= draft.token.is_none();
         if !present {
-            if w::button(ui, Kind::Quiet, "Get a token", "Open the Discogs developer page", None).clicked() {
+            w::note(ui, "Optional: with a free token, Discogs answers faster.");
+            if w::button(ui, Kind::Secondary, "Get a token", "Open the Discogs developer page", None).clicked() {
                 self.open_link(DEVELOPER_PAGE);
             }
         } else if !outside {
