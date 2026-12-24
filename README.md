@@ -148,7 +148,7 @@ The **Split** panel changes how this works:
 
 | Slider | What it does | Turn it when |
 | --- | --- | --- |
-| **Track count** | **Auto** finds the number itself. A number takes the clearest pauses for that many tracks; if there are too few, it raises the sensitivity and accepts shorter pauses. | You know how many songs the side has |
+| **Track count** | **Auto** finds the number itself. A number takes the clearest pauses for that many tracks; if there are too few, it raises the sensitivity and accepts shorter pauses. Another side starts with **Auto** again. | You know how many songs the side has |
 | **Sensitivity** | Where the threshold sits, from 5 % to 75 % of the way from groove noise to music | Higher if noisy pauses are missed, lower if quiet music is cut |
 | **Shortest pause** | A quieter stretch shorter than this is not a pause | Lower for very short pauses, higher if breaks inside songs are cut |
 | **Shortest track** | No track is made shorter than this | Lower for interludes and very short songs |
@@ -268,7 +268,7 @@ Export asks before it replaces files. The top bar shows the progress, with a but
 
 **Original cuts in steps.** It copies the sound in the blocks the file is made of, so a cut can only fall between two blocks. MP3 and M4A/AAC are off by a few hundredths of a second at most. FLAC can be off by up to about a tenth, and WAV and AIFF can end that much late. Ogg and Opus are coarser: a track can begin a few tenths off and run on for most of a second. There are no fades, and faults stay in. If the cuts must be exact, choose **FLAC** or **WAV**: the files are bigger, but they are cut where you set them. For Ogg and Opus recordings, do that.
 
-**Lossy recordings** (MP3, AAC, Ogg, Opus): turning them into FLAC or WAV makes bigger files, not better sound, but the cuts are exact. If `ffmpeg` is there, **Original** is chosen for you, and it stays chosen for the next side until you change it. For Ogg and Opus, change it to **FLAC** or **WAV**.
+**Lossy recordings** (MP3, AAC, Ogg, Opus): turning them into FLAC or WAV makes bigger files, not better sound, but the cuts are exact. If `ffmpeg` is there, **Original** is chosen for you, for that side only: the next lossless side has your own choice again. For Ogg and Opus, change it to **FLAC** or **WAV**.
 
 ### Settings
 

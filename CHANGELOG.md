@@ -95,6 +95,10 @@ person using the program, not for developers.
   and a message says how many could not be loaded.
 - The window no longer stutters while the spectrum is shown, above all during playback
   in a large window and when you move or zoom the view of a long side.
+- **Track count** goes back to **Auto** when you open another side, and **Original**,
+  chosen for a lossy side, gives way to your own format for the next lossless one.
+  Before, both stayed and could join tracks or change the format of the next side.
+- Settings stay open, with what you typed, when another side has loaded.
 - A time typed wrongly says what to type, and a typed time that changes nothing is
   no step to undo.
 

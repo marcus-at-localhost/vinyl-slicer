@@ -7688,6 +7688,118 @@ fn the_spectrum_picture_shows_the_loudest_of_every_pixel() {
     }
 }
 
+// ------------------------------------------------------------------ what another side keeps
+
+#[test]
+fn the_track_count_belongs_to_one_side() {
+    let dir = settings_folder("count-next-side");
+    let mut app = demo_app();
+    app.tool = Some(Tool::Titles);
+    open_side(&mut app, &dir.join("Album Side A.wav"));
+    app.set_release(super::titles::demo_release(&[3, 4]));
+    app.settings.min_gap += 0.1;
+    let shortest = app.settings.min_gap;
+    app.split_into(3);
+    assert_eq!(app.slices().len(), 3);
+    open_side(&mut app, &dir.join("Album Side B.wav"));
+    assert_eq!((app.settings.track_count, app.applied.track_count), (0, 0), "Auto again");
+    assert_eq!(app.settings.min_gap, shortest, "the other settings stay");
+    assert_eq!(app.slices().len(), 5, "as many as are found");
+    assert_eq!(app.tool_dot(Tool::Split), None, "nothing is changed yet");
+    assert_eq!(chosen(&app).as_deref(), Some("B"), "the release follows");
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(!disabled(&w, "Split into 4"));
+    button(&w, "Split into 4").click();
+    w.run_steps(3);
+    assert_eq!(w.state().slices().len(), 4);
+    assert!(w.state().tool_dot(Tool::Split).is_some());
+    // Undo brings back the state this side was opened in.
+    while w.state().history.can_undo() {
+        ctrl(&mut w, egui::Key::Z);
+    }
+    assert_eq!((w.state().settings.track_count, w.state().slices().len()), (0, 5));
+    assert_eq!(w.state().tool_dot(Tool::Split), None);
+    // Reset goes back to Auto, too.
+    w.state_mut().split_into(4);
+    w.state_mut().tool = Some(Tool::Split);
+    w.run_steps(3);
+    button(&w, "Reset").click();
+    w.run_steps(3);
+    assert_eq!((w.state().settings.track_count, w.state().slices().len()), (0, 5));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn another_side_leaves_settings_open_with_what_was_typed() {
+    let dir = settings_folder("settings-next-side");
+    let b = dir.join("Side B.wav");
+    // A side that was on its way, and a file dropped on the open dialog.
+    for dropped in [false, true] {
+        let mut app = settings_app(&dir);
+        app.dialog = Some(Dialog::Settings);
+        let mut w = drawn(app, [1440.0, 900.0]);
+        type_fake_token(&mut w);
+        if dropped {
+            drop_files(&mut w, std::slice::from_ref(&b));
+            // There is no such file, and its thread may already have said so.
+            assert!(w.state().loading.is_some() || w.state().problem.is_some(), "it is being opened");
+        }
+        let slot = on_its_way(w.state_mut(), &b);
+        w.run_steps(3);
+        assert_eq!(w.state().dialog, Some(Dialog::Settings), "while it loads, dropped: {dropped}");
+        arrive(&mut w, &slot, &b);
+        assert_eq!(file_of(w.state()), "Side B.wav");
+        assert_eq!(w.state().dialog, Some(Dialog::Settings), "dropped: {dropped}");
+        answer(&mut w, "Save settings");
+        assert_eq!(stored::tokens(), [Some(FAKE_TOKEN.to_owned())]);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn original_chosen_for_a_lossy_side_does_not_stay_for_the_next() {
+    let dir = settings_folder("format-next-side");
+    let (lossy, lossless) = (dir.join("Side A.mp3"), dir.join("Side B.wav"));
+    let fresh = |format: Format| {
+        let mut app = demo_app();
+        app.ffmpeg = Some("stand-in-ffmpeg".into());
+        app.format = format;
+        app
+    };
+    for own in [Format::Flac, Format::Wav] {
+        let mut app = fresh(own);
+        open_side(&mut app, &lossy);
+        assert!(app.format == Format::Copy, "chosen for a lossy side");
+        open_side(&mut app, &lossy);
+        assert!(app.format == Format::Copy, "and for the next one");
+        open_side(&mut app, &lossless);
+        assert!(app.format == own, "the person's own choice is back");
+    }
+    // What the person chose stays.
+    let mut app = fresh(Format::Copy);
+    open_side(&mut app, &lossy);
+    open_side(&mut app, &lossless);
+    assert!(app.format == Format::Copy, "Original was chosen before");
+    for (clicks, format) in [(&["WAV", "Original"][..], Format::Copy), (&["WAV"], Format::Wav)] {
+        let mut app = fresh(Format::Flac);
+        open_side(&mut app, &lossy);
+        app.dialog = Some(Dialog::Export);
+        let mut w = drawn(app, [1440.0, 900.0]);
+        for name in clicks {
+            button(&w, name).click();
+            w.run_steps(3);
+        }
+        open_side(w.state_mut(), &lossless);
+        assert!(w.state().format == format, "{clicks:?}");
+    }
+    // Without ffmpeg there is no Original for a lossy side.
+    let mut app = fresh(Format::Flac);
+    app.ffmpeg = None;
+    open_side(&mut app, &lossy);
+    assert!(app.format == Format::Flac);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // ------------------------------------------------------------------ time per frame
 
 /// 25 minutes of noise in five tracks with a pause of 3 s after each.

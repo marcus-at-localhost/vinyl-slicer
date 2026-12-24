@@ -198,7 +198,9 @@ impl SlicerApp {
             (Format::Wav, "WAV", "Lossless, uncompressed"),
             (Format::Copy, "Original", "Same format, not re-encoded"),
         ];
-        w::segmented_gated(ui, "Format", &mut self.format, &formats, original_off.map(|why| (Format::Copy, why)));
+        if w::segmented_gated(ui, "Format", &mut self.format, &formats, original_off.map(|why| (Format::Copy, why))) {
+            self.own_format = None;
+        }
 
         let name = self.out_dir.as_ref().map(|d| d.file_name().unwrap_or(d.as_os_str()).to_string_lossy().into_owned());
         let full = self.out_dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default();

@@ -434,6 +434,8 @@ pub struct SlicerApp {
     player: Player,
     loading: Option<(String, LoadSlot)>,
     format: Format,
+    /// The person's own format, while the program has chosen `format` for this side.
+    own_format: Option<Format>,
     out_dir: Option<PathBuf>,
     sidecar: export::SidecarChoice,
     fades: bool,
@@ -643,6 +645,7 @@ impl SlicerApp {
             player: Player::new(),
             loading: None,
             format: Format::Flac,
+            own_format: None,
             out_dir: None,
             sidecar: export::SidecarChoice { cue: true, llc: false, markers: true },
             fades: true,
@@ -998,8 +1001,9 @@ impl SlicerApp {
     }
 
     fn set_loaded(&mut self, l: Loaded) {
-        // Another side ends what was about the one before: its dialogs and problems.
-        self.dialog = None;
+        // Another side ends what was about the one before: its dialogs and problems. The
+        // settings are about none.
+        self.dialog.take_if(|d| *d != Dialog::Settings);
         // A drag still held belongs to it: the release does nothing to the new one.
         self.drag = None;
         self.problem.take_if(|p| {
@@ -1015,6 +1019,8 @@ impl SlicerApp {
         self.names_read.clear();
         self.fault_job = None;
         self.scroll_fault_to = None;
+        // How many tracks there are is true of one side only.
+        self.settings.track_count = 0;
         self.opened_settings = self.settings.clone();
         // The release is not used for the new side until `follow_release` or the person
         // chooses a side of it.
@@ -1039,11 +1045,20 @@ impl SlicerApp {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Demo".into());
         self.out_dir = a.path.as_ref().map(|p| p.with_extension(""));
-        // Lossy sources (MP3, AAC, Opus ...) are best cut without re-encoding.
-        if is_lossy(a.path.as_deref()) && self.ffmpeg.is_some() {
-            self.format = Format::Copy;
+        // Lossy sources (MP3, AAC, Opus ...) are best cut without re-encoding. What is chosen
+        // here is for this side only.
+        if let Some(own) = self.own_format.take() {
+            self.format = own;
+        }
+        let best = if is_lossy(a.path.as_deref()) && self.ffmpeg.is_some() {
+            Format::Copy
         } else if self.format == Format::Copy && a.path.is_none() {
-            self.format = Format::Flac;
+            Format::Flac
+        } else {
+            self.format
+        };
+        if best != self.format {
+            self.own_format = Some(std::mem::replace(&mut self.format, best));
         }
         self.audio = Some(a);
         self.peaks = Some(l.peaks);

@@ -210,7 +210,8 @@ Contents: [Code structure](#code-structure), [Shared controls](#shared-controls-
 - Split, Repair and Titles end in their main action (`SlicerApp::panel_with_action`): in a
   window under 900 high the content above scrolls and that last section stays at the bottom.
 - **Split**: the sliders keep the units of `detect::Settings` and convert at the edge
-  (Sensitivity 5 to 75 % is 0.05 to 0.75). "Split again" is enabled only while hand-set
+  (Sensitivity 5 to 75 % is 0.05 to 0.75). Another side keeps
+  them, but Track count starts at Auto (`set_loaded`). "Split again" is enabled only while hand-set
   cuts exist; its note says that it replaces them.
 - **Titles**: a side that arrives stops a load; one that fails or is canceled does not.
   A loaded release stays; it follows
@@ -235,7 +236,9 @@ Contents: [Code structure](#code-structure), [Shared controls](#shared-controls-
   Tab stays in the dialog; the editing keys do nothing meanwhile. A dialog takes the focus
   (its first field, in a question the safe button: Cancel or Keep exporting) and gives it
   back to the control that opened it.
-- **Settings**: the token, ffmpeg and "Check daily" are a draft (`SettingsDraft`) that only
+- **Export**: `Original` is chosen by the program for a lossy side; `own_format` keeps the
+  person's choice meanwhile and brings it back with the next side.
+- **Settings** stay open when another side arrives. The token, ffmpeg and "Check daily" are a draft (`SettingsDraft`) that only
   "Save settings" applies; a token that cannot be saved applies nothing, and a setting that
   cannot be written keeps the dialog open with a problem. Nothing typed stays in the token
   field (`widgets::forget_row`). "Check now", "Download", "Skip" and "Remind me" act at
