@@ -12,6 +12,7 @@ use crate::audio::AudioData;
 
 pub const HOP_S: f64 = 0.01;
 
+#[derive(Clone)]
 pub struct Analysis {
     /// Click-proof band level per 10 ms, in dB.
     pub db: Vec<f32>,

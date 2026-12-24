@@ -17,12 +17,17 @@ use crate::prefs::Window;
 use crate::ui::theme::{alpha, color};
 use crate::{audio, detect, faults};
 
+/// The analysed demo side as if it had been opened from `path`.
+fn demo_side_at(path: &std::path::Path) -> Loaded {
+    let mut side = super::demo_side(false).0;
+    side.audio.path = Some(path.to_path_buf());
+    side
+}
+
 /// A window with the analysed demo side, as after loading a file.
 pub(super) fn demo_app() -> SlicerApp {
     let mut app = SlicerApp::fresh(None);
-    let a = audio::demo();
-    let spectro = Spectro::build(&a);
-    app.set_loaded(Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a });
+    app.set_loaded(super::demo_side(false).0);
     app
 }
 
@@ -89,6 +94,8 @@ fn all_texts_of_the_window_are_within_their_limits() {
         }
         app.record("A step whose name is far too long to fit beside Undo in one tooltip");
         app.edited = true;
+        // One window for all views: setting one up costs more than drawing it.
+        let mut w = window(app, [1440.0, 2000.0]);
         let views = [
             (Some(Tool::Split), None),
             (Some(Tool::Repair), Some(Dialog::Export)),
@@ -97,13 +104,12 @@ fn all_texts_of_the_window_are_within_their_limits() {
         ];
         for (i, format) in [(0, Format::Flac), (1, Format::Copy), (2, Format::Flac)] {
             for (tool, dialog) in &views {
+                let app = w.state_mut();
                 app.tool = *tool;
                 app.dialog = dialog.clone();
                 app.selected_fault = Some(i);
                 app.format = format;
-                let mut w = window(app, [1440.0, 2000.0]);
                 w.run_steps(2);
-                app = std::mem::replace(w.state_mut(), SlicerApp::fresh(None));
             }
         }
     }
@@ -222,9 +228,7 @@ fn fail_to_open(app: &mut SlicerApp, error: String) {
 }
 
 fn open_demo_again(app: &mut SlicerApp) {
-    let a = audio::demo();
-    let spectro = Spectro::build(&a);
-    app.set_loaded(Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a });
+    app.set_loaded(super::demo_side(false).0);
 }
 
 #[test]
@@ -2358,10 +2362,8 @@ fn scroll_panel(w: &mut Side, dy: f32) {
 /// The demo side with a skip and a thump in it, as Find skips marks them.
 fn damaged_app() -> SlicerApp {
     let mut app = demo_app();
-    let a = super::damaged_demo();
-    let spectro = Spectro::build(&a);
-    let found = faults::find_faults(&a, &|_| {});
-    app.set_loaded(Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a });
+    let (side, found) = super::demo_side(true);
+    app.set_loaded(side);
     app.faults = found;
     app.history.reset(app.doc());
     app.tool = Some(Tool::Repair);
@@ -3014,7 +3016,7 @@ fn removing_the_release_keeps_titles_and_album() {
 
 #[test]
 fn names_are_read_from_the_file_beside() {
-    let dir = settings_folder("names");
+    let dir = settings_folder("names-beside");
     let mut app = app_with_file(&dir);
     app.tool = Some(Tool::Titles);
     app.history.reset(app.doc());
@@ -3134,10 +3136,7 @@ const NOT_USED: &str = "Release not used yet";
 
 /// The demo side opened as the file `path`.
 fn open_side(app: &mut SlicerApp, path: &std::path::Path) {
-    let mut a = audio::demo();
-    a.path = Some(path.to_path_buf());
-    let spectro = Spectro::build(&a);
-    app.set_loaded(Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a });
+    app.set_loaded(demo_side_at(path));
 }
 
 /// The side of the release that the window uses.
@@ -4111,10 +4110,7 @@ fn on_its_way(app: &mut SlicerApp, path: &std::path::Path) -> super::LoadSlot {
 }
 
 fn arrive(w: &mut Side, slot: &super::LoadSlot, path: &std::path::Path) {
-    let mut a = audio::demo();
-    a.path = Some(path.to_path_buf());
-    let spectro = Spectro::build(&a);
-    *slot.lock().unwrap() = Some(Ok(Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a }));
+    *slot.lock().unwrap() = Some(Ok(demo_side_at(path)));
     w.run_steps(3);
 }
 

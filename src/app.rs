@@ -41,6 +41,7 @@ const TIME_FIX: &str = "Type a time like 3:21.85.";
 /// How short moving a start or an end can make a track.
 const MIN_TRACK_S: f64 = 0.2;
 
+#[derive(Clone)]
 pub struct Peaks {
     data: Vec<[f32; 2]>,
 }
@@ -65,11 +66,35 @@ impl Peaks {
     }
 }
 
+#[derive(Clone)]
 struct Loaded {
     audio: AudioData,
     peaks: Peaks,
     analysis: Analysis,
     spectro: Spectro,
+}
+
+/// The demo side, or the damaged one with its faults, analysed as after loading a file.
+fn make_demo_side(damaged: bool) -> (Loaded, Vec<faults::Fault>) {
+    let a = if damaged { damaged_demo() } else { audio::demo() };
+    let spectro = Spectro::build(&a);
+    let found = if damaged { faults::find_faults(&a, &|_| {}) } else { Vec::new() };
+    (Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a }, found)
+}
+
+#[cfg(not(test))]
+fn demo_side(damaged: bool) -> (Loaded, Vec<faults::Fault>) {
+    make_demo_side(damaged)
+}
+
+/// Analysing a side takes seconds, so the tests share one of each. Nothing can change
+/// them: every caller gets a copy.
+#[cfg(test)]
+fn demo_side(damaged: bool) -> (Loaded, Vec<faults::Fault>) {
+    type Side = std::sync::LazyLock<(Loaded, Vec<faults::Fault>)>;
+    static DEMO: Side = Side::new(|| make_demo_side(false));
+    static DAMAGED: Side = Side::new(|| make_demo_side(true));
+    if damaged { DAMAGED.clone() } else { DEMO.clone() }
 }
 
 /// In-place radix-2 fast Fourier transform (length must be a power of two).
@@ -118,6 +143,7 @@ pub(crate) fn fft_in_place(re: &mut [f32], im: &mut [f32]) {
 /// A spectrogram over the whole side, shown together with the waveform:
 /// one column per time slice, one row per frequency band, logarithmic in frequency
 /// (30 Hz - 16 kHz) and in level, so hiss, crackle and the music body are all visible.
+#[derive(Clone)]
 struct Spectro {
     /// Columns (time) x rows (frequency); row 0 = highest frequency.
     cols: usize,
@@ -743,10 +769,7 @@ impl SlicerApp {
             return;
         }
         let damaged = has("skip") || has("thump");
-        let a = if damaged { damaged_demo() } else { audio::demo() };
-        let spectro = Spectro::build(&a);
-        let found = if damaged { faults::find_faults(&a, &|_| {}) } else { Vec::new() };
-        let loaded = Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a };
+        let (loaded, found) = demo_side(damaged);
         self.set_loaded(loaded);
         self.settings.track_count = 5;
         self.redetect("Detected again");
@@ -926,9 +949,7 @@ impl SlicerApp {
         let slot: LoadSlot = Arc::new(Mutex::new(None));
         let out = slot.clone();
         std::thread::spawn(move || {
-            let a = audio::demo();
-            let spectro = Spectro::build(&a);
-            *out.lock().unwrap() = Some(Ok(Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a }));
+            *out.lock().unwrap() = Some(Ok(demo_side(false).0));
         });
         self.loading = Some(("Demo".into(), slot));
     }
@@ -2371,7 +2392,7 @@ mod tests {
 
     #[test]
     fn the_damaged_demo_shows_one_skip_and_one_thump() {
-        let found = crate::faults::find_faults(&super::damaged_demo(), &|_| {});
+        let found = super::demo_side(true).1;
         let repeats: Vec<_> = found.iter().filter(|f| f.lag().is_some()).collect();
         let thumps: Vec<_> = found.iter().filter(|f| matches!(f.kind, crate::faults::Kind::Thump { .. })).collect();
         assert_eq!(repeats.len(), 1, "{found:?}");

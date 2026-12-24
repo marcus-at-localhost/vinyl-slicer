@@ -12,6 +12,7 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 
+#[derive(Clone)]
 pub struct AudioData {
     pub rate: u32,
     pub channels: usize,
@@ -156,7 +157,20 @@ impl Rng {
 
 /// A synthetic vinyl side: lead-in groove, five tracks with crackly pauses, a quiet
 /// passage and a fade-out, and a run-out groove with a click every revolution.
+#[cfg(not(test))]
 pub fn demo() -> AudioData {
+    make_demo()
+}
+
+/// Making it takes seconds, so the tests share one. They get a copy, and the samples
+/// behind its `Arc` are copied before anything writes to them.
+#[cfg(test)]
+pub fn demo() -> AudioData {
+    static DEMO: std::sync::LazyLock<AudioData> = std::sync::LazyLock::new(make_demo);
+    DEMO.clone()
+}
+
+fn make_demo() -> AudioData {
     let rate = 44_100u32;
     let sr = rate as f32;
     let lead_in = 3.5f32;
