@@ -49,7 +49,7 @@ A problem the user must solve also shows in the panel, and does not count as the
 
 | Before | After | Where |
 | --- | --- | --- |
-| Settings changed – Split again replaces the cuts; Undo (Ctrl+Z) brings your hand edits back. | `Replaces your hand-set cuts.` | Note in Split, only while hand-set cuts exist |
+| Settings changed – Split again replaces the cuts; Undo (Ctrl+Z) brings your hand edits back. | `Replaces your hand-set cuts.` | Note in Split, only while hand-set cuts exist. For saved cuts see [Saved cuts](#saved-cuts) |
 | Only 5 of 6 pauses found – please set the missing cuts by double-clicking. | `5 of 6 pauses found` / `Double-click the waveform to add a cut.` | Problem in Split |
 | Skip: 1.800 s of groove play 2 times (86 % alike) | `Plays` `2 times`, `Match` `86 %` | Value rows in Repair |
 | 1 skip marked for leaving out, 1 thump only marked … Listen to each before exporting. | `Found 1 skip, 1 thump` | Toast |
@@ -103,7 +103,7 @@ One word for one thing, everywhere.
 
 ### Saved cuts
 
-A side that has a marker list or a CUE sheet beside it opens with the saved cuts. A gray bar above the waveform says what happened:
+A side opens with the saved cuts if a marker list or a CUE sheet beside it fits. A gray bar above the waveform says what happened:
 
 | State | Text | Buttons |
 | --- | --- | --- |
@@ -116,6 +116,9 @@ A side that has a marker list or a CUE sheet beside it opens with the saved cuts
 - A problem goes before the notice. The bar waits while the problem bar shows.
 - The bar has no status color. A date of another year shows the year.
 - Saved cuts count as hand-set. The note in Split and Titles is `Replaces your saved cuts.`
+- `Split again` is gray while saved or hand-set cuts exist and no split setting differs from the last split. It still works. After a split setting changes, it is blue. `Pauses` does not count, because it acts at once.
+- Loading saved cuts alone gives the Split icon no "changed" dot.
+- A saved start that detection also finds can show `Check start`. A start that the user moved is `Set by hand`.
 - Each button of the bar is one undo step. The text follows the cuts, also after Undo and Redo.
 - Opening a side changes no file.
 
@@ -192,6 +195,8 @@ One shared widget per job. Never style a control inside a panel. A test must fai
   - If no chosen type holds cuts, the footer says `No cut list chosen`.
   - Data that the chosen types cannot hold stays unsaved, and a problem names the type to add. For example, a CUE sheet has no end for the last track. A last end that the user set by hand thus gives `Last track's end not saved`.
   - A list that Save did not write can count when the side opens again. If it holds other cuts, a problem says so, such as `Older marker list has other cuts`.
+  - Cut lists with a track under 0.2 s do not load. A problem says so: `Saved cuts won't load again`, `Make every track at least 0.2 s long.`
+  - Only one of these problems shows. The order is: last end, title, lists that will not load, older list.
 - **Confirmation:** only before replacing files and before closing or leaving a side with unsaved changes. Never ask about a change that Undo can take back. If the user closes the window during an export, first ask `Cancel the export?` (`Cancel export`, `Keep exporting`). If an export fails, the window stays open, so that the user sees the problem.
 - **Status:** a dot on a strip icon is `BAD` when something is missing and `FOCUS` when the tool changed something. The accessible name says it in words: `Split, cuts missing`. No badges.
 - **A problem** the app can help with has the buttons for it beside the text, such as `Get ffmpeg` and `Choose ffmpeg…`.

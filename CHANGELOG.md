@@ -13,8 +13,9 @@ person using the program, not for developers.
 ### Added
 
 - Your saved cuts come back when you open a side again. The program reads the RX
-  marker list, else the CUE sheet. It also reads a marker list from iZotope RX.
-  The CUE sheet also gives "Artist - Album" and, without a names file, the titles.
+  marker list. If it cannot use one, it reads the CUE sheet. It also reads a marker
+  list from iZotope RX. The CUE sheet also gives "Artist - Album" and the titles that
+  the titles file does not give.
 - A bar says **Saved cuts loaded**, with the number of tracks and the date.
   **Find cuts again** finds the pauses anew, and **Use saved cuts** goes back.
   Each is one step that you can undo.
@@ -24,10 +25,21 @@ person using the program, not for developers.
 ### Changed
 
 - Save tells you if an older marker list or CUE sheet with other cuts would count
-  when you open the side again.
+  when you open the side again. It also tells you if a track is too short for the
+  saved cuts to load again.
+- If you split in a pause, the new track goes on to the next start. If you join it
+  with the track before, that track gets its old end back.
+- **Split again** is blue only after you change a split setting. Until then it is
+  gray, but it still replaces your cuts.
+- A release that is carried on to the next side does not replace the "Artist - Album"
+  of its CUE sheet.
 - A normal command-line run tells you if the saved cuts differ from the found ones.
 - A normal run writes no new marker list beside a CUE sheet with other cuts, so
-  that your cuts keep first place. `--force` writes it.
+  that your saved cuts still count. `--force` writes it.
+- With `--force` and without `--use-saved`, a run replaces your saved cuts with the
+  found ones. It now tells you: `Saved cuts replaced: 5 tracks, Dec 24`.
+- A run without `--force` no longer replaces a titles file that holds more names than
+  the run has tracks.
 - The command line warns you about a marker list that it cannot read.
 
 ## [0.8.0] - 2026-12-24

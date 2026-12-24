@@ -276,7 +276,9 @@ The program uses a loaded release for the next file only in one case. That file 
 
 The program asks before it replaces a file with different content. It also asks when you have unsaved changes and open another side or close the window. You cannot save the demo side.
 
-Save can leave a list unchanged that counts when you [open the side again](#open-a-side-again). If that list holds other cuts, the program tells you: `Older marker list has other cuts` or `Older CUE sheet has other cuts`. Choose that list in the Save menu too, and save again.
+Sometimes Save does not write the list that counts when you [open the side again](#open-a-side-again). If that list holds other cuts, the program tells you: `Older marker list has other cuts` or `Older CUE sheet has other cuts`. Choose that list in the Save menu too, and save again.
+
+`Saved cuts won't load again` means that a track is too short for the cut lists. Make every track at least 0.2 s long, and save again.
 
 **Export…** writes one audio file per track:
 
@@ -298,7 +300,7 @@ Original has no fades and keeps the faults. If the cuts must be exact, select **
 
 ### Open a side again
 
-Open a side that has a marker list or a CUE sheet beside it. The program shows the saved cuts and does not use new ones. A bar above the waveform tells you this, with the number of tracks and the date of the list.
+Open a side that has a marker list or a CUE sheet beside it. The program shows the saved cuts, not the pauses that it finds. A bar above the waveform tells you this, with the number of tracks and the date of the list.
 
 ![The window with a bar above the waveform: Saved cuts loaded, 5 tracks, Dec 24, and the button Find cuts again](docs/saved-cuts.png)
 
@@ -311,9 +313,11 @@ The files give these things:
 
 | What | Comes from |
 | --- | --- |
-| Cuts | The RX marker list `<name>.txt`, from this program or from iZotope RX. Without one that fits the side, the CUE sheet `<name>.cue` |
+| Cuts | The RX marker list `<name>.txt`, from this program or from iZotope RX. If that list is missing, does not fit or cannot be read, the CUE sheet `<name>.cue` |
 | Titles | The titles file `<name>-tracks.txt`. A CUE sheet with the same number of tracks names the tracks that the file does not name. A line such as `Track 03` for track 3 is not a name |
 | Artist - Album | The CUE sheet |
+
+A list fits if no track ends after the side and no two tracks overlap. Each track must be at least 0.2 s long.
 
 A CUE sheet has no end for the last track. The program finds that end in the audio. The program writes LosslessCut projects, but it does not read them.
 
@@ -362,7 +366,7 @@ vinyl-slicer FOLDER [...] [opts]     analyze all audio files in FOLDER (non-recu
 
 If you drop an audio file or folder on `vinyl-slicer.exe`, it runs in CLI mode with the default outputs (`--cue` and `--markers`). The program replaces existing cut lists and audio files only with `--force`.
 
-The text file with the titles, `<name>-tracks.txt`, is different. Each run writes it, except with `--print`. If the titles differ, for example with `--discogs` or `--names`, the run replaces the file also without `--force`.
+The text file with the titles, `<name>-tracks.txt`, is different. Each run writes it, except with `--print`. If the titles differ, for example with `--discogs` or `--names`, the run replaces the file also without `--force`. There is one exception. If the file holds more names than the run has tracks, only `--force` replaces it. A line such as `Track 03` for track 3 is not a name.
 
 Folder arguments scan `.wav`, `.flac`, `.aif`, `.aiff`, `.mp3`, `.ogg`, `.m4a`, `.caf`, and `.mka` files. For other formats that `ffmpeg` supports (such as `.opus` or `.wma`), give the file name directly.
 
@@ -380,7 +384,7 @@ Folder arguments scan `.wav`, `.flac`, `.aif`, `.aiff`, `.mp3`, `.ogg`, `.m4a`, 
 | `--discogs REF` | Fetch titles and tags from a Discogs release ID (`25004809`, `[r25004809]`) or URL |
 | `--side X` | Select vinyl side (`A`, `B`, ...) for `--discogs`. Without this option, the program reads the side from the file name |
 | `--print`, `--dry-run` | Print analysis and detected tracks without writing files |
-| `--force` | Overwrite existing cut lists and audio files (not needed for `<name>-tracks.txt`) |
+| `--force` | Overwrite existing cut lists and audio files. `<name>-tracks.txt` needs it only if the file holds more names than the run has tracks |
 | `--skips` | Also look for skips and thumps and list them as warnings with their times. This option does not write or change anything |
 | `--gui` | Open the input file in the desktop editor instead of running headless |
 | `--screenshot FILE.png` | Render the demo side to `FILE.png` and exit (used for automated UI checks) |
@@ -414,10 +418,11 @@ vinyl-slicer "Artist - Album - Side A.flac" --use-saved --split tracks
 
 The files give the same things as [in the window](#open-a-side-again). `--names` and `--discogs` replace the titles. With `--names`, the run does not read CUE titles. The detection options do not move saved cuts, except the last end from a CUE sheet.
 
-The run also writes the cut lists that are missing. A side fails if it has no cut list, or none that fits and can be read. The program then continues with the next side.
+The run also writes the cut lists that are missing. With `--use-saved`, a side fails if it has no marker list and no CUE sheet. It also fails if no list fits and can be read. The program then continues with the next side.
 
 The program protects your saved cuts:
 
+- Do not use `--force` without `--use-saved` if you want to keep your cuts. Such a run replaces the cut lists with the cuts that it finds. It then prints `Saved cuts replaced: 5 tracks, Dec 24`.
 - A normal run can find a CUE sheet with other cuts and no marker list. It then writes no marker list, because the new list would count first. `--force` writes it.
 - With `--use-saved --force`, a marker list that did not give the cuts stays as it is.
 - If the marker list is damaged, the run prints `Warning: marker list not readable` and the reason.
@@ -560,7 +565,7 @@ If you change `src/detect.rs`, compare the detection accuracy before and after y
 vinyl-slicer FOLDER --print
 ```
 
-If `<name>.txt` exists beside an audio file, the CLI prints the start and end deviations of each track (`Start vs RX`, `End vs RX`). It also prints a summary for all sides:
+If `<name>.txt` exists beside an audio file, a run without `--use-saved` prints the start and end deviations of each track (`Start vs RX`, `End vs RX`). It also prints a summary for all sides:
 
 - the sides with the exact track count
 - the starts and ends within ±1.5 s

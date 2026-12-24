@@ -206,9 +206,14 @@ shortcuts before the code draws anything.
 - A dragged or typed start can go into the track before it, until 0.2 s of that track remain
   (`limit_start`). The end of that track moves with it (`slices`), also an end set by hand. The
   end comes back when the start goes back.
-- A cut keeps the pause that detection found before it (`Cut::pause`, none for a hand-set
-  cut). The code calculates the start of the pause from this value and the cut. Thus a start
-  that moves before its pause and back has the pause again.
+- A cut keeps the pause before it (`Cut::pause`). The pause comes from detection or from the
+  saved list. A cut that the user adds has none. The code calculates the start of the pause
+  from this value and the cut. Thus a start that moves before its pause and back has the pause
+  again.
+- A split in a pause gives the new track the rest of the pause (`pause_end`). Its end is stored
+  at the next start and follows that start. The next cut keeps its pause. Thus a join gives the
+  track before the pause its old end again. "Pauses" can change in between.
+- The code refuses a split that would leave a track under 0.2 s (`add_cut`).
 - The user can grab a fault bracket in the lane within 7 px. There it has priority over a track
   line.
 - Shift+drag in the lane marks a new fault. The cursor is a crosshair, and the length shows
@@ -295,12 +300,13 @@ a choice, it opens that side.
 - **Split**: the sliders keep the units of `detect::Settings` and convert them only for the
   display (Sensitivity 5 to 75 % is 0.05 to 0.75). A new side keeps the values, but Track count
   starts at Auto (`set_loaded`). "Split again" is enabled only while hand-set cuts exist. Its
-  note says that it replaces them.
+  note says that it replaces them. It is Primary only while a split setting waits
+  (`split_waits`), else Secondary.
 - **Titles**:
   - A side that arrives stops a load. A side that fails, or that the user cancels, does not.
   - A loaded release stays. It follows to a file in the same folder if only the side in the
     name differs and the release has that side. This is one step, "Titles from side B". A
-    names file still has priority.
+    names file still has priority. The "Artist - Album" of a CUE sheet stays.
   - In all other cases the release is unused: no side is selected, and the panel shows "Release
     not used yet" and a `BAD` dot. Titles, cut lists, tags and export use nothing of it until
     the user selects a side.
@@ -320,7 +326,8 @@ a choice, it opens that side.
     before.
 - **Results during a drag**: while the user drags a flag, a bracket or a new fault, some
   results wait (`SlicerApp::dragging`). These are the skips found, a release and a loading
-  side. The first two also wait while a side loads (`results_wait`). The waveform cannot see
+  side. The first two also wait while a side loads (`results_wait`). At the
+  same times, the bar for saved cuts is off. The waveform cannot see
   the end of a drag if the code did not draw it. Such a drag ends in the next frame without a
   pressed button (`end_drag`).
 - **Dialogs** (`app/dialogs.rs`, `widgets::modal`): Esc, a click outside or Cancel closes the
@@ -384,14 +391,18 @@ file must agree with all of these conditions:
   sliders do not replace them.
 - `from_saved` is true while the saved cuts are in use. It is part of the edit history. Thus
   the bar and the panel notes follow Undo and Redo.
-- A list with touching tracks sets "Pauses" to "Keep" for this side. `own_gapless` keeps the
-  choice of the user for the next split.
+- `found_starts` keeps the starts and the confidence that detection found when the side opened.
+  A saved start within 0.02 s of one of them takes its confidence and is not `manual`. Thus
+  "Check start" comes back, also after "Use saved cuts".
+- If each track of a list touches the next one, "Pauses" is "Keep" for this side. Else it is
+  "Leave out". `own_gapless` keeps the choice of the user for the next split.
 - `take_names` merges the titles file and the CUE titles. A placeholder line takes the CUE
-  title of its track.
+  title of its track. After a save of a cut list, `cue_titles` is empty, because the tracks can
+  have other numbers.
 - `CutBar` (`app/cutbar.rs`) says which bar shows. A button of the bar waits for a field that
   the user still types in.
-- After a save, `older_list` checks which cuts the next opening gives. If they differ and
-  their list was not written, a problem says so.
+- After a save, `next_opening` checks which cuts the next opening gives. If the lists do not
+  load, a problem says so. If the cuts differ and their list was not written, a problem says so.
 
 ## Saving and leaving a side
 
