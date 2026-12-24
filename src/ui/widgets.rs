@@ -528,6 +528,9 @@ pub struct SliderSpec {
 /// What a slider did in this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Slid {
+    /// A new gesture changed the value for the first time: its undo step starts here,
+    /// also when the one before never finished.
+    pub began: bool,
     /// The value changed.
     pub changed: bool,
     /// A drag, key press, typed value or double-click has ended with another value than
@@ -636,6 +639,7 @@ pub fn slider(ui: &mut Ui, spec: &SliderSpec, value: &mut f64, why: Option<&str>
         .data(|d| d.get_temp::<Option<Gesture>>(id))
         .flatten()
         .filter(|g| same(g.left, *value) && frame <= g.frame + 1);
+    let idle = gesture.is_none();
     // Set by a change in this frame, if no gesture is under way.
     let begun = Gesture { start: before, left: before, frame, clicked: None };
     // Not through `add_enabled`: the two parts need ids that do not move with the layout.
@@ -756,6 +760,8 @@ pub fn slider(ui: &mut Ui, spec: &SliderSpec, value: &mut f64, why: Option<&str>
         tooltip(v, "Type a value", why);
     }
 
+    let began = idle && gesture.is_some();
+
     // The end of a gesture: the button or key is up and no double-click can follow.
     let mut finished = false;
     if let Some(g) = gesture.filter(|_| !held) {
@@ -805,7 +811,7 @@ pub fn slider(ui: &mut Ui, spec: &SliderSpec, value: &mut f64, why: Option<&str>
     }
     tooltip(r, spec.tip, why);
 
-    Slid { changed: *value != before, finished }
+    Slid { began, changed: *value != before, finished }
 }
 
 /// A fact: label left, value right. A long value is cut with `…`.

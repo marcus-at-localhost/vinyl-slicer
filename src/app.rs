@@ -382,8 +382,6 @@ pub struct SlicerApp {
     meter: frame::Meter,
     /// Scroll the track table to this row once (selection made in the waveform).
     scroll_table_to: Option<usize>,
-    /// Settings were changed after hand edits; detection waits for "Split again".
-    settings_pending: bool,
     cutlist_result: Option<Result<String, String>>,
     /// The last export: how many tracks went to which folder, or why it stopped.
     export_result: Option<Result<(usize, PathBuf), String>>,
@@ -534,7 +532,6 @@ impl SlicerApp {
             dialog: None,
             meter: Default::default(),
             scroll_table_to: None,
-            settings_pending: false,
             cutlist_result: None,
             export_result: None,
             focus_title_once: false,
@@ -844,7 +841,7 @@ impl SlicerApp {
     }
 
     /// Detects again when a detection setting changed, unless that would replace
-    /// hand edits; then "Split again" is offered instead. (Undo brings replaced
+    /// hand edits; then only "Split again" replaces them. (Undo brings replaced
     /// edits back, but they should not vanish behind a slider.)
     fn sync_detection(&mut self) {
         self.settle_detection(AUTO_DETECT);
@@ -855,15 +852,10 @@ impl SlicerApp {
     fn settle_detection(&mut self, step: &str) {
         let mut want = self.settings.clone();
         want.gapless = self.applied.gapless;
-        self.settings_pending = false;
-        if want != self.applied && self.audio.is_some() {
-            if self.edited {
-                self.settings_pending = true;
-            } else {
-                self.detect_again();
-                let doc = self.doc();
-                self.history.coalesce(doc, step);
-            }
+        if want != self.applied && self.audio.is_some() && !self.edited {
+            self.detect_again();
+            let doc = self.doc();
+            self.history.coalesce(doc, step);
         }
     }
 

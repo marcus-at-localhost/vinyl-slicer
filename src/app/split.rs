@@ -159,14 +159,14 @@ impl SlicerApp {
     }
 
     fn split_action(&mut self, ui: &mut Ui) {
-        // Only with hand-set cuts does a changed setting wait here.
-        if self.settings_pending {
+        // Without hand-set cuts every changed setting has split at once. With them it
+        // waits, and splitting replaces them.
+        if self.edited {
             w::note(ui, "Replaces your hand-set cuts.");
         }
-        let why = (!self.settings_pending).then_some("Already split with these settings");
+        let why = (!self.edited).then_some("Already split with these settings");
         if w::button_wide(ui, Kind::Primary, "Split again", "Find the pauses with these settings", why).clicked() {
             self.redetect("Split again");
-            self.settings_pending = false;
         }
     }
 
@@ -175,6 +175,9 @@ impl SlicerApp {
     fn setting_slider(&mut self, ui: &mut Ui, setting: &Setting) {
         let mut value = (setting.read)(&self.settings);
         let slid = w::slider(ui, &setting.slider, &mut value, None);
+        if slid.began {
+            self.history.seal();
+        }
         if slid.changed {
             (setting.write)(&mut self.settings, value);
             self.settle_detection(setting.step);

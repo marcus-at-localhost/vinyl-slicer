@@ -21,12 +21,10 @@ pub const SPLIT: &str = "\u{EAE0}"; // scissors
 pub const REPAIR: &str = "\u{E0B2}"; // bandaids
 pub const TAGS: &str = "\u{E478}"; // tag
 pub const INFO: &str = "\u{E2CE}"; // info
-#[allow(dead_code)] // In the redesign's icon set; a later task of it places it.
 pub const POWER: &str = "\u{E3DA}"; // power
 pub const OPEN: &str = "\u{E256}"; // folder-open
 pub const LISTEN: &str = "\u{E2A6}"; // headphones
 pub const FRAME: &str = "\u{E626}"; // frame-corners
-#[allow(dead_code)] // In the redesign's icon set; a later task of it places it.
 pub const ARROWS_SPLIT: &str = "\u{ED3C}"; // arrows-split
 pub const JOIN: &str = "\u{ED3E}"; // arrows-merge
 pub const ZOOM_OUT: &str = "\u{E30E}"; // magnifying-glass-minus

@@ -84,7 +84,6 @@ fn all_texts_of_the_window_are_within_their_limits() {
             app.faults.push(faults::Fault { start: f.0, end: f.1, kind: f.2, remove: true, xfade_ms: 10.0, score: 0.9 });
         }
         app.selected = Some(1);
-        app.settings_pending = true;
         if found {
             app.updates.found = Some(super::updates::demo_found());
         }
@@ -2203,17 +2202,23 @@ fn the_split_note_appears_only_with_hand_set_cuts() {
     w.state_mut().settings.min_gap += 0.3;
     w.run_steps(3);
     assert!(w.query_by_label(NOTE).is_none() && disabled(&w, "Split again"));
+    // Hand-set cuts can be thrown away with the same settings.
     split_third(w.state_mut());
     w.run_steps(3);
-    assert!(w.query_by_label(NOTE).is_none() && disabled(&w, "Split again"));
-    let cuts = w.state().cuts.len();
-    w.state_mut().settings.min_gap += 0.3;
-    w.run_steps(3);
-    assert!(w.query_by_label(NOTE).is_some());
-    assert_eq!(w.state().cuts.len(), cuts, "the cuts wait");
+    let cuts = w.state().slices();
+    assert!(w.query_by_label(NOTE).is_some() && !disabled(&w, "Split again"));
     button(&w, "Split again").click();
     w.run_steps(3);
-    assert!(w.query_by_label(NOTE).is_none() && !w.state().edited);
+    assert_eq!(w.state().slices().len(), cuts.len() - 1, "the hand-set cut is gone");
+    assert!(w.query_by_label(NOTE).is_none() && disabled(&w, "Split again"));
+    w.state_mut().undo();
+    w.run_steps(3);
+    assert_eq!(w.state().slices(), cuts, "one Undo brings them back");
+    // With a changed setting they wait.
+    w.state_mut().settings.min_gap += 0.3;
+    w.run_steps(3);
+    assert!(w.query_by_label(NOTE).is_some() && !disabled(&w, "Split again"));
+    assert_eq!(w.state().slices().len(), cuts.len());
 }
 
 #[test]
@@ -2622,4 +2627,120 @@ fn every_control_of_repair_is_reachable_in_the_smallest_window() {
         let last = button(&w, "Remove mark").rect();
         assert!(last.bottom() <= find.top() && last.top() >= 44.0 + 32.0, "{size:?}: {last:?}");
     }
+}
+
+// ------------------------------------------------------------------ gestures that change nothing
+
+/// Where on the rail of the slider `name` the share `at` of its travel is, as a share of
+/// its width: the travel ends a handle's radius inside the rail.
+fn travel(w: &Side, name: &str, at: f32) -> f32 {
+    let width = w.get_by_label(name).rect().width();
+    (7.0 + at * (width - 14.0)) / width
+}
+
+/// The demo side with the panel of the slider `name`, and where its default lies.
+fn at_default(name: &str) -> (Side, f32) {
+    let mut app = repair_app(&[(20.0, 21.0)]);
+    app.selected_fault = Some(0);
+    let (tool, share) = match name {
+        "Crossfade" => (Tool::Repair, (10.0f32 / 200.0).sqrt()),
+        _ => (Tool::Split, 25.0 / 70.0),
+    };
+    app.tool = Some(tool);
+    let w = drawn(app, [1440.0, 900.0]);
+    let at = travel(&w, name, share);
+    (w, at)
+}
+
+fn value_of(w: &Side, name: &str) -> f32 {
+    match name {
+        "Crossfade" => w.state().faults[0].xfade_ms,
+        _ => w.state().settings.sensitivity,
+    }
+}
+
+#[test]
+fn a_drag_away_and_back_leaves_no_step() {
+    for name in ["Sensitivity", "Crossfade"] {
+        let (mut w, home) = at_default(name);
+        let default = value_of(&w, name);
+        slide(&mut w, name, &[home, 0.8, home]);
+        assert_eq!(value_of(&w, name), default, "{name}");
+        assert!(!w.state().history.can_undo(), "{name}");
+        // A real drag, one that changes nothing, and a real one: two steps.
+        slide(&mut w, name, &[home, 0.6]);
+        let first = value_of(&w, name);
+        assert_ne!(first, default, "{name}");
+        let there = w.get_by_label(name).rect().width();
+        let back = (7.0 + share_of(name, first) * (there - 14.0)) / there;
+        slide(&mut w, name, &[back, 0.9, back]);
+        assert_eq!(value_of(&w, name), first, "{name}");
+        slide(&mut w, name, &[back, 0.9]);
+        w.state_mut().undo();
+        assert_eq!(value_of(&w, name), first, "{name}");
+        w.state_mut().undo();
+        assert_eq!(value_of(&w, name), default, "{name}");
+        assert!(!w.state().history.can_undo(), "{name}");
+    }
+}
+
+/// The share of its travel where the slider `name` shows `value`.
+fn share_of(name: &str, value: f32) -> f32 {
+    match name {
+        "Crossfade" => (value / 200.0).sqrt(),
+        _ => (value * 100.0 - 5.0) / 70.0,
+    }
+}
+
+#[test]
+fn a_double_click_at_the_default_leaves_no_step() {
+    for name in ["Sensitivity", "Crossfade"] {
+        let mut app = repair_app(&[(20.0, 21.0)]);
+        app.selected_fault = Some(0);
+        app.tool = Some(if name == "Crossfade" { Tool::Repair } else { Tool::Split });
+        app.spectro_mix = 0.0;
+        // Short frames, so that two clicks in a row are a double-click.
+        let mut w = Harness::builder()
+            .with_size([1440.0, 900.0])
+            .with_step_dt(0.05)
+            .with_accessibility_check(false)
+            .with_context_setup(crate::ui::theme::apply)
+            .build_ui_state(|ui, app: &mut SlicerApp| app.draw(ui), app);
+        w.run_steps(4);
+        let default = value_of(&w, name);
+        let r = w.get_by_label(name).rect();
+        let at = egui::pos2(r.left() + 0.8 * r.width(), r.center().y);
+        for _ in 0..2 {
+            w.drag_at(at);
+            w.drop_at(at);
+        }
+        w.run_steps(20);
+        assert_eq!(value_of(&w, name), default, "{name}");
+        assert!(!w.state().history.can_undo(), "{name}");
+    }
+}
+
+#[test]
+fn a_gesture_after_a_dropped_one_is_a_step_of_its_own() {
+    let (mut w, home) = at_default("Sensitivity");
+    let r = w.get_by_label("Sensitivity").rect();
+    let at = |s: f32| egui::pos2(r.left() + s * r.width(), r.center().y);
+    // The panel closes under the pointer: the slider never says that the drag ended.
+    w.drag_at(at(home));
+    w.run_steps(2);
+    w.hover_at(at(0.6));
+    w.run_steps(2);
+    w.state_mut().tool = None;
+    w.run_steps(2);
+    w.drop_at(at(0.6));
+    w.run_steps(2);
+    let first = w.state().settings.sensitivity;
+    w.state_mut().tool = Some(Tool::Split);
+    w.run_steps(3);
+    slide(&mut w, "Sensitivity", &[0.6, 0.9]);
+    assert_ne!(w.state().settings.sensitivity, first);
+    w.state_mut().undo();
+    assert_eq!(w.state().settings.sensitivity, first);
+    w.state_mut().undo();
+    assert_eq!(w.state().settings.sensitivity, 0.30);
 }

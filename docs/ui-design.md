@@ -45,7 +45,8 @@ Preserve the CLI as an independent, supported way to use the same engine.
 - **Split** (`src/app/split.rs`): header with Reset; Track count, Sensitivity, Shortest
   pause and Shortest track, with "N of M pauses found" when the count asked for was not
   reached; Pauses (Leave out, Keep) with Pre-roll and Post-roll; "Level and threshold";
-  "Split again". The sliders keep the units of `detect::Settings` and convert at the
+  "Split again", enabled while hand-set cuts exist (its note says that it replaces
+  them). The sliders keep the units of `detect::Settings` and convert at the
   edge (Sensitivity 5 to 75 % is 0.05 to 0.75).
 - **Repair** (`src/app/repairs.rs`): header with Bypass and "Load fault list…"; the list
   (number, kind, start, scissors when left out, length; five rows, three under 900, then
@@ -157,7 +158,8 @@ Preserve the CLI as an independent, supported way to use the same engine.
   a typed time, a split, a join, a title, a new detection and titles from Discogs or
   the names file record at once. One slider gesture is one step, also while hand-set
   cuts keep it from splitting again: every change is coalesced under the slider's name
-  and the end of the gesture seals the step (`History::seal`). Reset and Pauses are
+  and the next gesture (`Slid::began`) or the end of this one seals the step
+  (`History::seal`). A gesture that ends where it began leaves no step. Reset and Pauses are
   steps. Undo / redo also restores the detection settings of that state, so nothing
   detects again on its own afterwards. Esc during a drag puts the flag back.
   A toast says "Undone: …" / "Redone: …" with the step's name.

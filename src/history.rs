@@ -55,13 +55,21 @@ impl<T: Clone + PartialEq> History<T> {
     }
 
     /// Like `commit`, but when the current step has the same label and is not sealed it
-    /// is replaced instead: the many changes of one slider drag become one step.
+    /// is replaced instead: the many changes of one slider drag become one step. A step
+    /// that is back at the state before it is dropped.
     pub fn coalesce(&mut self, state: T, label: &str) -> bool {
         if self.is_current(&state) {
             return false;
         }
         if self.cursor > 0 && !self.sealed && self.states[self.cursor].label == label {
-            self.states[self.cursor].state = state;
+            if self.states[self.cursor - 1].state == state {
+                self.states.truncate(self.cursor);
+                self.cursor -= 1;
+                // The step now current is done, even if it has the same name.
+                self.sealed = true;
+            } else {
+                self.states[self.cursor].state = state;
+            }
             return true;
         }
         self.push(state, label.to_owned())
@@ -204,6 +212,23 @@ mod tests {
         // The restored step has the label of the next change.
         h.coalesce(4, "slid");
         assert_eq!(h.undo(), Some((&2, "slid")));
+        assert_eq!(h.undo(), Some((&1, "slid")));
+        assert_eq!(h.undo(), Some((&0, "slid")));
+    }
+
+    #[test]
+    fn coalescing_back_to_where_it_began_leaves_no_step() {
+        let mut h = History::new();
+        h.reset(0);
+        h.coalesce(1, "slid");
+        h.seal();
+        h.coalesce(2, "slid");
+        assert!(h.coalesce(1, "slid"));
+        assert_eq!(h.current(), Some(&1));
+        assert!(!h.can_redo());
+        assert_eq!(h.len(), 2, "the step that changed nothing is gone");
+        // The next change is a step of its own, though the one before has its name.
+        h.coalesce(3, "slid");
         assert_eq!(h.undo(), Some((&1, "slid")));
         assert_eq!(h.undo(), Some((&0, "slid")));
     }

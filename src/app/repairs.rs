@@ -452,6 +452,9 @@ impl SlicerApp {
         }
         let mut xfade = f64::from(self.faults[i].xfade_ms);
         let slid = w::slider(ui, &CROSSFADE, &mut xfade, None);
+        if slid.began {
+            self.history.seal();
+        }
         if slid.changed {
             self.faults[i].xfade_ms = xfade as f32;
             let doc = self.doc();
