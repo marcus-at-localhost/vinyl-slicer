@@ -212,6 +212,11 @@ pub fn write_track(
                         .map_err(|e| failed(format!("Can't encode FLAC: {e:?}")))?;
                 // What the encoder got is only a part of the track.
                 canceled()?;
+                // The encoder counts the short last block as the smallest one. FLAC does not:
+                // different sizes mean blocks of variable size, and strict readers then
+                // refuse the file.
+                let block = stream.stream_info().max_block_size();
+                stream.stream_info_mut().set_block_sizes(block, block).map_err(|e| failed(format!("{e:?}")))?;
                 let tags = match tags {
                     // Discogs tags: multi-values become repeated fields.
                     Some(t) => {
@@ -798,6 +803,24 @@ mod tests {
         let text = "Marker file version: 1\nTime format: Time\nRegion 1\tsoon\t\t\n";
         let e = parse_rx_markers(text).unwrap_err();
         assert!(e.starts_with("Can't read the time: Region 1"), "{e}");
+    }
+
+    /// Reads the file without the help of ffmpeg, which accepts more than other readers.
+    #[test]
+    fn a_flac_track_can_be_opened_without_ffmpeg() {
+        let a = crate::audio::demo();
+        let dir = folder("strict");
+        // A length of whole blocks, one with a short last block, and less than one block.
+        for (i, samples) in [40_960, 44_100, 1_000].into_iter().enumerate() {
+            let path = dir.join(format!("{i}.flac"));
+            let slice = Slice { start: 10.0, end: 10.0 + samples as f64 / f64::from(a.rate), title: "T".into() };
+            write_slice(&a, &slice, 1, 1, Format::Flac, 0.0, None, &path, &[]).unwrap();
+            let read = crate::audio::load_with(&path, |_| Err("ffmpeg not found".into())).unwrap();
+            assert_eq!(read.samples.len(), samples * a.channels, "{samples}");
+            let header = std::fs::read(&path).unwrap();
+            assert_eq!(header[8..10], header[10..12], "one block size");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -4014,7 +4014,7 @@ fn replacing_track_files_is_asked_in_the_window() {
     answer(&mut w, "Replace");
     assert_eq!(w.state().dialog, None);
     wait_export(&mut w);
-    assert_eq!(audio::load(&out.join("01 - Track 01.flac")).unwrap().channels, 2, "replaced");
+    assert_eq!(audio::load_with(&out.join("01 - Track 01.flac"), |_| Err("ffmpeg not found".into())).unwrap().channels, 2, "replaced");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -4604,7 +4604,7 @@ fn a_canceled_export_keeps_whole_files_only() {
     assert_eq!(toast_text(w.state()), "Export canceled");
     assert!(w.state().problem.is_none());
     assert_eq!(files_in(&out), ["01 - Track 01.flac"]);
-    let read = audio::load(&out.join("01 - Track 01.flac")).unwrap();
+    let read = audio::load_with(&out.join("01 - Track 01.flac"), |_| Err("ffmpeg not found".into())).unwrap();
     assert!((read.duration() - (first.1 - first.0)).abs() < 0.01, "a whole track: {}", read.duration());
 
     // A second export completes; the file that is there is asked about.

@@ -88,6 +88,8 @@ person using the program, not for developers.
 - **Original** cuts Ogg and Opus recordings where you set the cuts, to within a few
   hundredths of a second. Before, a track could begin up to a second too early, with
   the end of the song before it.
+- Exported FLAC files have a correct header. Before, strict programs could refuse them,
+  and this program could open them only with ffmpeg.
 - An export can no longer replace the recording it is cut from.
 - An export into a chosen folder that has since gone says so, instead of making
   the folder again.
