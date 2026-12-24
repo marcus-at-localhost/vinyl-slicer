@@ -1178,7 +1178,7 @@ fn a_flag_with_a_time_after_ten_minutes_is_grabbed_over_its_whole_width() {
     app.side_end = 690.0;
     app.cuts.truncate(1);
     app.cuts[0].pos = 630.0;
-    app.cuts[0].gap_start = 630.0;
+    app.cuts[0].pause = Some(630.0);
     app.titles.truncate(2);
     app.view_len = 700.0;
     app.view_start = 0.0;
@@ -1681,7 +1681,7 @@ fn sixty_tracks() -> Side {
     app.spectro_mix = 0.0;
     let step = (app.side_end - app.side_start) / 60.0;
     let start = app.side_start;
-    app.cuts = (1..60).map(|i| start + step * f64::from(i)).map(|t| super::Cut { pos: t, gap_start: t, confidence: 1.0, manual: false }).collect();
+    app.cuts = (1..60).map(|i| start + step * f64::from(i)).map(|t| super::Cut { pos: t, pause: None, confidence: 1.0, manual: false }).collect();
     app.fit_titles();
     let mut w = window(app, [1440.0, 900.0]);
     w.run_steps(3);
@@ -1752,7 +1752,7 @@ fn a_start_flag_dragged_past_the_pause_and_back_is_no_step() {
     let mut app = demo_app();
     app.spectro_mix = 0.0;
     // The end of the track before lies well ahead of the pause.
-    let gap = app.cuts[1].gap_start;
+    let gap = app.cuts[1].gap_start();
     app.set_end(1, Some(gap - 6.0));
     app.edited = true;
     app.history.reset(app.doc());
@@ -1763,11 +1763,11 @@ fn a_start_flag_dragged_past_the_pause_and_back_is_no_step() {
     let point = w.state().view_len / f64::from(w.get_by_label("Waveform").rect().width());
     let dx = ((w.state().slices()[2].0 - (gap - 3.0)) / point) as f32;
     drag(&mut w, from, from - egui::vec2(dx, 0.0));
-    assert!(w.state().cuts[1].gap_start < gap, "the pause begins no later than the track");
+    assert!(w.state().cuts[1].gap_start() < gap, "the pause begins no later than the track");
     w.hover_at(from);
     w.run_steps(2);
     release(&mut w, from);
-    assert_eq!(w.state().cuts[1].gap_start, gap);
+    assert_eq!(w.state().cuts[1].gap_start(), gap);
     assert!(!w.state().history.can_undo());
 }
 
@@ -1836,7 +1836,7 @@ fn a_hand_added_cut_moves_earlier() {
         starts_at(&w, by, 3, cut - 5.0);
         let app = w.state();
         assert_eq!(app.slices()[2].1, app.slices()[3].0, "{by:?}: no pause before it");
-        assert_eq!(app.cuts[2].gap_start, app.cuts[2].pos);
+        assert_eq!(app.cuts[2].gap_start(), app.cuts[2].pos);
     }
 }
 
@@ -2145,4 +2145,21 @@ fn a_split_behind_a_hand_set_end_leaves_it_with_the_earlier_track() {
     let now = app.slices();
     assert_eq!(now[2].1, s[2].1 - 10.0);
     assert_eq!(now[3], (s[2].1 - 5.0, s[2].1));
+}
+
+// ------------------------------------------------------------------ the found pause
+
+#[test]
+fn a_found_pause_survives_its_start_moving_before_it_and_back() {
+    for by in BOTH {
+        let mut w = side_of(|_| {});
+        let (before, gap) = (w.state().slices(), w.state().cuts[1].gap_start());
+        move_start(&mut w, by, 2, gap - 3.0);
+        starts_at(&w, by, 2, gap - 3.0);
+        assert_eq!(w.state().slices()[1].1, w.state().slices()[2].0, "{by:?}: no pause left before the start");
+        // A second, separate move back to where it was.
+        move_start(&mut w, by, 2, before[2].0);
+        starts_at(&w, by, 2, before[2].0);
+        assert!((w.state().slices()[1].1 - before[1].1).abs() < 0.001, "{by:?}: {:?} / {before:?}", w.state().slices());
+    }
 }

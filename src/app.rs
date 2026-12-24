@@ -221,10 +221,18 @@ type LoadSlot = Arc<Mutex<Option<Result<Loaded, String>>>>;
 struct Cut {
     /// Where the next track starts.
     pos: f64,
-    /// Where the pause before it begins (equals `pos` for hand-set cuts).
-    gap_start: f64,
+    /// Where the pause found before it begins; `None` without one (hand-set cuts).
+    pause: Option<f64>,
     confidence: f32,
     manual: bool,
+}
+
+impl Cut {
+    /// Where the pause before the cut begins, never after the cut; the cut itself
+    /// without one.
+    fn gap_start(&self) -> f64 {
+        self.pause.map_or(self.pos, |p| p.min(self.pos))
+    }
 }
 
 /// Label of the history step made when the detection runs on its own because a
@@ -605,8 +613,8 @@ impl SlicerApp {
             // The timeline is zoomed onto the longest pause, with music on both
             // sides, so a picture can show the two flags and the shaded gap.
             let zoom = self.cuts.iter().enumerate().max_by(|(_, a), (_, b)| {
-                (a.pos - a.gap_start).partial_cmp(&(b.pos - b.gap_start)).unwrap_or(std::cmp::Ordering::Equal)
-            }).map(|(i, cut)| (i, cut.gap_start, cut.pos));
+                (a.pos - a.gap_start()).partial_cmp(&(b.pos - b.gap_start())).unwrap_or(std::cmp::Ordering::Equal)
+            }).map(|(i, cut)| (i, cut.gap_start(), cut.pos));
             if let Some((i, gap_start, pos)) = zoom {
                 let pad = 7.0;
                 self.show_range(gap_start - pad, pos + pad);
@@ -863,7 +871,7 @@ impl SlicerApp {
         self.side_end = end;
         self.cuts = cuts
             .iter()
-            .map(|c| Cut { pos: c.pos, gap_start: c.gap_start, confidence: c.confidence, manual: false })
+            .map(|c| Cut { pos: c.pos, pause: (c.gap_start < c.pos).then_some(c.gap_start), confidence: c.confidence, manual: false })
             .collect();
         self.detect_note = d.note;
         self.applied = self.settings.clone();
@@ -966,7 +974,7 @@ impl SlicerApp {
     /// Track regions (start, end) as the marker list of iZotope RX or LosslessCut has them:
     /// every track has a start and an end marker of its own.
     fn slices(&self) -> Vec<(f64, f64)> {
-        let cuts: Vec<(f64, f64)> = self.cuts.iter().map(|c| (c.pos, c.gap_start)).collect();
+        let cuts: Vec<(f64, f64)> = self.cuts.iter().map(|c| (c.pos, c.gap_start())).collect();
         let r = detect::regions(self.side_start, self.side_end, &cuts, &self.settings);
         // A hand-moved end marker (see `Drag::Handle(Handle::End)`) is stored as an
         // override; the automatic region bounds are only the starting point.
@@ -991,18 +999,11 @@ impl SlicerApp {
     fn set_start(&mut self, i: usize, t: Option<f64>) {
         self.start_overrides.remove(&i);
         let Some(t) = t else { return };
-        let n = self.cuts.len();
         if i == 0 {
             self.side_start = t;
         } else if let Some(c) = self.cuts.get_mut(i - 1) {
-            // The cut as recorded, not as a drag under way has left it.
-            let recorded = self.history.current().filter(|d| d.cuts.len() == n).map(|d| &d.cuts[i - 1]);
-            let (pos, gap_start) = recorded.map_or((c.pos, c.gap_start), |r| (r.pos, r.gap_start));
             c.manual |= c.pos != t;
             c.pos = t;
-            // Without a pause it stays without one; a pause begins where it was found,
-            // never after the cut.
-            c.gap_start = if gap_start >= pos { t } else { gap_start.min(t) };
         }
     }
 
@@ -1076,13 +1077,11 @@ impl SlicerApp {
         let mut doc = self.doc();
         if let Some(cur) = self.history.current() {
             doc.edited = cur.edited;
-            // A start that is back where it was was not set by hand in this drag, and
-            // its pause is where it was.
+            // A start that is back where it was was not set by hand in this drag.
             if doc.cuts.len() == cur.cuts.len() {
                 for (c, was) in doc.cuts.iter_mut().zip(&cur.cuts) {
                     if c.pos == was.pos {
                         c.manual = was.manual;
-                        c.gap_start = was.gap_start;
                     }
                 }
             }
@@ -1119,7 +1118,7 @@ impl SlicerApp {
             return;
         }
         let idx = self.cuts.iter().position(|c| c.pos > t).unwrap_or(self.cuts.len());
-        self.cuts.insert(idx, Cut { pos: t, gap_start: t, confidence: 1.0, manual: true });
+        self.cuts.insert(idx, Cut { pos: t, pause: None, confidence: 1.0, manual: true });
         self.titles.insert(idx + 1, format!("Track {:02}", idx + 2));
         // Track indices after the split move up by one; the split track keeps its start
         // and gets the new cut as its end. An end set by hand goes to the later half,
