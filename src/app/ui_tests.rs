@@ -7185,3 +7185,78 @@ fn both_lines_of_a_long_problem_leave_the_waveform() {
         assert!(texts(&w).iter().any(|(g, ..)| g.text() == fix && !g.elided), "{inner:?}: no tooltip");
     }
 }
+
+/// One frame of a finger on the screen, as the window system reports it.
+fn finger(w: &mut Side, phase: egui::TouchPhase, pos: egui::Pos2) {
+    let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    let events = &mut w.input_mut().events;
+    events.push(egui::Event::Touch { device_id: egui::TouchDeviceId(0), id: egui::TouchId(1), phase, pos, force: None });
+    events.push(egui::Event::PointerMoved(pos));
+    match phase {
+        egui::TouchPhase::Start => events.push(button(true)),
+        egui::TouchPhase::Move => {}
+        _ => events.extend([button(false), egui::Event::PointerGone]),
+    }
+    w.step();
+}
+
+#[test]
+fn a_finger_scrolls_the_table_by_its_rows() {
+    let mut w = quick(crowded_app(), [960.0, 600.0]);
+    let r = w.get_by_label("Track 3").rect();
+    let from = egui::pos2(r.left() + 12.0, r.center().y);
+    let top = |w: &Side| w.get_by_label("Track 1").rect().top();
+    let before = top(&w);
+    // The screen is known to take touch from the first one on: a tap beside everything.
+    finger(&mut w, egui::TouchPhase::Start, egui::pos2(300.0, 6.0));
+    finger(&mut w, egui::TouchPhase::End, egui::pos2(300.0, 6.0));
+    w.run_steps(20);
+    finger(&mut w, egui::TouchPhase::Start, from);
+    for k in 1..=6 {
+        finger(&mut w, egui::TouchPhase::Move, from - egui::vec2(0.0, 20.0 * k as f32));
+    }
+    w.run_steps(2);
+    let dragged = before - top(&w);
+    assert!(dragged > 80.0, "while the finger moves: {dragged}");
+    finger(&mut w, egui::TouchPhase::End, from - egui::vec2(0.0, 120.0));
+    w.run_steps(20);
+    let after = before - top(&w);
+    assert!(after >= dragged, "after lifting: {after}, before {dragged}");
+}
+
+/// The window as the program has it, without the margin of the test window, so that the
+/// height the layout asks for is the height it gets.
+fn as_the_program(app: SlicerApp, size: [f32; 2]) -> Side {
+    let mut app = app;
+    app.spectro_mix = 0.0;
+    let mut w = Harness::builder().with_size(size).with_context_setup(crate::ui::theme::apply).build_ui_state(
+        |ui, app: &mut SlicerApp| {
+            let all = ui.ctx().content_rect();
+            app.draw(&mut ui.new_child(egui::UiBuilder::new().max_rect(all)));
+        },
+        app,
+    );
+    w.run_steps(4);
+    w
+}
+
+#[test]
+fn two_long_lines_of_a_problem_leave_the_waveform_at_every_height() {
+    let fix = format!("{}. Try another file.", "the decoder found something it cannot read; ".repeat(8));
+    let mut app = crowded_app();
+    app.tool = Some(Tool::Split);
+    app.report(About::Open, format!("Can't open {}.opus", long_word()), fix);
+    let mut low = Vec::new();
+    for width in [640.0, 800.0, 960.0] {
+        // 501 too: a zoom gives heights between the steps.
+        for height in (400..=620).step_by(20).chain([501]) {
+            let w = as_the_program(app, [width, height as f32]);
+            let wave = w.get_by_label("Waveform").rect().height() - 22.0;
+            if wave < 60.0 {
+                low.push((width, height, wave));
+            }
+            app = taken(w);
+        }
+    }
+    assert!(low.is_empty(), "(width, height, wave): {low:?}");
+}

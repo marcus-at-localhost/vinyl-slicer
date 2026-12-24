@@ -200,7 +200,7 @@ Contents: [Code structure](#code-structure), [Shared controls](#shared-controls-
   `Unsaved`, with the list as tooltip. A dialog scrolls its body and keeps its buttons.
   Whatever overflows shows its thin scrollbar all the time; in a dialog the bar stands
   beside the body. In the problem bar each of the two lines takes two lines at most (the second only one
-  in a window under 500 high), with the whole text as tooltip.
+  in a window under 502 high), with the whole text as tooltip.
 
 ## Panels and dialogs
 
@@ -220,7 +220,8 @@ Contents: [Code structure](#code-structure), [Shared controls](#shared-controls-
 - **Track table**: the rows scroll under the title bar and the head, in a height of whole
   rows. Every selection, by click or key, in the table or the waveform, scrolls its row
   fully into view once (after a click on a row, once no second click can follow, so that a
-  double-click stays on that row). A table that gets lower keeps the selected row in view
+  double-click stays on that row; a press that becomes a drag holds nothing, so a finger
+  scrolls the table by its rows). A table that gets lower keeps the selected row in view
   if it was.
 - A drag still held when another side opens is dropped.
 - **Dialogs** (`app/dialogs.rs`, `widgets::modal`): Esc, a click outside or Cancel leaves;

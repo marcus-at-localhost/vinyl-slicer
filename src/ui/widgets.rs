@@ -1266,7 +1266,9 @@ pub fn problem_bar(ui: &mut Ui, what: &str, fix: &str, cause: &str) -> bool {
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                 dismissed = icon_button(ui, icons::CLOSE, "Dismiss", "Dismiss", None).clicked();
                 // It can hold what a decoder said, and must leave the waveform its room.
-                let fix_rows = if ui.ctx().content_rect().height() < metric::TINY_WINDOW { 1 } else { 2 };
+                // Up to 2 points over a tiny window, two lines of it would leave the wave
+                // less than 60.
+                let fix_rows = if ui.ctx().content_rect().height() < metric::TINY_WINDOW + 2.0 { 1 } else { 2 };
                 ui.with_layout(Layout::left_to_right(Align::Min), |ui| problem_lines(ui, what, fix, cause, fix_rows));
             });
         });

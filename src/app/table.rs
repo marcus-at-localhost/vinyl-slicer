@@ -116,19 +116,25 @@ impl SlicerApp {
         // What counts is where the press began: a drag of the scrollbar that drifts over
         // the rows stays a drag of the scrollbar. The frame of the release has no
         // origin any more, and a quick press and release has none at all.
-        let (now, pressed, down, wheel) = ui.input(|i| {
+        let (now, pressed, down, dragging, wheel) = ui.input(|i| {
             let in_this_frame = i.events.iter().find_map(|e| match e {
                 egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some(*pos),
                 _ => None,
             });
             let down = i.pointer.primary_down() || i.pointer.primary_released();
-            (i.time, i.pointer.press_origin().or(in_this_frame), down, i.smooth_scroll_delta() != Vec2::ZERO)
+            let dragging = i.pointer.is_decidedly_dragging();
+            (i.time, i.pointer.press_origin().or(in_this_frame), down, dragging, i.smooth_scroll_delta() != Vec2::ZERO)
         });
         if let Some(p) = pressed {
             self.table_view.on_row = self.table_view.rows.is_some_and(|r| r.contains(p));
             if !self.table_view.on_row {
                 self.table_view.held_until = 0.0;
             }
+        }
+        // A drag is no click: a finger scrolls the table by its rows, and flicks it.
+        if dragging {
+            self.table_view.on_row = false;
+            self.table_view.held_until = 0.0;
         }
         if down && self.table_view.on_row {
             self.table_view.held_until = now + delay;
