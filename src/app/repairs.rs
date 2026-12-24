@@ -491,9 +491,7 @@ impl SlicerApp {
                                 self.set_fault_edge(i, end, t);
                                 self.record(format!("Fault {:02} {} set to {}", i + 1, if end { "end" } else { "start" }, fmt_ms(t)));
                             }
-                            None => {
-                                self.report(About::Time, format!("\"{text}\" is not a time"), "Use m:ss.mmm or seconds.");
-                            }
+                            None => self.bad_time(&text),
                         }
                     }
                 }

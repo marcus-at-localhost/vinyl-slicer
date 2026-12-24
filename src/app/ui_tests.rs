@@ -257,7 +257,7 @@ fn opening_another_side_clears_only_what_it_solves() {
     open_demo_again(&mut app);
     assert!(app.problem.is_some(), "another side does not repair the browser");
 
-    app.report(About::Time, "\"soon\" is not a time", "Use m:ss.mmm or seconds.");
+    app.type_start(1, "soon");
     open_demo_again(&mut app);
     assert!(app.problem.is_none(), "the time was typed for the side before");
 
@@ -337,7 +337,8 @@ fn a_finished_export_is_a_toast_and_a_stopped_one_a_problem() {
 #[test]
 fn a_time_that_cannot_be_read_is_a_problem_until_one_can() {
     let mut app = demo_app();
-    app.report(About::Time, "\"soon\" is not a time", "Use m:ss.mmm or seconds.");
+    app.type_start(1, "soon");
+    assert_eq!(app.problem.as_ref().unwrap().what, "\"soon\" is not a time");
     app.type_start(1, "0:40");
     assert!(app.problem.is_none());
 }
@@ -1514,15 +1515,15 @@ fn only_unclear_starts_are_marked() {
     app.cuts[1].confidence = 0.4;
     let mut w = window(app, [1440.0, 900.0]);
     w.run_steps(3);
-    assert_eq!(w.query_all_by_label("Check start").count(), 1);
-    hover(&mut w, "Check start");
+    assert_eq!(w.query_all_by_label("Check start of track 3").count(), 1);
+    hover(&mut w, "Check start of track 3");
     assert!(w.query_by_label("Unclear pause, 40 % sure").is_some());
     hover(&mut w, "Start of track 3");
     assert!(w.query_by_label("Set by hand").is_none());
 
     w.state_mut().cuts[1].manual = true;
     w.run_steps(3);
-    assert!(w.query_by_label("Check start").is_none());
+    assert!(w.query_by_label("Check start of track 3").is_none());
     w.hover_at(egui::Pos2::ZERO);
     w.run_steps(8);
     hover(&mut w, "Start of track 3");
@@ -1535,7 +1536,7 @@ fn a_click_on_check_start_shows_the_transition() {
     app.cuts[1].confidence = 0.4;
     let mut w = window(app, [1440.0, 900.0]);
     w.run_steps(3);
-    w.get_by_label("Check start").click();
+    w.get_by_label("Check start of track 3").click();
     w.run_steps(3);
     let app = w.state();
     let s = app.slices()[2].0;
@@ -1559,11 +1560,12 @@ fn a_wrong_time_changes_nothing() {
     let mut w = table_with(None, [1440.0, 900.0]);
     let before = w.state().slices();
     for name in ["Start of track 2", "End of track 2"] {
-        w.state_mut().toast = None;
+        w.state_mut().problem = None;
         type_into(&mut w, name, "abc");
         assert_eq!(w.state().slices(), before);
-        assert_eq!(toast_text(w.state()), "Type a time like 3:21.85");
-        assert!(w.state().problem.is_none() && !w.state().history.can_undo());
+        let p = w.state().problem.as_ref().unwrap();
+        assert_eq!((p.what.as_str(), p.fix.as_str()), ("\"abc\" is not a time", "Type a time like 3:21.85."));
+        assert!(!w.state().history.can_undo());
     }
 }
 
@@ -1666,7 +1668,7 @@ fn nothing_in_the_table_is_cut_off_in_a_small_window() {
             assert!(field.contains_rect(text), "{name} at {size:?}: {text:?} in {field:?}");
         }
         // The mark of an unclear start is only its icon here; its name stays.
-        let mark = w.get_by_label("Check start").rect();
+        let mark = w.get_by_label("Check start of track 3").rect();
         assert!(shown.contains_rect(mark) && mark.width() <= 28.0, "{size:?}: {mark:?}");
         let title = w.get_by_label("Title of track 2").rect();
         assert!(title.right() <= w.get_by_label("Start of track 2").rect().left(), "{size:?}");
@@ -1767,4 +1769,270 @@ fn a_start_flag_dragged_past_the_pause_and_back_is_no_step() {
     release(&mut w, from);
     assert_eq!(w.state().cuts[1].gap_start, gap);
     assert!(!w.state().history.can_undo());
+}
+
+// ------------------------------------------------------------------ how early a track may start
+
+/// How a start is moved: typed into its field, or its flag dragged in the waveform.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum By {
+    Typing,
+    Dragging,
+}
+
+const BOTH: [By; 2] = [By::Typing, By::Dragging];
+
+/// Moves the start of track `i` towards `to`; a dragged flag gets there within a point.
+fn move_start(w: &mut Side, by: By, i: usize, to: f64) {
+    match by {
+        By::Typing => {
+            w.state_mut().type_start(i, &format!("{to}"));
+            w.run_steps(3);
+        }
+        By::Dragging => {
+            w.state_mut().selected = Some(i);
+            w.state_mut().view_start = 0.0;
+            w.state_mut().view_len = w.state().duration();
+            w.run_steps(3);
+            let start = w.state().slices()[i].0;
+            let from = at(w, start, true) + egui::vec2(8.0, 0.0);
+            let point = w.state().view_len / f64::from(w.get_by_label("Waveform").rect().width());
+            pull(w, from, ((to - start) / point) as f32);
+        }
+    }
+}
+
+/// That the start of track `i` is `to`, as exactly as `by` can set it.
+fn starts_at(w: &Side, by: By, i: usize, to: f64) {
+    let start = w.state().slices()[i].0;
+    let off = if by == By::Typing { 0.001 } else { 0.3 };
+    assert!((start - to).abs() < off, "{by:?}: track {} starts at {start}, not {to}", i + 1);
+}
+
+/// The demo side, waveform only, with `change` made to it as one recorded state.
+fn side_of(change: impl FnOnce(&mut SlicerApp)) -> Side {
+    let mut app = demo_app();
+    app.spectro_mix = 0.0;
+    change(&mut app);
+    app.history.reset(app.doc());
+    let mut w = window(app, [1440.0, 900.0]);
+    w.run_steps(3);
+    w
+}
+
+/// Splits track 3 in the middle: the new track 4 has no pause before it.
+fn split_third(app: &mut SlicerApp) -> f64 {
+    let (s, e) = app.slices()[2];
+    app.add_cut((s + e) / 2.0);
+    (s + e) / 2.0
+}
+
+#[test]
+fn a_hand_added_cut_moves_earlier() {
+    for by in BOTH {
+        let mut cut = 0.0;
+        let mut w = side_of(|app| cut = split_third(app));
+        move_start(&mut w, by, 3, cut - 5.0);
+        starts_at(&w, by, 3, cut - 5.0);
+        let app = w.state();
+        assert_eq!(app.slices()[2].1, app.slices()[3].0, "{by:?}: no pause before it");
+        assert_eq!(app.cuts[2].gap_start, app.cuts[2].pos);
+    }
+}
+
+#[test]
+fn a_hand_added_cut_moved_left_and_back_leaves_no_pause() {
+    for by in BOTH {
+        let mut cut = 0.0;
+        let mut w = side_of(|app| cut = split_third(app));
+        for to in [cut - 5.0, cut, cut + 5.0] {
+            move_start(&mut w, by, 3, to);
+            starts_at(&w, by, 3, to);
+            let app = w.state();
+            assert_eq!(app.slices()[2].1, app.slices()[3].0, "{by:?} to {to}");
+        }
+    }
+}
+
+#[test]
+fn a_gapless_start_moves_earlier() {
+    for by in BOTH {
+        let mut w = side_of(|app| {
+            app.settings.gapless = true;
+            app.applied.gapless = true;
+        });
+        let start = w.state().slices()[2].0;
+        move_start(&mut w, by, 2, start - 5.0);
+        starts_at(&w, by, 2, start - 5.0);
+        assert_eq!(w.state().slices()[1].1, w.state().slices()[2].0, "{by:?}");
+    }
+}
+
+#[test]
+fn a_detected_cut_moves_far_into_the_track_before() {
+    for by in BOTH {
+        let mut w = side_of(|_| {});
+        let to = w.state().slices()[1].0 + 4.0;
+        move_start(&mut w, by, 2, to);
+        starts_at(&w, by, 2, to);
+        assert_eq!(w.state().slices()[1].1, w.state().slices()[2].0, "{by:?}");
+    }
+}
+
+#[test]
+fn a_hand_set_end_before_the_cut_is_trimmed_and_comes_back() {
+    for by in BOTH {
+        let mut end = 0.0;
+        let mut w = side_of(|app| {
+            end = app.slices()[1].1 - 1.0;
+            app.set_end(1, Some(end));
+        });
+        let start = w.state().slices()[2].0;
+        move_start(&mut w, by, 2, end - 3.0);
+        starts_at(&w, by, 2, end - 3.0);
+        assert_eq!(w.state().slices()[1].1, w.state().slices()[2].0, "{by:?}: trimmed");
+        move_start(&mut w, by, 2, start);
+        assert_eq!(w.state().slices()[1].1, end, "{by:?}: back");
+    }
+}
+
+#[test]
+fn a_moved_start_never_leaves_a_track_shorter_than_a_fifth_of_a_second() {
+    for by in BOTH {
+        let mut w = side_of(|_| {});
+        let (before, own) = (w.state().slices()[1], w.state().slices()[2]);
+        move_start(&mut w, by, 2, 0.0);
+        let s = w.state().slices();
+        assert!((s[2].0 - (before.0 + 0.2)).abs() < 1e-9, "{by:?}: {s:?}");
+        assert!(s[1].1 - s[1].0 > 0.199, "{by:?}: {s:?}");
+        let far = w.state().duration();
+        move_start(&mut w, by, 2, far);
+        let s = w.state().slices();
+        assert!(s[2].1 - s[2].0 > 0.199 && s[2].0 < own.1, "{by:?}: {s:?}");
+    }
+}
+
+#[test]
+fn cut_lists_and_exports_follow_the_table() {
+    let dir = settings_folder("follow");
+    let mut app = app_with_file(&dir);
+    app.sidecar = crate::export::SidecarChoice { cue: false, llc: false, markers: true };
+    let cut = split_third(&mut app);
+    app.type_start(3, &format!("{}", cut - 5.0));
+    let to = app.slices()[0].0 + 4.0;
+    app.type_start(1, &format!("{to}"));
+    let slices = app.slices();
+    let exported: Vec<_> = app.titled_slices().iter().map(|s| (s.start, s.end)).collect();
+    assert_eq!(exported, slices);
+    app.save_cut_list();
+    let saved = crate::export::parse_rx_markers(&std::fs::read_to_string(dir.join("Side A.txt")).unwrap()).unwrap();
+    assert_eq!(saved.len(), slices.len());
+    for (a, b) in saved.iter().zip(&slices) {
+        assert!((a.0 - b.0).abs() < 0.001 && (a.1 - b.1).abs() < 0.001, "{saved:?} {slices:?}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_typed_time_that_changes_nothing_is_no_step() {
+    let mut app = demo_app();
+    let s = app.slices();
+    app.type_start(2, &format!("{}", s[2].0));
+    app.type_end(2, &format!("{}", s[2].1));
+    assert!(!app.edited && !app.history.can_undo() && app.end_overrides.is_empty());
+    // Beyond a limit that the time is at already.
+    app.type_start(2, "0");
+    let at_limit = app.slices();
+    app.undo();
+    app.type_start(2, "0");
+    app.type_start(2, "0");
+    assert_eq!(app.slices(), at_limit);
+    app.undo();
+    assert!(!app.history.can_undo(), "one step");
+}
+
+#[test]
+fn a_very_long_text_that_is_no_time_is_shortened() {
+    let mut app = demo_app();
+    app.type_start(1, &"x".repeat(300));
+    let what = &app.problem.as_ref().unwrap().what;
+    assert!(what.chars().count() <= 40 && what.contains('…'), "{what}");
+}
+
+#[test]
+fn hand_set_first_starts_and_ends_say_so() {
+    let mut w = side_of(|_| {});
+    for name in ["Start of track 1", "End of track 2"] {
+        w.hover_at(egui::Pos2::ZERO);
+        w.run_steps(8);
+        hover(&mut w, name);
+        assert!(w.query_by_label("Set by hand").is_none(), "{name}");
+    }
+    let s = w.state().slices();
+    w.state_mut().type_start(0, &format!("{}", s[0].0 + 1.0));
+    w.state_mut().type_end(1, &format!("{}", s[1].1 - 1.0));
+    w.run_steps(3);
+    for name in ["Start of track 1", "End of track 2"] {
+        w.hover_at(egui::Pos2::ZERO);
+        w.run_steps(8);
+        hover(&mut w, name);
+        assert!(w.query_by_label("Set by hand").is_some(), "{name}");
+    }
+    w.state_mut().undo();
+    w.state_mut().undo();
+    w.run_steps(3);
+    w.hover_at(egui::Pos2::ZERO);
+    w.run_steps(8);
+    hover(&mut w, "Start of track 1");
+    assert!(w.query_by_label("Set by hand").is_none(), "undone");
+}
+
+#[test]
+fn the_words_of_a_mark_show_from_a_waveform_area_of_800() {
+    // Width of the mark with a waveform area just below and just above 800 points.
+    let mark = |width: f32| {
+        let mut app = demo_app();
+        app.spectro_mix = 0.0;
+        app.cuts[1].confidence = 0.4;
+        let mut w = window(app, [width, 900.0]);
+        w.run_steps(3);
+        let area = w.get_by_label("Waveform").rect().width() + 24.0;
+        (area, w.get_by_label("Check start of track 3").rect().width())
+    };
+    let (area, narrow) = mark(1142.0);
+    assert!(area < 800.0 && narrow <= 28.0, "{area} {narrow}");
+    let (area, wide) = mark(1146.0);
+    assert!((800.0..804.0).contains(&area) && wide > 80.0, "{area} {wide}");
+}
+
+#[test]
+fn a_narrow_table_shows_hours_whole_and_leaves_the_title_room() {
+    for (size, end) in [([640.0, 400.0], None), ([640.0, 400.0], Some(5025.67)), ([960.0, 600.0], Some(5025.67))] {
+        let mut app = demo_app();
+        app.spectro_mix = 0.0;
+        app.side_end = end.unwrap_or(app.side_end);
+        let n = app.cuts.len() + 1;
+        let last = app.slices()[n - 1];
+        app.selected = Some(n - 1);
+        app.scroll_table_to = Some(n - 1);
+        let mut w = window(app, size);
+        w.run_steps(20);
+        let below = w.get_by_label("Play track").rect().bottom();
+        let texts: Vec<_> = shapes(&w)
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Text(t) if t.pos.y > below => Some((t.galley.text().to_owned(), t.galley.elided, t.galley.rect.translate(t.pos.to_vec2()))),
+                _ => None,
+            })
+            .collect();
+        let field = w.get_by_label(&format!("End of track {n}")).rect();
+        let time = super::fmt_time(last.1);
+        let shown = texts.iter().find(|(t, _, r)| *t == time && field.expand(1.0).contains(r.center()));
+        let (_, elided, text) = shown.unwrap_or_else(|| panic!("{time} in {texts:?}"));
+        assert!(!elided && field.contains_rect(*text), "{time} at {size:?}: {text:?} in {field:?}");
+        if end.is_none() {
+            let title = w.get_by_label(&format!("Title of track {n}")).rect();
+            assert!(title.width() >= 54.0, "{title:?}");
+        }
+    }
 }

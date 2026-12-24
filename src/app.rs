@@ -29,8 +29,10 @@ use crate::prefs;
 use frame::About;
 
 const PEAK_BLOCK: usize = 256;
-/// Said when a time typed into the table cannot be read.
-const NOT_A_TIME: &str = "Type a time like 3:21.85";
+/// What to do about a typed time that cannot be read.
+const TIME_FIX: &str = "Type a time like 3:21.85.";
+/// How short moving a start or an end can make a track.
+const MIN_TRACK_S: f64 = 0.2;
 
 pub struct Peaks {
     data: Vec<[f32; 2]>,
@@ -238,6 +240,7 @@ struct Doc {
     end_overrides: BTreeMap<usize, f64>,
     side_start: f64,
     side_end: f64,
+    detected_start: f64,
     titles: Vec<String>,
     album: String,
     edited: bool,
@@ -310,6 +313,8 @@ pub struct SlicerApp {
     threshold_db: f32,
     side_start: f64,
     side_end: f64,
+    /// Where the detection put the start of the first track; elsewhere it was set by hand.
+    detected_start: f64,
     cuts: Vec<Cut>,
     /// Hand-moved start markers per track (track index -> time).
     start_overrides: std::collections::BTreeMap<usize, f64>,
@@ -474,6 +479,7 @@ impl SlicerApp {
             threshold_db: -60.0,
             side_start: 0.0,
             side_end: 0.0,
+            detected_start: 0.0,
             cuts: Vec::new(),
             start_overrides: Default::default(),
             end_overrides: Default::default(),
@@ -853,6 +859,7 @@ impl SlicerApp {
         let (start, end, cuts) = detect::place(&d, a.duration(), &self.settings);
         self.threshold_db = d.threshold_db;
         self.side_start = start;
+        self.detected_start = start;
         self.side_end = end;
         self.cuts = cuts
             .iter()
@@ -988,12 +995,23 @@ impl SlicerApp {
         if i == 0 {
             self.side_start = t;
         } else if let Some(c) = self.cuts.get_mut(i - 1) {
-            // The pause as recorded: a drag that went past it and came back leaves it there.
-            let recorded = self.history.current().filter(|d| d.cuts.len() == n).map(|d| d.cuts[i - 1].gap_start);
+            // The cut as recorded, not as a drag under way has left it.
+            let recorded = self.history.current().filter(|d| d.cuts.len() == n).map(|d| &d.cuts[i - 1]);
+            let (pos, gap_start) = recorded.map_or((c.pos, c.gap_start), |r| (r.pos, r.gap_start));
             c.manual |= c.pos != t;
             c.pos = t;
-            c.gap_start = recorded.unwrap_or(c.gap_start).min(t);
+            // Without a pause it stays without one; a pause begins where it was found,
+            // never after the cut.
+            c.gap_start = if gap_start >= pos { t } else { gap_start.min(t) };
         }
+    }
+
+    /// `t` as far as the start of track `i` can go there: the track before and the track
+    /// itself keep `MIN_TRACK_S`. The end of the one before follows (see `slices`).
+    fn limit_start(slices: &[(f64, f64)], i: usize, t: f64) -> f64 {
+        let min = i.checked_sub(1).and_then(|p| slices.get(p)).map_or(0.0, |r| r.0 + MIN_TRACK_S);
+        let max = slices.get(i).map_or(f64::MAX, |r| r.1 - MIN_TRACK_S);
+        t.max(min).min(max).max(0.0)
     }
 
     /// Stores a hand-moved end marker; `None` clears the override.
@@ -1014,6 +1032,7 @@ impl SlicerApp {
             end_overrides: self.end_overrides.clone(),
             side_start: self.side_start,
             side_end: self.side_end,
+            detected_start: self.detected_start,
             titles: self.titles.clone(),
             album: self.album.clone(),
             edited: self.edited,
@@ -1031,6 +1050,7 @@ impl SlicerApp {
         self.end_overrides = d.end_overrides.clone();
         self.side_start = d.side_start;
         self.side_end = d.side_end;
+        self.detected_start = d.detected_start;
         self.titles = d.titles.clone();
         self.album = d.album.clone();
         self.edited = d.edited;
@@ -1384,18 +1404,32 @@ impl SlicerApp {
         self.solved(About::Time);
     }
 
+    /// A typed text that is no time: a problem until a time can be read.
+    fn bad_time(&mut self, text: &str) {
+        const SHOWN: usize = 20;
+        let mut shown: String = text.chars().take(SHOWN).collect();
+        if shown.len() < text.len() {
+            shown.push('…');
+        }
+        self.report(About::Time, format!("\"{shown}\" is not a time"), TIME_FIX);
+    }
+
     /// Applies a start time typed into the table.
     fn type_start(&mut self, i: usize, text: &str) {
         let Some(t) = parse_time_input(text) else {
-            self.toast(NOT_A_TIME);
+            self.bad_time(text);
             return;
         };
         self.solved_time();
         let slices = self.slices();
-        if let Some(r) = slices.get(i) {
-            let prev_end = if i == 0 { 0.0 } else { slices.get(i - 1).map(|x| x.1).unwrap_or(0.0) };
-            let t = t.max(prev_end).min(r.1 - 0.2).max(0.0);
+        if let Some(&was) = slices.get(i) {
+            let t = Self::limit_start(&slices, i, t);
+            let before = self.doc();
             self.set_start(i, Some(t));
+            if self.slices()[i] == was {
+                self.restore(&before);
+                return;
+            }
             self.edited = true;
             self.record(format!("Start of track {:02} set to {}", i + 1, fmt_time(t)));
         }
@@ -1404,15 +1438,20 @@ impl SlicerApp {
     /// Applies an end time typed into the table.
     fn type_end(&mut self, i: usize, text: &str) {
         let Some(t) = parse_time_input(text) else {
-            self.toast(NOT_A_TIME);
+            self.bad_time(text);
             return;
         };
         self.solved_time();
         let slices = self.slices();
-        if let Some(r) = slices.get(i) {
+        if let Some(&was) = slices.get(i) {
             let next_start = slices.get(i + 1).map(|x| x.0).unwrap_or(self.duration());
-            let t = t.min(next_start).max(r.0 + 0.2);
+            let t = t.min(next_start).max(was.0 + MIN_TRACK_S);
+            let before = self.doc();
             self.set_end(i, Some(t));
+            if self.slices()[i] == was {
+                self.restore(&before);
+                return;
+            }
             self.edited = true;
             self.record(format!("End of track {:02} set to {}", i + 1, fmt_time(t)));
         }
@@ -1563,7 +1602,7 @@ impl SlicerApp {
             if self.audio.is_some() {
                 let low = ctx.content_rect().height() < metric::LOW_WINDOW;
                 // The table keeps its own room on the right, for its scrollbar.
-                let margin = egui::Margin { left: space::M as i8, right: 0, top: space::S as i8, bottom: 0 };
+                let margin = egui::Margin { left: table::MARGIN_LEFT as i8, right: 0, top: space::S as i8, bottom: 0 };
                 egui::Panel::bottom("tracks")
                     .resizable(false)
                     .exact_size(if low { metric::TABLE_H_LOW } else { metric::TABLE_H })

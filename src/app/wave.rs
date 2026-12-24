@@ -252,11 +252,9 @@ impl SlicerApp {
                     }
                     Drag::NewFault { anchor, .. } => self.drag = Some(Drag::NewFault { anchor, to: t }),
                     Drag::Handle(Handle::Start(i)) => {
-                        // A start marker may not cross the previous end or its own end.
+                        // A start may go into the track before, whose end gives way.
                         let slices = self.slices();
-                        let my_end = slices.get(i).map(|r| r.1).unwrap_or(self.side_end);
-                        let prev_end = if i == 0 { 0.0 } else { slices.get(i - 1).map(|r| r.1).unwrap_or(0.0) };
-                        let t = moved.max(prev_end).min(my_end - 0.2).max(0.0);
+                        let t = Self::limit_start(&slices, i, moved);
                         // Only a real move counts as an edit; the step is recorded when
                         // the drag ends (one Undo per drag).
                         if slices.get(i).map(|r| r.0) != Some(t) {

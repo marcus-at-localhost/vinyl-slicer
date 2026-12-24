@@ -37,7 +37,7 @@ not for developers.
   in every row and a second track section in the Split panel. Only an unclear
   start is marked, with "Check start". "Names from file" is in the Titles panel;
   the list of shortcuts is in the README.
-- A time typed wrongly shows a short message and changes nothing.
+- A time typed wrongly changes nothing and says what to type.
 - A start that you move or type now counts as set by hand.
 - Dragging a flag, line or fault bracket moves it as far as the mouse moves,
   without jumping to the pointer first.
@@ -53,6 +53,10 @@ not for developers.
 
 ### Fixed
 
+- A cut can be moved earlier into the track before, by dragging or typing, also a
+  hand-added one and with Gapless pauses. Before, it could only be moved later
+  there.
+- A typed time that changes nothing is no step to undo.
 - A start flag dragged far to the left and back leaves the pause as it was and
   no step to undo.
 

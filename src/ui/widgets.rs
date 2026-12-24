@@ -1026,6 +1026,11 @@ fn committed(ui: &mut Ui, id: Id, current: &str, add: impl FnOnce(&mut Ui, &mut 
 /// text, so that the texts of a column stand under each other.
 pub const CELL_PAD: f32 = 3.0;
 
+/// How wide `text` is in a cell.
+pub fn text_width(ui: &Ui, text: &str) -> f32 {
+    ui.painter().layout_no_wrap(text.to_owned(), theme::body(), Color32::PLACEHOLDER).size().x
+}
+
 /// The title bar of a table: its name and, beside it, the icon buttons that act on the
 /// selected row, at the size of panel icons.
 pub fn toolbar(ui: &mut Ui, title: &str, icons: impl FnOnce(&mut Ui)) {
@@ -1138,9 +1143,10 @@ pub fn cell_time(ui: &mut Ui, cell: Rect, id: Id, name: &str, current: &str, fra
     (tooltip(r, tip, None), out)
 }
 
-/// The mark of a row whose start the person should check: a warning and `name`, only
-/// the warning where there is no room for both.
-pub fn check_mark(ui: &mut Ui, cell: Rect, name: &str, tip: &str, icon_only: bool) -> Response {
+/// The mark of a row whose start the person should check: a warning and `text`, only
+/// the warning where there is no room for both. `name` tells it from the marks of other
+/// rows and starts with `text`.
+pub fn check_mark(ui: &mut Ui, cell: Rect, text: &str, name: &str, tip: &str, icon_only: bool) -> Response {
     let r = ui.interact(cell, ui.scope_id().with(("check", name)), Sense::click());
     describe(&r, egui::Role::Button, name, None);
     let (hovered, focused) = look(&r);
@@ -1152,12 +1158,12 @@ pub fn check_mark(ui: &mut Ui, cell: Rect, name: &str, tip: &str, icon_only: boo
     let x = if icon_only { cell.center().x - metric::ICON / 2.0 } else { cell.left() + CELL_PAD };
     p.text(egui::pos2(x, y), egui::Align2::LEFT_CENTER, icons::WARNING, theme::icon(metric::ICON), color::WARN);
     if !icon_only {
-        p.text(egui::pos2(x + metric::ICON + space::XS, y), egui::Align2::LEFT_CENTER, name, theme::body(), color::WARN);
+        p.text(egui::pos2(x + metric::ICON + space::XS, y), egui::Align2::LEFT_CENTER, text, theme::body(), color::WARN);
     }
     if focused {
         ring(ui, cell);
     }
-    let tip = if icon_only { format!("{name}\n{tip}") } else { tip.to_owned() };
+    let tip = if icon_only { format!("{text}\n{tip}") } else { tip.to_owned() };
     tooltip(r, &tip, None)
 }
 

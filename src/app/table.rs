@@ -9,6 +9,9 @@ use crate::ui::icons;
 use crate::ui::theme::space;
 use crate::ui::widgets as w;
 
+/// The room left of the table inside the waveform area; on the right the table keeps
+/// its own, for the scrollbar.
+pub(super) const MARGIN_LEFT: f32 = space::M;
 /// A waveform area narrower than this has narrow columns.
 const NARROW_AREA: f32 = 800.0;
 
@@ -36,8 +39,10 @@ struct Columns {
 }
 
 impl Columns {
-    fn new(width: f32, narrow: bool) -> Self {
-        let (num, time, length, check, gap) = if narrow { (22.0, 62.0, 52.0, 24.0, 2.0) } else { (32.0, 84.0, 72.0, 108.0, space::S) };
+    /// `fitted` are the widths of the time and length columns in a narrow table: no
+    /// wider than their texts, so that the title gets the rest.
+    fn new(width: f32, narrow: bool, fitted: (f32, f32)) -> Self {
+        let (num, (time, length), check, gap) = if narrow { (22.0, fitted, 24.0, 2.0) } else { (32.0, (84.0, 72.0), 108.0, space::S) };
         let title = (width - num - 2.0 * time - length - check - 5.0 * gap).max(0.0);
         let mut x = 0.0;
         let mut take = |w: f32| {
@@ -54,8 +59,12 @@ impl SlicerApp {
         // The bar of the floating scrollbar, so that it never lies over a column.
         let gutter = space::S;
         let width = ui.available_width() - gutter;
-        let cols = Columns::new(width, ui.available_width() + space::S < NARROW_AREA);
+        let narrow = ui.available_width() + MARGIN_LEFT < NARROW_AREA;
         let slices = self.slices();
+        let widest = |times: &mut dyn Iterator<Item = f64>| times.map(|t| w::text_width(ui, &fmt_time(t))).fold(0.0, f32::max).ceil();
+        let time = widest(&mut slices.iter().flat_map(|r| [r.0, r.1])) + 2.0 * w::CELL_PAD + 1.0;
+        let length = widest(&mut slices.iter().map(|r| r.1 - r.0)) + w::CELL_PAD;
+        let cols = Columns::new(width, narrow, (time, length));
 
         let action = self.track_actions(ui, &slices);
         w::table_head(ui, width, &[
@@ -109,10 +118,15 @@ impl SlicerApp {
                     title_edited = Some(i);
                 }
 
-                let by_hand = i > 0 && self.cuts.get(i - 1).is_some_and(|c| c.manual);
+                let start_by_hand = match i.checked_sub(1) {
+                    None => self.side_start != self.detected_start,
+                    Some(cut) => self.cuts.get(cut).is_some_and(|c| c.manual),
+                };
+                let end_by_hand = self.end_overrides.contains_key(&i);
                 for (col, t, what, typed) in [(cols.start, s, "Start", &mut typed_start), (cols.end, e, "End", &mut typed_end)] {
                     let tip = match what {
-                        "Start" if by_hand => "Set by hand",
+                        "Start" if start_by_hand => "Set by hand",
+                        "End" if end_by_hand => "Set by hand",
                         "Start" => "Start, as m:ss.cc or seconds",
                         _ => "End, as m:ss.cc or seconds",
                     };
@@ -129,7 +143,8 @@ impl SlicerApp {
 
                 if let Some(sure) = self.unsure_start(i) {
                     let tip = format!("Unclear pause, {:.0} % sure", sure * 100.0);
-                    if w::check_mark(&mut ui, cell(cols.check), "Check start", &tip, cols.icon_only).clicked() {
+                    let name = format!("Check start of track {n}");
+                    if w::check_mark(&mut ui, cell(cols.check), "Check start", &name, &tip, cols.icon_only).clicked() {
                         check = Some((i, s));
                     }
                 }
