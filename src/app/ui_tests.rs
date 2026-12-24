@@ -8055,3 +8055,29 @@ fn without_a_cut_list_chosen_nothing_is_called_saved() {
     assert_eq!(save_look(&mut w), ("No cut list chosen".into(), false));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn titles_written_by_hand_are_no_saved_cuts() {
+    for names in ["01. One\n02. Two\n03. Three\n04. Four\n05. Five\n", "One\nTwo\n", "One\nTwo\nThree\nFour\nFive\n"] {
+        let dir = settings_folder("by-hand");
+        std::fs::write(dir.join("Side A-tracks.txt"), names).unwrap();
+        let mut w = drawn(saving_app(&dir), [1440.0, 900.0]);
+        assert_eq!(save_look(&mut w), ("Not saved yet".into(), true), "{names:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn the_save_state_stays_off_the_view_controls_in_the_smallest_window() {
+    use super::save::OnDisk;
+    let dir = settings_folder("narrow-state");
+    for (on_disk, cue, text) in [(OnDisk::Differs, true, "Files differ"), (OnDisk::Missing, false, "No cut list"), (OnDisk::Missing, true, "Not saved yet")] {
+        let mut app = saving_app(&dir);
+        app.on_disk = on_disk;
+        app.sidecar = crate::export::SidecarChoice { cue, llc: false, markers: false };
+        let w = drawn(app, [640.0, 400.0]);
+        let (state, wave) = (w.get_by_label(text).rect(), button(&w, "Wave").rect());
+        assert!(state.right() <= wave.left() + 12.0, "{text}: {state:?} {wave:?}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

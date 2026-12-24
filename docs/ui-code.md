@@ -267,7 +267,7 @@ also removes temporary files of killed runs from the target folder: exact names 
 
 ## Saving and leaving a side
 
-`app/save.rs`. The button is blue while `unsaved` is not empty or files are missing (`OnDisk::Missing`). `compare_files` sets `on_disk` when a side opens and when the file types change; it compares the files with `saved`, never with later edits. **Save** writes the chosen cut lists, the titles file (always) and the
+`app/save.rs`. The button is blue while `unsaved` is not empty or `on_disk` is `Missing`: no chosen cut list is there, or a file is not and the others hold the same. As soon as one file differs it stays gray, also when another type was just chosen. `compare_files` sets `on_disk` when a side opens and when the file types change; it compares the files with `saved`, never with later edits. **Save** writes the chosen cut lists, the titles file (always) and the
 fault list (when chosen, and there are marks or the list held some). The arrow opens the
 menu `CUE sheet`, `RX marker list`, `LosslessCut project`, `Fault list`; the choice lasts
 while the program runs. With nothing chosen Save is off. Each file is written to a

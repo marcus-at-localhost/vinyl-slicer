@@ -561,12 +561,20 @@ impl SlicerApp {
             });
         }
         let mut state = self.save_state();
-        // Where the list of what is unsaved would run into the view controls, it moves
-        // to the tooltip.
+        // Where the text would run into the view controls it is short, with the whole as
+        // tooltip.
         let mut listed = String::new();
         let free = room.width() - format_w - BESIDE_METER - 48.0;
-        if state.starts_with("Unsaved") && w::footer_width(&left, &state) > free {
-            listed = std::mem::replace(&mut state, "Unsaved".into());
+        if w::footer_width(&left, &state) > free {
+            let short = match state.as_str() {
+                s if s.starts_with("Unsaved") => Some("Unsaved"),
+                "Saved files differ" => Some("Files differ"),
+                "No cut list chosen" => Some("No cut list"),
+                _ => None,
+            };
+            if let Some(short) = short {
+                listed = std::mem::replace(&mut state, short.into());
+            }
         }
         let state_w = w::footer_width(&left, &state).max(80.0);
         let width = (room.width() - format_w - BESIDE_METER - state_w).clamp(48.0, 192.0);

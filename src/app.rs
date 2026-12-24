@@ -491,7 +491,7 @@ pub struct SlicerApp {
     pending: Option<Pending>,
     /// What the files of the side hold.
     saved: Saved,
-    /// Something was written since the side was opened.
+    /// How the files beside the side compare with `saved`.
     on_disk: save::OnDisk,
     /// The file opened last, also when that failed.
     opening: Option<PathBuf>,

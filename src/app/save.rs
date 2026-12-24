@@ -33,7 +33,7 @@ pub(super) struct Saved {
 /// How the files beside the side compare with `Saved`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) enum OnDisk {
-    /// Not all are there; those that are hold the same.
+    /// No cut list is there, or some file is not and those that are hold the same.
     #[default]
     Missing,
     Same,
@@ -350,8 +350,13 @@ impl SlicerApp {
     /// Undo leads back to that.
     pub(super) fn compare_files(&self) -> OnDisk {
         let Some(side) = self.side_path() else { return OnDisk::Missing };
+        let files = self.files_to_save(&side, &self.saved);
+        // Titles written by hand before the first Save are no saved cuts.
+        if !files.iter().any(|f| matches!(f.what, What::Cue | What::Llc | What::Markers) && f.path.exists()) {
+            return OnDisk::Missing;
+        }
         let mut all = OnDisk::Same;
-        for f in self.files_to_save(&side, &self.saved) {
+        for f in files {
             match std::fs::read(&f.path) {
                 Ok(now) if now == f.text.as_bytes() => {}
                 Ok(_) => return OnDisk::Differs,

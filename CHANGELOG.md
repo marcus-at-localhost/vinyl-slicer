@@ -18,6 +18,8 @@ person using the program, not for developers.
   waveform, Left and Right move the playhead by 1 s, with Shift by 0.1 s.
 - One **Save cut list** for cut lists, track names and the fault list. The arrow
   beside it picks the file types. It is blue while something is not saved.
+  **Saved files differ** in the bottom line warns that the files of a side hold other
+  cuts than you see: cuts set by hand are not read back.
 - A question before unsaved changes are lost, when you open another side, drop a
   file or close the window. The bottom line says what is unsaved.
 - The Wave to Spectrum setting is remembered for the next start.
