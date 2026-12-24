@@ -1,8 +1,9 @@
 # Vinyl Slicer: the code behind the window
 
-How the window is built, how mouse and edits behave, and how to take check pictures of
-it. What the window shows and why is in [DESIGN.md](DESIGN.md), which wins where the two
-differ. The person's view of it is the [README](../README.md).
+This file tells you how the code builds the window, how the mouse and edits work, and how
+to make check pictures. [DESIGN.md](DESIGN.md) tells you what the window shows and why. If
+the two files differ, obey DESIGN.md. The [README](../README.md) is for the user of the
+program.
 
 Contents: [Code structure](#code-structure), [Shared controls](#shared-controls-srcuiwidgetsrs),
 [Drawing](#drawing), [Icons and fonts](#icons-and-fonts), [Mouse, keys and edits](#mouse-keys-and-edits),
@@ -11,362 +12,497 @@ Contents: [Code structure](#code-structure), [Shared controls](#shared-controls-
 
 ## Code structure
 
-- `src/ui/theme.rs` (semantic colours, type scale, spacing, metrics, fonts, the egui
-  style), `src/ui/icons.rs` (icon code points), `src/ui/widgets.rs` (shared controls)
-  are presentation only.
-- `src/app.rs` holds the state and operations (loading, detection, boundaries, Discogs,
-  export) and puts the frame together. `src/app/frame.rs` draws the top bar, strip,
-  panel, footer, empty start, dialogs, toast and problem bar; `src/app/split.rs` the
-  Split panel; `src/app/save.rs` Save, the unsaved state and leaving a side,
-  `src/app/dialogs.rs` the dialogs; `src/app/table.rs` the track table;
-  `src/app/wave.rs` the waveform workspace; `src/app/updates.rs` the update check, its part of Settings and links;
-  `src/app/repairs.rs` the Repair panel, listening and the fault list file.
-- `src/faults.rs` holds the fault regions, the skip search, the list format and the
-  rendering with parts left out (shared by export and tests); `src/player.rs` jumps over
-  the same removals with the same crossfade and can loop a range.
-- `src/update.rs` asks GitHub for the releases (ETag cache, settings, version
-  comparison) and knows nothing about the window.
-- `src/app/titles.rs` the Titles panel, `src/app/info.rs` File info, `src/app/ui_tests.rs` the
-  tests that work the window as a person does.
+These files are presentation only:
+
+- `src/ui/theme.rs`: semantic colors, type scale, spacing, metrics, fonts, the egui style
+- `src/ui/icons.rs`: icon code points
+- `src/ui/widgets.rs`: shared controls
+
+`src/app.rs` holds the state and the operations (loading, detection, boundaries, Discogs,
+export). It also puts the frame together. The other parts of the window are in `src/app/`:
+
+- `frame.rs`: top bar, strip, panel, footer, empty start, dialogs, toast and problem bar
+- `split.rs`: the Split panel
+- `save.rs`: Save, the unsaved state and leaving a side
+- `dialogs.rs`: the dialogs
+- `table.rs`: the track table
+- `wave.rs`: the waveform workspace
+- `updates.rs`: the update check, its part of Settings, and links
+- `repairs.rs`: the Repair panel, listening and the fault list file
+- `titles.rs`: the Titles panel
+- `info.rs`: File info
+- `ui_tests.rs`: the tests that use the window as a person does
+
+Other modules:
+
+- `src/faults.rs` holds the fault regions, the skip search and the list format. It also
+  renders the audio with parts left out. Export and tests share this code.
+- `src/player.rs` jumps over the same removals with the same crossfade. It can loop a range.
+- `src/update.rs` asks GitHub for the releases (ETag cache, settings, version comparison).
+  It does not use the window.
 - `src/prefs.rs` knows the settings folder and remembers the view in `window.txt`.
-- `src/history.rs` keeps the states of the cut list for Undo / Redo; it is generic
-  and tested on its own, `SlicerApp` saves a `Doc` (cut list, titles, detection
-  settings) in it and records a step after every edit.
-- Decoding, detection, playback, tagging and export stay in their own modules and are
-  not changed by presentation work.
+- `src/history.rs` keeps the states of the cut list for Undo and Redo. It is generic and has
+  its own tests. `SlicerApp` saves a `Doc` (cut list, titles, detection settings) in it and
+  records a step after each edit.
+- Decoding, detection, playback, tagging and export stay in their own modules. Presentation
+  work does not change them.
 
 ## Shared controls (`src/ui/widgets.rs`)
 
 - Actions: `button` / `button_wide` (primary, secondary or quiet), `icon_button`,
   `icon_toggle`, `dot_button`, `strip_button`, `save_button`, `tile`, `segmented` (one
-  choice out of a few).
+  choice from a small number).
 - Values: `slider` (`SliderSpec`), `checkbox`, `field_row`, `value_row`, `progress`,
   `problem`.
 - Frame: `side_name`, `time_display`, `footer_text`, `footer_value`, `meter`,
   `clip_light`, `mix_slider`, `modal`.
 - Structure: `panel_header`, `section`, `fold`.
-- Table (the fault list uses `table_row` and `cell_text` too): `toolbar`, `table_head`, `table_row`, `cell_text`, `cell_field`, `cell_time`,
-  `check_mark`. A cell field is as high as its cell and has the same inner room with and
-  without its frame, so that nothing moves when it is hovered or edited.
+- Table: `toolbar`, `table_head`, `table_row`, `cell_text`, `cell_field`, `cell_time`,
+  `check_mark`. The fault list also uses `table_row` and `cell_text`. A cell field is as high
+  as its cell. Its inner space is the same with and without its frame. Thus nothing moves
+  when the user hovers over it or edits it.
 - Messages: `note` (wrapped), `problem`, `problem_bar`, `toast`.
-- Fields: `committed_field` applies its text only on Enter or when the field is left;
-  Escape cancels. `cell_time` does the same in the table.
+- Fields: `committed_field` applies its text only when the user presses Enter or leaves the
+  field. Escape cancels. `cell_time` does the same in the table.
 
 ## Drawing
 
-- Colors, type scale and metrics are listed in [DESIGN.md](DESIGN.md), section 4, and
-  live in `src/ui/theme.rs`. A new raw color, font size or one-off button style belongs
-  there, with a reason.
-- The picture (`src/app/wave.rs`): every line over it has a `CANVAS` outline
-  (`outlined_line`, `outlined_path`), every text a `CANVAS` backing (`Tag`, painted
-  last). The part outside all tracks is dimmed; the selected track is tinted and
-  framed (`selection_frame`), the others stay as they are. The level curve (solid),
-  threshold (dashed) and groove noise (dotted) show only while Split is open and its
-  checkbox is on (`SlicerApp::show_level`).
-- The spectrum picture is made by `spectro_image` and kept with the egui context
-  (`SpectroPicture`): it is made again only for another side, view or size. The opacity is
-  a tint of the kept picture. Anything new the picture depends on belongs into that check.
-  `time_per_frame` in `ui_tests.rs` measures a frame of a 25 minute side (ignored; run it
-  in a release build).
-- Status colours always come with a symbol or a text, never alone.
-- A fault (skip) is a second kind of region, never a cut: a `[` bracket at its start
-  and a `]` bracket at its end over the whole lane height, in `TEXT`. A part left out is
-  also hatched, so the state is shown by pattern, not by color alone; the selected
-  fault is tinted and framed like a track. Its number sits at the bottom of the region;
-  the selected fault and a hovered or dragged bracket show their time to the millisecond
-  (the end one row lower than the start). The overview shows faults as marks along its bottom.
-- A track start is a pennant pointing right, a track end a pennant pointing left, each
-  with the track number: they differ by direction. The selected track's flags (when
-  the track is wide enough for both) and the hovered flag also show their time, but not
-  one that would be cut off at the edge. On a narrow track the end flag loses its
-  number first, then the start flag; the selected track keeps them. A start moved by
-  dragging or typing counts as set by hand (`Cut::manual`), and its tooltip says so.
-- Times and numbers use the faces of the text, whose digits are tabular. Text is never
-  shrunk to make it fit; a narrow column drops secondary detail.
+- [DESIGN.md](DESIGN.md), section 4, lists the colors, the type scale and the metrics. They
+  are in `src/ui/theme.rs`. Put a new raw color, font size or special button style there, and
+  give the reason.
+- In the picture (`src/app/wave.rs`), each line has a `CANVAS` outline (`outlined_line`,
+  `outlined_path`). Each text has a `CANVAS` backing (`Tag`, painted last).
+- The part outside all tracks is dimmed. The selected track has a tint and a frame
+  (`selection_frame`). The other tracks do not change.
+- The level curve (solid), the threshold (dashed) and the groove noise (dotted) show only
+  while Split is open and its checkbox is on (`SlicerApp::show_level`).
+- `spectro_image` makes the spectrum picture. The egui context keeps it (`SpectroPicture`).
+  The code makes it again only for a different side, view or size. The opacity is a tint of
+  the kept picture. If the picture depends on a new value, add that value to this check.
+- `time_per_frame` in `ui_tests.rs` measures a frame of a 25 minute side. The test is
+  ignored by default. Run it in a release build.
+- A status color always has a symbol or a text with it.
+- A fault (skip) is a second type of region, never a cut:
+  - It has a `[` bracket at its start and a `]` bracket at its end, in `TEXT`, over the full
+    lane height.
+  - A part that is left out also has hatching. Thus a pattern shows the state, not only a
+    color.
+  - The selected fault has a tint and a frame, as a track has.
+  - Its number is at the bottom of the region.
+  - The selected fault, and a hovered or dragged bracket, show their time in milliseconds.
+    The time of the end is one row lower than the time of the start.
+  - The overview shows faults as marks along its bottom.
+- A track start is a pennant that points right. A track end is a pennant that points left.
+  Each has the track number, and the direction shows the difference.
+- The hovered flag shows its time. The flags of the selected track also show their time, if
+  the track is wide enough for both. A flag does not show a time that the edge would cut off.
+- On a narrow track, the end flag loses its number first, then the start flag. The selected
+  track keeps its numbers.
+- A start that the user drags or types counts as set by hand (`Cut::manual`). Its tooltip
+  says so.
+- Times and numbers use the same fonts as the text. The digits of these fonts are tabular. Do
+  not make text smaller to make it fit. A narrow column leaves out secondary detail.
 
 ## Icons and fonts
 
-- One bundled family: Phosphor Regular (`@phosphor-icons/web` 2.1.2, MIT license, see
-  `assets/PHOSPHOR-LICENSE.txt`). A subset with the used icons is
-  `assets/phosphor-subset.ttf`; `theme::apply` installs it as a fallback face, so an icon
-  is plain text in the same string as its label, and as a family of its own for icons
-  drawn alone (`theme::icon(size)`).
-- `src/ui/icons.rs` lists the code points. To add an icon: take its code point from the
-  package's `style.css`, add a constant and rebuild the subset with
-  `assets/subset-fonts.py`, which also builds the two Inter faces.
-- Important actions show the icon plus a visible label (`icons::label`). Icon-only
-  controls have a tooltip and an accessible name (`widgets::icon_button`). No emoji,
-  platform-dependent Unicode glyphs or network downloads.
+- There is one bundled icon family: Phosphor Regular (`@phosphor-icons/web` 2.1.2, MIT
+  license, see `assets/PHOSPHOR-LICENSE.txt`). `assets/phosphor-subset.ttf` is a subset with
+  the icons that the program uses.
+- `theme::apply` installs the subset as a fallback font. Thus an icon is plain text in the
+  same string as its label. It also installs the subset as a separate family for icons without
+  a label (`theme::icon(size)`).
+- `src/ui/icons.rs` lists the code points. To add an icon:
+  1. Get its code point from `style.css` in the package.
+  2. Add a constant.
+  3. Build the subset again with `assets/subset-fonts.py`. This script also builds the two
+     Inter fonts.
+- Important actions show the icon and a visible label (`icons::label`). Controls with only an
+  icon have a tooltip and an accessible name (`widgets::icon_button`).
+- Do not use emoji, Unicode glyphs that depend on the platform, or network downloads.
 
 ## Mouse, keys and edits
 
-- The README lists the shortcuts and the tooltip of a button names its own: Space, Home,
-  M, Delete, Up / Down, Esc, Ctrl+Z (undo) and Ctrl+Y / Ctrl+Shift+Z (redo). With a
-  fault selected, Delete removes that fault's mark. `SlicerApp::keys` (`app.rs`) takes
-  them before anything is drawn:
-  - **Space** has one rule: it plays or pauses once, whatever has the focus (button,
-    checkbox, tile, segment, slider, closed drop-down), in a menu and in a dialog too.
-    Only a text field or a slider's value field being typed in gets it as text. What
-    has the focus is pressed with **Enter**, checkboxes in dialogs included.
-  - While a field is typed in, every key is the field's (Ctrl+Z undoes the text). With
-    a menu, a drop-down or a dialog, only Space and Esc are shortcuts. Up / Down move
-    between tracks only while no control has the focus.
-  - Held down, only the arrows and Ctrl+Z / Ctrl+Y go on; Space, Enter, Home, M,
-    Delete and Esc act once.
-  - A shortcut takes exactly its modifiers: with an extra Alt, Ctrl or Shift it is
-    another key. While something is dragged, Ctrl+Z, Ctrl+Y, Delete and M do nothing.
-    A running drag is the exception for Esc: it is canceled with any modifier.
-  - Enter or Esc in a slider's value field gives the focus to its slider.
-  - Only text entry counts as a field being typed in (Save and the close question wait
-    for it). A button or the waveform keeps the focus through Esc, and after Enter in a
-    field the next Tab goes on from that field.
-  - **Left / Right** seek only while the waveform has the focus: 1 s, with Shift 0.1 s,
-    held keys repeating, kept within the side. A seek is a click on the free waveform
-    (`seek_to`: track selected, fault selection cleared, playback goes on from there, no
-    undo step) and the view follows the playhead out of it, which is how to pan.
-  - **Esc** closes one thing per press: a running drag (flag, line, bracket, view,
-    overview bar, slider), else the topmost of menu, dialog, fault selection, panel. In a field it
-    first ends typing and applies nothing. In a question it means Cancel, in
-    `Cancel the export?` Keep exporting.
-- Tab order is the reading order: top bar, waveform, table, panel, tool strip, footer.
-  The waveform is one stop (`wave_stop`, a slider for screen readers) apart from what
-  takes the pointer, so a click shows no focus ring; with the focus there the other keys
-  act as with nothing focused. Flags and brackets have the time fields, "Split at
-  playhead" and "Mark at playhead"; the overview takes no focus. `draw` builds the regions in that order into
-  rectangles it computes first, and a panel with a pinned action draws the body before
-  it. The focus ring (`widgets::ring`) is on every focusable control, and a control
-  that gets the focus scrolls into view. A control that disappears leaves the focus to
-  the next Tab; a dialog returns it to its opener.
-- Every control has an accessible name that starts with its visible label and a click
-  target of at least 24 by 24. The waveform says the playhead and the selected track.
-- Every change to the cut list is one step of the edit history (`src/history.rs`):
-  a drag of a flag records its step when the drag ends (putting it back is no step; a
-  pause that a start was dragged past is where it was again),
-  a typed time, a split, a join, a title, a new detection and titles from Discogs or
-  the names file record at once. One slider gesture is one step, also while hand-set
-  cuts keep it from splitting again: every change is coalesced under the slider's name
-  and the next gesture (`Slid::began`) or the end of this one seals the step
-  (`History::seal`). A gesture that ends where it began leaves no step. Reset and Pauses are
-  steps. Undo / redo also restores the detection settings of that state, so nothing
-  detects again on its own afterwards. Esc during a drag puts the flag back.
-  A toast says "Undone: …" / "Redone: …" with the step's name.
-- Flags are grabbed over all they show and at least 62 px, boundary lines 6 px to
-  each side. Where two overlap, what is seen under the pointer comes first, then the
-  one on top (selected, then hovered). A double-click on a flag does not split. A dragged
-  cut or bracket is the one under the press and moves as far as the pointer does.
-  A start, dragged or typed, may go into the track before until 0.2 s of that track are
-  left (`limit_start`); its end gives way (`slices`), a hand-set one too, and comes back
-  when the start does. A cut keeps the pause found before it (`Cut::pause`, none for a
-  hand-set cut); where the pause begins is derived from it and the cut, so a start moved
-  before its pause and back has the pause again. Fault brackets are grabbed inside the lane within 7 px and win over a track
-  line there; Shift+drag in the lane marks a new fault (crosshair cursor, its length shown
-  while dragging). A click on a fault selects it, opens Repair and puts the playhead 5 s
-  before it; a click elsewhere clears the fault selection, Esc too. A click on a flag or
-  in a track selects the track, a double-click splits it, a right-click on a start joins
-  it with the one before, the wheel zooms at the pointer (sideways: scrolls), a drag on
-  the picture pans. `ui_tests.rs` covers each through the window.
-- Faults belong to the edit history like the cut list: found, marked, moved (one step
-  per drag), typed, left out / kept, deleted and loaded are steps; a crossfade drag is one.
-- Listening to a fault: the tile "Recorded" plays it as recorded (5 s before to 2 s
-  after); "Repaired" loops 4 s before to 4 s after with it left out, follows the brackets
-  while they move and stops on a second click. The tile of what plays is marked; another
-  start, stop or jump ends it (`Player::run`). Playback leaves the parts marked for
-  removal out unless Bypass is on; Bypass is for listening only and no export reads it.
-- A search for skips can be canceled, and a side that arrives cancels it; its late result
-  is never read. A fault list that cannot be loaded or saved is a problem, also in Repair.
-  A loaded list is made to fit the side (`faults::fit`: in order, inside the side, no
-  overlaps, the same audio left out), and a problem says how many faults had no place.
-- Loading, Discogs and export show their progress next to the operation (the start
-  screen, the Titles panel, the top bar). Unavailable actions are disabled with a reason in their tooltip.
-- A result is a toast. A problem stays in the problem bar until it is solved,
-  dismissed or replaced; what solves it is set by `frame::About`. Its fix line says
-  what to do, the tooltip holds what the system said. Another side that opens ends the
-  problems about opening, a typed time and a repeat that did not fit; the last one also
-  ends when that fault changes. Replacing files is confirmed (see "Saving and leaving").
-- The output meter reads while playing and falls to rest; nothing is redrawn after
-  that. The clip light stays until clicked or another side opens.
-- The Discogs token is stored in the Windows user environment, never in a project
-  file; its field is masked and the stored one is never shown. Screenshots use the synthetic demo side only.
-- Network work (Discogs, the update check) runs on a background thread and wakes the
-  window when it is done; the window never waits for it. The automatic update check
-  stays silent when it fails (it tries again an hour later); a check started with
-  the button shows its error in Settings. `--screenshot` never goes on the network and
-  reads no Discogs token.
-- Links open in the standard browser through `SlicerApp::open_link`, only for http and
-  https addresses.
-- Minimum window 960 x 600, normal 1440 x 900, enlarged UI zoom: in the top bar the
-  side name gives way (and where that is not enough, the length goes below the
-  playhead), the footer drops the format and narrows the meter and the slider, the panel scrolls, and the track table narrows its columns, the title first.
-  A name is never cut down to `…`: the side name shows at least 8 characters or is
-  left out (its place keeps the tooltip), and a table cell too narrow for one
-  character stays empty. A footer list of unsaved parts that does not fit becomes
-  `Unsaved`, with the list as tooltip. A dialog scrolls its body and keeps its buttons.
-  Whatever overflows shows its thin scrollbar all the time; in a dialog the bar stands
-  beside the body. `problem_bar` takes buttons for what solves the problem; `Problem::needs_ffmpeg` holds the side that needs it, shows the two buttons for ffmpeg, and opens that side after a choice. In the problem bar each of the two lines takes two lines at most (the second only one
-  in a window under 502 high), with the whole text as tooltip.
+### Shortcuts
+
+The README lists the shortcuts, and the tooltip of a button gives its own: Space, Home, M,
+Delete, Up / Down, Esc, Ctrl+Z (undo) and Ctrl+Y / Ctrl+Shift+Z (redo). If a fault is
+selected, Delete removes the mark of that fault. `SlicerApp::keys` (`app.rs`) reads the
+shortcuts before the code draws anything.
+
+- **Space** has one rule: it plays or pauses one time, and the focus does not matter (button,
+  checkbox, tile, segment, slider, closed drop-down). This is also true in a menu and in a
+  dialog. Only a text field, or the value field of a slider, gets Space as text while the user
+  types in it.
+- **Enter** presses the control that has the focus. This includes checkboxes in dialogs.
+- While the user types in a field, the field gets every key. Ctrl+Z then undoes the text.
+- With a menu, a drop-down or a dialog, only Space and Esc are shortcuts.
+- Up / Down move between tracks only while no control has the focus.
+- If the user holds a key down, only the arrows and Ctrl+Z / Ctrl+Y repeat. Space, Enter,
+  Home, M, Delete and Esc act one time.
+- A shortcut needs exactly its modifiers. With an additional Alt, Ctrl or Shift it is a
+  different key. Esc during a drag is the exception: it cancels the drag with any modifier.
+- During a drag, Ctrl+Z, Ctrl+Y, Delete and M do nothing.
+- Enter or Esc in the value field of a slider gives the focus to that slider.
+- Only text entry counts as typing in a field. Save and the close question wait for it. A
+  button or the waveform keeps the focus after Esc. After Enter in a field, the next Tab
+  continues from that field.
+- **Left / Right** seek only while the waveform has the focus: 1 s, or 0.1 s with Shift. Held
+  keys repeat, and the playhead stays in the side. A seek is the same as a click on the free
+  waveform (`seek_to`):
+  - It selects the track and clears the fault selection.
+  - Playback continues from there.
+  - It makes no undo step.
+  - The view follows a playhead that goes out of it. This is how to pan with the keyboard.
+- **Esc** closes one thing for each press. The first is a drag (flag, line, bracket, view,
+  overview bar, slider). Without a drag, it closes the top item of menu, dialog, fault
+  selection, panel. In a field, Esc first ends the typing and applies nothing. In a question
+  it means Cancel. In `Cancel the export?` it means Keep exporting.
+
+### Focus and accessibility
+
+- The Tab order is the reading order: top bar, waveform, table, panel, tool strip, footer.
+- `draw` builds the regions in that order. It first calculates their rectangles. A panel with
+  a pinned action draws the body before the action.
+- The waveform is one stop (`wave_stop`, a slider for screen readers). This stop is separate
+  from the part that gets the pointer, so a click shows no focus ring. While it has the focus,
+  the other keys act as they do without a focus.
+- The user moves flags and brackets by keyboard with the time fields, "Split at playhead" and
+  "Mark at playhead". The overview gets no focus.
+- Each control that can have the focus has the focus ring (`widgets::ring`). A control that
+  gets the focus scrolls into view. If a control goes away, the next Tab gets the focus. A
+  dialog returns the focus to the control that opened it.
+- Each control has an accessible name that starts with its visible label. Its click target is
+  at least 24 by 24. The waveform tells the playhead and the selected track.
+
+### Edit history
+
+- Each change to the cut list is one step of the edit history (`src/history.rs`).
+- The drag of a flag records its step when the drag ends. If the user puts the flag back,
+  there is no step. A pause that the start went past is then where it was before.
+- These changes record a step immediately: a typed time, a split, a join, a title, a new
+  detection, and titles from Discogs or from the names file. Reset and Pauses are also steps.
+- One slider gesture is one step, also while hand-set cuts prevent a new split. The history
+  combines all changes under the name of the slider. The next gesture (`Slid::began`) or the
+  end of this one closes the step (`History::seal`). A gesture that ends where it started
+  leaves no step.
+- Undo and Redo also restore the detection settings of that state. Thus no detection starts
+  automatically after them. A toast says "Undone: …" / "Redone: …" with the name of the step.
+- Esc during a drag puts the flag back.
+- Faults are in the edit history, as the cut list is. These actions are steps: find, mark,
+  move (one step for each drag), type, leave out or keep, delete and load. The drag of a
+  crossfade is one step.
+
+### Flags, lines and brackets
+
+- The user can grab a flag at each point that it shows, with a width of at least 62 px. The
+  user can grab a boundary line within 6 px to each side.
+- If two of them overlap, the one that is visible under the pointer has priority. Then the one
+  on top has priority (selected, then hovered).
+- A dragged cut or bracket is the one under the press. It moves as far as the pointer moves.
+- A dragged or typed start can go into the track before it, until 0.2 s of that track remain
+  (`limit_start`). The end of that track moves with it (`slices`), also an end set by hand. The
+  end comes back when the start goes back.
+- A cut keeps the pause that detection found before it (`Cut::pause`, none for a hand-set
+  cut). The code calculates the start of the pause from this value and the cut. Thus a start
+  that moves before its pause and back has the pause again.
+- The user can grab a fault bracket in the lane within 7 px. There it has priority over a track
+  line.
+- Shift+drag in the lane marks a new fault. The cursor is a crosshair, and the length shows
+  during the drag.
+- A click on a fault selects it, opens Repair and puts the playhead 5 s before it. A click
+  outside the fault clears the fault selection, and Esc does the same.
+- A click on a flag or in a track selects the track. A double-click in a track splits it. A
+  double-click on a flag does not split.
+- A right-click on a start joins the track with the one before it.
+- The wheel zooms at the pointer. A sideways wheel scrolls. A drag on the picture pans.
+- `ui_tests.rs` tests each of these through the window.
+
+### Listening to a fault
+
+- The tile "Recorded" plays the fault as recorded, from 5 s before it to 2 s after it.
+- The tile "Repaired" loops from 4 s before the fault to 4 s after it, without the fault. It
+  follows the brackets while they move. A second click stops it.
+- The tile that plays has a mark. A different start, stop or jump ends the mark
+  (`Player::run`).
+- Playback leaves out the parts marked for removal, unless Bypass is on. Bypass is for
+  listening only, and no export reads it.
+- The user can cancel a search for skips. A new side also cancels it. The code never reads a
+  late result.
+- A fault list that the program cannot load or save is a problem. The problem also shows in
+  Repair.
+- `faults::fit` makes a loaded list fit the side: in order, in the side, no overlaps, the same
+  audio left out. A problem says how many faults had no place.
+
+### Messages, meter and network
+
+- Loading, Discogs and export show their progress near the operation (the start screen, the
+  Titles panel, the top bar). A disabled action gives the reason in its tooltip.
+- A result is a toast.
+- A problem stays in the problem bar until the user solves it, dismisses it or a new problem
+  replaces it. `frame::About` sets what solves it. Its second line tells the user what to do.
+  Its tooltip holds the message of the system.
+- A new side ends the problems about opening, about a typed time, and about a repeat that did
+  not fit. The last of these also ends when that fault changes.
+- The program asks before it replaces files (see
+  [Saving and leaving a side](#saving-and-leaving-a-side)).
+- The output meter reads during playback and then falls to rest. After that, the window does
+  not draw again. The clip light stays until the user clicks it or opens a different side.
+- The Windows user environment stores the Discogs token. Never put it in a project file. Its
+  field is masked and never shows the stored token. Screenshots use only the synthetic demo
+  side.
+- Network work (Discogs, the update check) runs on a background thread. It wakes the window
+  when it is complete, and the window never waits for it.
+- If the automatic update check fails, it shows nothing and tries again an hour later. A check
+  that the button started shows its error in Settings.
+- `--screenshot` never uses the network and reads no Discogs token.
+- `SlicerApp::open_link` opens links in the standard browser, only for http and https
+  addresses.
+
+### Small windows
+
+The minimum window is 960 x 600 and the normal window is 1440 x 900. In a small window, or with
+a larger UI zoom:
+
+- In the top bar, the side name gets less space first. If that is not enough, the length goes
+  below the playhead.
+- The footer drops the format, and the meter and the slider become narrower.
+- The panel scrolls.
+- The columns of the track table become narrower, the title first.
+- A name never becomes only `…`. The side name shows at least 8 characters, or the window
+  leaves it out and its place keeps the tooltip. A table cell that is too narrow for one
+  character stays empty.
+- If the footer list of unsaved parts does not fit, it becomes `Unsaved`, with the list as
+  tooltip.
+- A dialog scrolls its body and keeps its buttons.
+- An area that overflows always shows its thin scrollbar. In a dialog, the bar is beside the
+  body.
+- In the problem bar, each of the two texts has two lines at most. In a window less than 502
+  high, the second text has only one. The tooltip has the full text.
+
+`problem_bar` can have buttons for the action that solves the problem.
+`Problem::needs_ffmpeg` holds the side that needs ffmpeg and shows the two buttons for it. After
+a choice, it opens that side.
 
 ## Panels and dialogs
 
-- Split, Repair and Titles end in their main action (`SlicerApp::panel_with_action`): in a
-  window under 900 high the content above scrolls and that last section stays at the bottom.
-- **Split**: the sliders keep the units of `detect::Settings` and convert at the edge
-  (Sensitivity 5 to 75 % is 0.05 to 0.75). Another side keeps
-  them, but Track count starts at Auto (`set_loaded`). "Split again" is enabled only while hand-set
-  cuts exist; its note says that it replaces them.
-- **Titles**: a side that arrives stops a load; one that fails or is canceled does not.
-  A loaded release stays; it follows
-  to a file in the same folder whose name differs only in the side, if it has that side
-  (one step, "Titles from side B"; a names file still wins). Otherwise it is unused: no
-  side chosen, "Release not used yet", a `BAD` dot, and nothing of it in titles, cut lists,
-  tags or export until a side is chosen. The chosen side is part of the history, so Undo
-  keeps it and the titles in step. "Read from file" looks for the names file when the side
-  opens and when the window comes back. "Your own tags" keeps its fold as `own-tags` in
-  the window settings.
-- **Track table**: the rows scroll under the title bar and the head, in a height of whole
-  rows. Every selection, by click or key, in the table or the waveform, scrolls its row
-  fully into view once (after a click on a row, once no second click can follow, so that a
-  double-click stays on that row; a press that becomes a drag holds nothing, so a finger
-  scrolls the table by its rows). A table that gets lower keeps the selected row in view
-  if it was.
-- Skips found, a release and a loading side stay in their slots while a flag, a bracket or
-  a new fault is dragged (`SlicerApp::dragging`), the first two also while a side is
-  loading (`results_wait`). A drag whose end the waveform did not see, because it was not
-  drawn, ends in the next frame without a button down (`end_drag`).
-- **Dialogs** (`app/dialogs.rs`, `widgets::modal`): Esc, a click outside or Cancel leaves;
-  Tab stays in the dialog; the editing keys do nothing meanwhile. A dialog takes the focus
-  (its first field, in a question the safe button: Cancel or Keep exporting) and gives it
-  back to the control that opened it.
-- **Export**: `Original` is chosen by the program for a lossy side; `own_format` keeps the
-  person's choice meanwhile and brings it back with the next side.
-- **Settings** stay open when another side arrives. The token, ffmpeg and "Check daily" are a draft (`SettingsDraft`) that only
-  "Save settings" applies; a token that cannot be saved applies nothing, and a setting that
-  cannot be written keeps the dialog open with a problem. Nothing typed stays in the token
-  field (`widgets::forget_row`). "Check now", "Download", "Skip" and "Remind me" act at
-  once. What the dialogs ask of the system goes through `dialogs::System`, so that tests
-  touch nothing.
+- Split, Repair and Titles end in their main action (`SlicerApp::panel_with_action`). In a
+  window less than 900 high, the content above scrolls and that last section stays at the
+  bottom.
+- **Split**: the sliders keep the units of `detect::Settings` and convert them only for the
+  display (Sensitivity 5 to 75 % is 0.05 to 0.75). A new side keeps the values, but Track count
+  starts at Auto (`set_loaded`). "Split again" is enabled only while hand-set cuts exist. Its
+  note says that it replaces them.
+- **Titles**:
+  - A side that arrives stops a load. A side that fails, or that the user cancels, does not.
+  - A loaded release stays. It follows to a file in the same folder if only the side in the
+    name differs and the release has that side. This is one step, "Titles from side B". A
+    names file still has priority.
+  - In all other cases the release is unused: no side is selected, and the panel shows "Release
+    not used yet" and a `BAD` dot. Titles, cut lists, tags and export use nothing of it until
+    the user selects a side.
+  - The selected side is part of the history. Thus Undo keeps the side and the titles
+    consistent.
+  - "Read from file" looks for the names file when the side opens and when the window becomes
+    active again.
+  - "Your own tags" keeps its fold as `own-tags` in the window settings.
+- **Track table**:
+  - The rows scroll below the title bar and the head. The height is a number of full rows.
+  - Each selection scrolls its row fully into view one time. It can come from a click or a key,
+    in the table or in the waveform.
+  - After a click on a row, this scroll waits until no second click can follow. Thus a
+    double-click stays on that row.
+  - A press that becomes a drag holds nothing. Thus a finger can scroll the table by its rows.
+  - If the table becomes lower, it keeps the selected row in view if the row was in view
+    before.
+- **Results during a drag**: while the user drags a flag, a bracket or a new fault, some
+  results wait (`SlicerApp::dragging`). These are the skips found, a release and a loading
+  side. The first two also wait while a side loads (`results_wait`). The waveform cannot see
+  the end of a drag if the code did not draw it. Such a drag ends in the next frame without a
+  pressed button (`end_drag`).
+- **Dialogs** (`app/dialogs.rs`, `widgets::modal`): Esc, a click outside or Cancel closes the
+  dialog. Tab stays in the dialog, and the edit keys do nothing. A dialog puts the focus on its
+  first field. In a question, it puts the focus on the safe button (Cancel or Keep exporting).
+  Then it gives the focus back to the control that opened it.
+- **Export**: the program selects `Original` for a lossy side. `own_format` keeps the choice of
+  the user during this time and restores it with the next side.
+- **Settings**:
+  - They stay open when a new side arrives.
+  - The token, ffmpeg and "Check daily" are a draft (`SettingsDraft`). Only "Save settings"
+    applies it.
+  - If the program cannot save the token, it applies nothing. If it cannot write a setting, the
+    dialog stays open with a problem.
+  - No typed text stays in the token field (`widgets::forget_row`).
+  - "Check now", "Download", "Skip" and "Remind me" act immediately.
+  - The dialogs use `dialogs::System` for all requests to the system. Thus tests do not change
+    anything.
 
 ## Export
 
-`SlicerApp::start_export` takes along everything the thread needs, so another side can be
-opened meanwhile; the result then names its side (`Side A: exported, 5 FLAC files`). One
-export runs at a time: `Exporting 2 of 5` and `Cancel export` stand in place of `Export…`
-(a bar too from 1200 wide). Each track goes to a temporary name in the target folder and
-is renamed when complete (`export::write_track`), so a file to be replaced stays whole
-until then; cancel is checked between and within tracks and stops ffmpeg. A chosen folder
-that has gone, one that cannot be written and a track that would replace the side are
-problems before the first track. Closing the window asks `Cancel the export?` first, then
-about unsaved changes, and the window closes once the thread has stopped; an export that
-ends while the question is open lets the close go on. An export that fails calls the close
-off, also after `Cancel export`, so that the problem is seen. Its problem
-(`About::ExportRun`) survives another side, naming its own, and steps back only for as long
-as a later problem is shown; dismissing it or a successful export ends it.
+`SlicerApp::start_export` copies everything that the thread needs. Thus the user can open a
+different side during an export. The result then names its side (`Side A: exported, 5 FLAC
+files`). Only one export runs at a time. During the export, `Exporting 2 of 5` and `Cancel
+export` replace `Export…`. From 1200 wide, there is also a bar.
 
-Each track's temporary file is removed however the writing ends. An export from the window
-also removes temporary files of killed runs from the target folder: exact names only
-(`vinyl-slicer-PID-N.tmp[.ext]`), not of this process, and not written for a day.
+The thread writes each track to a temporary name in the target folder. It gives the track its
+final name when the track is complete (`export::write_track`). Thus an old file stays complete
+until then. The code checks for a cancel between and in tracks, and a cancel stops ffmpeg.
+
+These are problems before the first track:
+
+- a chosen folder that does not exist now
+- a folder that the program cannot write to
+- a track that would replace the side
+
+When the user closes the window, it first asks `Cancel the export?`, then about unsaved changes.
+The window closes after the thread stops. If the export ends while the question is open, the
+close continues. If the export fails, the window does not close, also after `Cancel export`.
+Thus the user sees the problem.
+
+The problem of an export (`About::ExportRun`) stays when a new side opens, and names its own
+side. A later problem hides it only while that later problem shows. The user can dismiss it, and
+a successful export also ends it.
+
+The code removes the temporary file of each track in all cases, also after an error. An export
+from the window also removes temporary files that stopped runs left in the target folder. Such a
+file must agree with all of these conditions:
+
+- It has exactly the name `vinyl-slicer-PID-N.tmp[.ext]`.
+- It is not from this process.
+- Nothing wrote to it for a day.
 
 ## Saving and leaving a side
 
-`app/save.rs`. The button is blue while `unsaved` is not empty or `on_disk` is `Missing`: no chosen cut list is there, or a file is not and the others hold the same. As soon as one file differs it stays gray, also when another type was just chosen. `compare_files` sets `on_disk` when a side opens and when the file types change; it compares the files with `saved`, never with later edits. **Save** writes the chosen cut lists, the titles file (always) and the
-fault list (when chosen, and there are marks or the list held some). The arrow opens the
-menu `CUE sheet`, `RX marker list`, `LosslessCut project`, `Fault list`; the choice lasts
-while the program runs. With nothing chosen Save is off. Each file is written to a
-temporary name and renamed over the old one; through a symbolic link it goes into the file
-linked to. Several failures read `4 files not saved`, with the paths in the cause.
+The code is in `app/save.rs`.
 
-The titles file is plain, one title per line. Where a line would be read back differently
-the lines are numbered, and where that is not enough (empty title, spaces at an end, a
-last comma) they stand below `# Vinyl Slicer: exact titles` and are taken as they are.
-A line break inside a title cannot be kept: the title stays unsaved, with a problem.
+**The button** is blue while `unsaved` is not empty or `on_disk` is `Missing`. `Missing` means
+that no chosen cut list exists, or that one does not exist and the others hold the same cuts. If
+one file differs, the button stays gray, also after the user selects one more type.
+`compare_files` sets `on_disk` when a side opens and when the file types change. It compares the
+files with `saved`, never with later edits.
 
-**Unsaved** is what differs from the side as it was opened (after a release followed to
-it and a names file was read), or as far as it was written since. Undo history plays no
-part; times are compared to half a sample. The tracks count as saved when every chosen
-list and the titles file were written and at least one list was chosen, "Artist - Album"
-only with a CUE sheet, faults only with the fault list. A CUE sheet holds every end but the
-last track's: saved alone, a changed last end stays unsaved (`Last track's end not saved`).
+**Save** writes these files:
 
-**Replacing** needs no question when the file holds exactly what is about to be written,
-or what this window wrote for this side, or the fault list read beside it or a names file
-read, each only if writing what was read gives the same content (a names file may hold
-fewer names than there are tracks); and only while the file is unchanged on disk. Only a
-file that is not there needs no look. Everything else is asked about, before anything is
-written.
+- the chosen cut lists
+- the titles file (always)
+- the fault list, if it is chosen and there are marks or the list held some
 
-**Leaving** (another side by Open, drop or command line, the demo side, closing the
-window) asks while something is unsaved; the demo side never does. A search for
-skips and a loading release end when the other side arrives; a running export goes on (closing the window asks about it). Save
-from that question goes on only if everything is saved afterwards, else the side stays
-with a problem that says which type to turn on. A file dropped while a question is open is
-ignored (toast). A field still being typed in applies first. A close request is also caught
-while the window is minimized (`eframe::App::logic`), and restores the window.
+The arrow opens the menu `CUE sheet`, `RX marker list`, `LosslessCut project`, `Fault list`. The
+choice stays while the program runs. If nothing is chosen, Save is off. The code writes each file
+to a temporary name and then renames it over the old one. For a symbolic link, it writes to the
+file that the link points to. If more than one file fails, the text is `4 files not saved`, with
+the paths in the cause.
 
-A side that finishes loading while such a question is open (or a save is due, or a drag is
-held) waits for the answer. Cancel, or a save that does not get everything, drops it: the side with the
-changes stays.
+**The titles file** is plain, with one title on each line. If the program would read a line back
+differently, it writes numbered lines. For some titles that is not enough: an empty title, spaces
+at an end, or a last comma. Then the titles are below `# Vinyl Slicer: exact titles`, and the
+program reads them without changes. The file cannot keep a line break in a title. Such a title
+stays unsaved, with a problem.
 
-**A new split** keeps a title typed by hand with the track that starts at the same place
-(within 1 s), else under its number if neither a release nor a names file names that
-track. A names file keeps winning over the release unless a release was loaded after it.
-Every step of one slider drag starts from the titles before the drag, unless something else
-changed titles or starts in between; nothing of a drag is used after it ends.
+**Unsaved** is each difference from the side as it opened, or from the last state that the program
+wrote. "As it opened" means after a release followed to it and after the program read a names
+file. The undo history has no effect. The code compares times to half a sample.
+
+- The tracks count as saved when the program wrote each chosen list and the titles file, and at
+  least one list was chosen.
+- "Artist - Album" counts as saved only with a CUE sheet.
+- Faults count as saved only with the fault list.
+- A CUE sheet holds each end except the end of the last track. If it is the only list, a changed
+  last end stays unsaved (`Last track's end not saved`).
+
+**Replacing** a file needs no question in these cases, and only while the file on the disk did not
+change:
+
+- The file holds exactly the content that Save will write.
+- This window wrote the file for this side.
+- The file is the fault list or the names file that the program read, and writing the read data
+  gives the same content. A names file can hold fewer names than there are tracks.
+
+A file that does not exist needs no check. In all other cases, the program asks before it writes
+anything.
+
+**Leaving** a side is one of these actions: Open, a drop, the command line, the demo side, or
+closing the window. The program asks if something is unsaved. The demo side never asks.
+
+- A search for skips and a release that loads end when the new side arrives. An export continues,
+  and closing the window asks about it.
+- Save in that question continues only if everything is saved after it. If not, the side stays,
+  with a problem that names the type to switch on.
+- The program ignores a file that the user drops while a question is open (toast).
+- Text that the user still types in a field applies first.
+- The code also gets a close request while the window is minimized (`eframe::App::logic`). It then
+  restores the window.
+- A new side can finish loading while such a question is open, while a save is due, or during a
+  drag. The new side then waits for the answer. Cancel, or a save that is not complete, drops the
+  new side. The side with the changes stays.
+
+**A new split** keeps a title that the user typed. The title stays with the track that starts at
+the same place (within 1 s). If there is no such track, the title stays with its number, but only
+if no release or names file names that track. A names file has priority over the release, unless
+the user loaded a release after it.
+
+Each step of one slider drag starts from the titles before the drag. The exception is a different
+change of titles or starts during the drag. After the drag ends, the code uses nothing of it.
 "Artist - Album" stays as typed.
 
 ## Check screenshots
 
-A change to detection (`src/detect.rs`) also runs the regression check on the reference
-sides ([README](../README.md#detection-regression-check)).
+If you change the detection (`src/detect.rs`), also run the regression check on the reference sides
+([README](../README.md#detection-regression-check)).
 
-`vinyl-slicer --screenshot FILE.png` opens the window without taking focus, draws the
-demo side with track 3 selected and saves the picture (1440 x 900). The states
-`titles`, `tags`, `info`, `export-dialog`, `settings` and `unsaved` show it as a
-filled-in case for the README: a made-up release and file name, which is never read
-or written. The pointer is
-ignored, so that no tooltip is in the picture, and the toast about the loaded side is
-left out. For design review
-these environment variables select other states, without which nothing changes:
+`vinyl-slicer --screenshot FILE.png` opens the window without the focus. It draws the demo side
+with track 3 selected and saves the picture (1440 x 900). The states `titles`, `tags`, `info`,
+`export-dialog`, `settings` and `unsaved` show a complete example for the README. The release and
+the file name in it are artificial, and the program never reads or writes them. The code ignores the
+pointer, so that the picture has no tooltip. It also leaves out the toast about the loaded side.
+
+For a design review, these environment variables select other states. Without them nothing changes:
 
 - `VINYL_SLICER_SHOT_SIZE=960x600` (minimum window)
-- `VINYL_SLICER_SHOT_ZOOM=1.5` (enlarged UI zoom; 0.5-3)
-- `VINYL_SLICER_SHOT_MIX=0.5` (the Wave to Spectrum slider, 0 to 1; anything else is
-  ignored, nothing is saved)
-- `VINYL_SLICER_SHOT_STATE` (comma separated): `empty`, `loading`, `error`, `none`
-  (no selection), `gap` (timeline zoomed onto the longest pause, playhead in the
-  gap, the track after it selected), `detection` (Split panel; level curve and
-  blended spectrogram, which is the standard view; it wins over the panels of
-  `titles`, `release`, `count`, `tags`, `info` and `faults`; `skip` and `thump` still show Repair), `fade` (the fade-out of track 4, no panel), `export` (Export dialog of the
-  plain demo side), `export-dialog` (the same filled in),
-  `original` (Export as Original with a fault left out), `exporting` (progress in the
-  top bar), `closing` (the question on closing during an export), `settings`,
-  `changed` (the demo
-  side as if it had a file, with a cut and a fault not saved), `unsaved` and `replace` (the
-  same with one of the two questions), `menu` (the Save menu), `history` (a start flag moved and undone again: Undo and Redo enabled; the
-  "Undone: …" toast is in the picture only if it is taken within its 3.5 s),
-  `focus` (title field of the selected row focused; egui paints keyboard focus only in a window that has
-  the system focus, which a check window never has, so this state pretends it has),
-  `skip` / `thump` (the demo side with a skip and a needle knock put in, found by
-  Find skips and shown in the waveform close-up),
-  `faults` (a skip left out and selected, a part only marked; the Repair panel with
-  the selected fault),
-  `titles` (the Titles panel with the release as just loaded: `Unsaved: titles`), `release` (a made-up release, side A as long as the demo
-  side), `count` (the same with one track more), `tags` (the fold "Your own tags"
-  open), `info` (the File info panel),
-  `update` (a made-up newer version: the dot on Settings and the Settings dialog; no
-  network).
+- `VINYL_SLICER_SHOT_ZOOM=1.5` (larger UI zoom, 0.5 to 3)
+- `VINYL_SLICER_SHOT_MIX=0.5` (the Wave to Spectrum slider, 0 to 1). The program ignores all other
+  values and saves nothing.
+- `VINYL_SLICER_SHOT_STATE` (one or more states from this table, with commas between them)
 
-After a UI change, look at the changed screen with the demo side: normal, 960 x 600, zoom
-1.5 and the state in question. A picture that is not blank is not enough; say what was not
-looked at.
+| State | Picture |
+| --- | --- |
+| `empty`, `loading`, `error` | The start screen, a side that loads, an error |
+| `none` | No selection |
+| `gap` | Zoom on the longest pause, with the playhead in it. The track after it is selected |
+| `detection` | The Split panel with the level curve and the blended spectrogram (the standard view). It has priority over the panels of `titles`, `release`, `count`, `tags`, `info` and `faults`. `skip` and `thump` still show Repair |
+| `fade` | The fade-out of track 4, no panel |
+| `export` | The Export dialog of the plain demo side |
+| `export-dialog` | The same dialog with a complete example |
+| `original` | Export as Original with a fault left out |
+| `exporting` | Progress in the top bar |
+| `closing` | The question when the user closes the window during an export |
+| `settings` | The Settings dialog |
+| `changed` | The demo side as if it had a file, with a cut and a fault not saved |
+| `unsaved`, `replace` | The same with one of the two questions |
+| `menu` | The Save menu |
+| `history` | A start flag moved and then undone, with Undo and Redo enabled. The "Undone: …" toast is in the picture only during its 3.5 s |
+| `focus` | The title field of the selected row with the focus. egui paints the focus only in a window that has the system focus. A check window never has it, so this state simulates it |
+| `skip`, `thump` | The demo side with an artificial skip and needle knock. Find skips found them, and the waveform shows the close-up |
+| `faults` | A skip that is left out and selected, and a part with only a mark. The Repair panel shows the selected fault |
+| `titles` | The Titles panel immediately after the release loaded: `Unsaved: titles` |
+| `release` | An artificial release. Its side A is as long as the demo side |
+| `count` | The same with one more track |
+| `tags` | The open fold "Your own tags" |
+| `info` | The File info panel |
+| `update` | An artificial newer version: the dot on Settings and the Settings dialog, no network |
+
+After a UI change, look at the changed screen with the demo side. Use the normal size, 960 x 600,
+zoom 1.5 and the applicable state. It is not sufficient that a picture is not blank. Tell the user
+what you did not look at.
 
 ### README pictures
 
-All in `docs/`, under 400 KB each, cut to what their text explains. Sizes are the window
-size; 1440 x 900 where none is given.
+All pictures are in `docs/`, each less than 400 KB. Each shows only the part that its text explains.
+Sizes are the window size. If there is no size, it is 1440 x 900.
 
 | Picture | State | Cut (width x height + left + top) |
 | --- | --- | --- |
 | `window.png` | `detection,titles` | whole window |
-| `wave-spectrum.png` | `fade`, mix 0, 0.5 and 1, at 960 x 600 | 370 x 280 + 420 + 96 of each; a 40 high label band on top (`Wave`, `Both`, `Spectrum`) and 8 wide dividers give 1126 x 320 |
+| `wave-spectrum.png` | `fade`, mix 0, 0.5 and 1, at 960 x 600 | 370 x 280 + 420 + 96 of each. A 40 high label band on top (`Wave`, `Both`, `Spectrum`) and 8 wide dividers give 1126 x 320 |
 | `editor-gap.png` | `gap` | 1113 x 524 + 0 + 96 |
 | `repair.png` | `faults`, at 1100 x 900 | 1100 x 576 + 0 + 44 |
 | `skip-check.png`, `thump-check.png` | `skip`, `thump` | 1113 x 524 + 0 + 96 |
