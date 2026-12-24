@@ -148,9 +148,11 @@ fn metadata_args(tags: &Tags) -> Vec<String> {
     args
 }
 
-/// Cuts start..end out of `input` without re-encoding. The cut lands on the codec's
-/// frame grid (a few ms for MP3/AAC/Opus); PCM and FLAC cut almost exactly. False when
-/// `cancel` stopped it.
+/// Cuts start..end out of `input` without re-encoding. The cut lands between the packets
+/// of the source: a few hundredths of a second off for MP3 and AAC; up to about 0.1 s for
+/// FLAC (blocks of usually 4096 samples) and at the end of WAV and AIFF; in Ogg (Vorbis,
+/// Opus) a few tenths at the start and most of a second at the end. False when `cancel`
+/// stopped it.
 #[allow(clippy::too_many_arguments)]
 pub fn copy_slice(
     exe: &Path,

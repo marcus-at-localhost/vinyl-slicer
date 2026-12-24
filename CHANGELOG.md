@@ -56,6 +56,7 @@ person using the program, not for developers.
   on its release page, no longer in the program.
 - The guide (README) is rewritten for the new window, with new pictures, and
   explains how to check a skip or thump.
+- The demo side is offered only on the start screen, before a side is open.
 - A start that you move or type counts as set by hand.
 - Dragging a flag or fault bracket moves it as far as the mouse moves, without
   jumping to the pointer first.

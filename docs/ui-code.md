@@ -43,14 +43,12 @@ Contents: [Code structure](#code-structure), [Shared controls](#shared-controls-
 - Values: `slider` (`SliderSpec`), `checkbox`, `field_row`, `value_row`, `progress`,
   `problem`.
 - Frame: `side_name`, `time_display`, `footer_text`, `footer_value`, `meter`,
-  `clip_light`, `mix_slider`, `modal`, `dialog`.
-- Structure: `panel_header`, `section`; `subheading` and `property` (label
-  column + control) belong to the sections not rebuilt yet.
+  `clip_light`, `mix_slider`, `modal`.
+- Structure: `panel_header`, `section`, `fold`.
 - Table (the fault list uses `table_row` and `cell_text` too): `toolbar`, `table_head`, `table_row`, `cell_text`, `cell_field`, `cell_time`,
   `check_mark`. A cell field is as high as its cell and has the same inner room with and
   without its frame, so that nothing moves when it is hovered or edited.
-- Messages: `message` (symbol + text in a tone), `note` (wrapped), `busy`
-  (spinner + text).
+- Messages: `note` (wrapped), `problem`, `problem_bar`, `toast`.
 - Fields: `committed_field` applies its text only on Enter or when the field is left;
   Escape cancels. `cell_time` does the same in the table.
 
@@ -65,9 +63,7 @@ Contents: [Code structure](#code-structure), [Shared controls](#shared-controls-
   framed (`selection_frame`), the others stay as they are. The level curve (solid),
   threshold (dashed) and groove noise (dotted) show only while Split is open and its
   checkbox is on (`SlicerApp::show_level`).
-- Status colours always come with a symbol and a text (`widgets::Tone` + `status` /
-  `note`), never with colour alone. `Tone::Update` (accent and the download symbol)
-  marks a newer version of the program.
+- Status colours always come with a symbol or a text, never alone.
 - A fault (skip) is a second kind of region, never a cut: a `[` bracket at its start
   and a `]` bracket at its end over the whole lane height, in `TEXT`. A part left out is
   also hatched, so the state is shown by pattern, not by color alone; the selected
@@ -304,6 +300,9 @@ changed titles or starts in between; nothing of a drag is used after it ends.
 
 ## Check screenshots
 
+A change to detection (`src/detect.rs`) also runs the regression check on the reference
+sides ([README](../README.md#detection-regression-check)).
+
 `vinyl-slicer --screenshot FILE.png` opens the window without taking focus, draws the
 demo side with track 3 selected and saves the picture (1440 x 900). The states
 `titles`, `tags`, `info`, `export-dialog`, `settings` and `unsaved` show it as a
@@ -320,8 +319,8 @@ these environment variables select other states, without which nothing changes:
 - `VINYL_SLICER_SHOT_STATE` (comma separated): `empty`, `loading`, `error`, `none`
   (no selection), `gap` (timeline zoomed onto the longest pause, playhead in the
   gap, the track after it selected), `detection` (Split panel; level curve and
-  blended spectrogram, which is the standard view; with another state that sets a panel,
-  Split wins), `fade` (the fade-out of track 4, no panel), `export` (Export dialog of the
+  blended spectrogram, which is the standard view; it wins over the panels of
+  `titles`, `release`, `tags`, `info` and `faults`; `skip` and `thump` still show Repair), `fade` (the fade-out of track 4, no panel), `export` (Export dialog of the
   plain demo side), `export-dialog` (the same filled in),
   `original` (Export as Original with a fault left out), `exporting` (progress in the
   top bar), `closing` (the question on closing during an export), `settings`,
@@ -352,8 +351,8 @@ size; 1440 x 900 where none is given.
 
 | Picture | State | Cut (width x height + left + top) |
 | --- | --- | --- |
-| `window.png` | `detection,info` | whole window |
-| `wave-spectrum.png` | `fade`, mix 0, 0.5 and 1, at 960 x 600 | 370 x 280 + 420 + 96 of each, side by side with the labels `Wave`, `Both`, `Spectrum` |
+| `window.png` | `detection,titles` | whole window |
+| `wave-spectrum.png` | `fade`, mix 0, 0.5 and 1, at 960 x 600 | 370 x 280 + 420 + 96 of each; a 40 high label band on top (`Wave`, `Both`, `Spectrum`) and 8 wide dividers give 1126 x 320 |
 | `editor-gap.png` | `gap` | 1113 x 524 + 0 + 96 |
 | `repair.png` | `faults`, at 1100 x 900 | 1100 x 576 + 0 + 44 |
 | `skip-check.png`, `thump-check.png` | `skip`, `thump` | 1113 x 524 + 0 + 96 |

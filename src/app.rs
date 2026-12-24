@@ -824,7 +824,7 @@ impl SlicerApp {
                 a.name = name.into();
                 a.path = Some(path.clone());
             }
-            self.out_dir = Some(path.with_file_name("Harbour Lights"));
+            self.out_dir = Some(path.with_extension(""));
             // `titles` shows what stands after `Load release`, with its titles not yet
             // written; the other states show a release that is saved.
             let just_loaded = has("titles");
