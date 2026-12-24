@@ -488,6 +488,7 @@ fn parse_cue_time(t: &str) -> Option<f64> {
 
 /// Reads a CUE sheet. A track starts at `INDEX 01` and ends at the `INDEX 00` of the next.
 /// A sheet for more than one file gives no regions: its times do not fit one side.
+/// A text without a `TRACK` line is not a CUE sheet, so it is an error.
 pub fn parse_cue(text: &str) -> Result<CueCuts, String> {
     #[derive(Default)]
     struct Track {
@@ -523,6 +524,9 @@ pub fn parse_cue(text: &str) -> Result<CueCuts, String> {
             }
             _ => {}
         }
+    }
+    if tracks.is_empty() {
+        return Err("Not a CUE sheet (no TRACK line)".into());
     }
     let mut regions = Vec::new();
     for (i, track) in tracks.iter().enumerate() {

@@ -23,7 +23,8 @@ pub struct SavedCuts {
     pub regions: Vec<(f64, f64)>,
     /// From the CUE sheet, also when the cuts come from the marker list.
     pub album: Option<String>,
-    /// From the CUE sheet if it has as many tracks as `regions`, else empty.
+    /// From the CUE sheet if it has as many tracks as `regions` and at least one title.
+    /// Else empty.
     pub titles: Vec<String>,
     /// Of the file the cuts come from.
     pub modified: Option<SystemTime>,
@@ -45,7 +46,39 @@ pub enum Found {
 fn list_text(path: &Path) -> Option<std::io::Result<String>> {
     match std::fs::read(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        read => Some(read.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())),
+        read => Some(read.map(|bytes| decode(&bytes))),
+    }
+}
+
+/// The Windows-1252 letters for the bytes 0x80 to 0x9F.
+/// Five bytes have no letter, so they keep their C1 characters.
+const WINDOWS_1252: [char; 32] = [
+    '\u{20ac}', '\u{81}', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{2c6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{8d}', '\u{17d}', '\u{8f}',
+    '\u{90}', '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}', '\u{2022}', '\u{2013}', '\u{2014}',
+    '\u{2dc}', '\u{2122}', '\u{161}', '\u{203a}', '\u{153}', '\u{9d}', '\u{17e}', '\u{178}',
+];
+
+/// The text of a list file:
+/// - UTF-16 when the file starts with a UTF-16 byte order mark
+/// - else UTF-8 when all bytes are valid UTF-8
+/// - else Windows-1252
+fn decode(bytes: &[u8]) -> String {
+    let utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = rest.chunks_exact(2).map(|pair| unit([pair[0], pair[1]])).collect();
+        String::from_utf16_lossy(&units)
+    };
+    let letter = |&byte: &u8| match byte {
+        0x80..=0x9f => WINDOWS_1252[usize::from(byte - 0x80)],
+        _ => char::from(byte),
+    };
+    match bytes {
+        [0xff, 0xfe, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xfe, 0xff, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        _ => {
+            let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+            std::str::from_utf8(bytes).map_or_else(|_| bytes.iter().map(letter).collect(), str::to_string)
+        }
     }
 }
 
@@ -82,8 +115,9 @@ pub fn read(side: &Path, duration: f64, side_end: f64) -> Found {
     let sheet = cue.as_ref().and_then(Option::as_ref);
 
     let from_markers = || {
-        let regions = markers.as_ref()?.as_ref()?;
-        Some((fitting(regions, duration)?, &paths.markers))
+        // A marker without a length is not a track.
+        let regions: Vec<(f64, f64)> = markers.as_ref()?.as_ref()?.iter().copied().filter(|r| r.0 != r.1).collect();
+        Some((fitting(&regions, duration)?, &paths.markers))
     };
     let from_cue = || Some((fitting(&with_ends(&sheet?.regions, duration, side_end), duration)?, &paths.cue));
     let Some((regions, source)) = from_markers().or_else(from_cue) else {
@@ -98,7 +132,10 @@ pub fn read(side: &Path, duration: f64, side_end: f64) -> Found {
     };
     Found::Cuts(SavedCuts {
         album: sheet.map(|s| s.album.clone()).filter(|a| !a.is_empty()),
-        titles: sheet.filter(|s| s.titles.len() == regions.len()).map(|s| s.titles.clone()).unwrap_or_default(),
+        titles: sheet
+            .filter(|s| s.titles.len() == regions.len() && s.titles.iter().any(|t| !t.is_empty()))
+            .map(|s| s.titles.clone())
+            .unwrap_or_default(),
         modified: std::fs::metadata(source).and_then(|m| m.modified()).ok(),
         regions,
     })
@@ -329,9 +366,6 @@ mod tests {
         let side = side("no-tracks");
         write(&side, &[], "T", MARKERS);
         assert_eq!(found(&side), Found::Misfit);
-        std::fs::remove_file(side.with_extension("txt")).unwrap();
-        write(&side, &[], "T", CUE);
-        assert_eq!(found(&side), Found::Misfit);
         done(&side);
     }
 
@@ -359,14 +393,97 @@ mod tests {
         done(&side);
     }
 
+    /// A CUE sheet with one track. It has the given performer, album and track title.
+    fn one_track(performer: &[u8], album: &[u8], title: &[u8]) -> Vec<u8> {
+        [
+            &b"PERFORMER \""[..],
+            performer,
+            b"\"\r\nTITLE \"",
+            album,
+            b"\"\r\nFILE \"a.wav\" WAVE\r\n  TRACK 01 AUDIO\r\n    TITLE \"",
+            title,
+            b"\"\r\n    INDEX 01 00:00:00\r\n",
+        ]
+        .concat()
+    }
+
+    fn utf16(text: &str, bytes: fn(u16) -> [u8; 2]) -> Vec<u8> {
+        std::iter::once(0xfeff).chain(text.encode_utf16()).flat_map(bytes).collect()
+    }
+
     #[test]
-    fn old_letters_in_a_cue_sheet_do_not_matter() {
-        let side = side("old-letters");
-        let text = b"FILE \"a.wav\" WAVE\r\n  TRACK 01 AUDIO\r\n    TITLE \"Gr\xFC\x6E\"\r\n    INDEX 01 00:00:00\r\n";
+    fn a_windows_1252_cue_sheet_keeps_its_letters() {
+        let side = side("ansi");
+        let text = one_track(b"J\xFCrgen", b"Gr\xFCn", b"Gr\xFCn isn\x92t \x80 \x93a\x94 \x96 \x9F\x81");
         std::fs::write(side.with_extension("cue"), text).unwrap();
         let c = cuts(&side);
-        assert_eq!(c.titles, ["Gr\u{fffd}n"]);
-        assert_eq!(c.album, None);
+        assert_eq!(c.album.as_deref(), Some("J\u{fc}rgen - Gr\u{fc}n"));
+        assert_eq!(c.titles, ["Gr\u{fc}n isn\u{2019}t \u{20ac} \u{201c}a\u{201d} \u{2013} \u{178}\u{81}"]);
+        done(&side);
+    }
+
+    #[test]
+    fn a_utf8_cue_sheet_keeps_its_letters_with_and_without_a_mark() {
+        let side = side("utf8");
+        for mark in ["", "\u{feff}"] {
+            let text = one_track("J\u{fc}rgen".as_bytes(), b"A", "Gr\u{fc}n".as_bytes());
+            std::fs::write(side.with_extension("cue"), [mark.as_bytes(), text.as_slice()].concat()).unwrap();
+            let c = cuts(&side);
+            assert_eq!(c.album.as_deref(), Some("J\u{fc}rgen - A"), "{mark:?}");
+            assert_eq!(c.titles, ["Gr\u{fc}n"]);
+        }
+        done(&side);
+    }
+
+    #[test]
+    fn utf16_lists_are_read() {
+        let side = side("utf16");
+        let sheet = String::from_utf8(one_track("J\u{fc}rgen".as_bytes(), b"A", "Gr\u{fc}n".as_bytes())).unwrap();
+        let markers = crate::export::rx_marker_text(&GOOD[..1]);
+        for bytes in [u16::to_le_bytes as fn(u16) -> [u8; 2], u16::to_be_bytes] {
+            std::fs::write(side.with_extension("cue"), utf16(&sheet, bytes)).unwrap();
+            std::fs::write(side.with_extension("txt"), utf16(&markers, bytes)).unwrap();
+            let c = cuts(&side);
+            assert_regions(&c, &GOOD[..1]);
+            assert_eq!(c.album.as_deref(), Some("J\u{fc}rgen - A"));
+            assert_eq!(c.titles, ["Gr\u{fc}n"]);
+        }
+        done(&side);
+    }
+
+    #[test]
+    fn a_cue_sheet_without_any_title_gives_no_titles() {
+        let side = side("no-titles");
+        let text = "FILE \"a.wav\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:05:00\n  TRACK 02 AUDIO\n    INDEX 01 00:32:00\n";
+        std::fs::write(side.with_extension("cue"), text).unwrap();
+        assert_eq!(cuts(&side).titles, Vec::<String>::new());
+        // One title is enough to keep the list. The other track stays empty.
+        std::fs::write(side.with_extension("cue"), text.replace("  TRACK 02 AUDIO\n", "  TRACK 02 AUDIO\n    TITLE \"B\"\n")).unwrap();
+        assert_eq!(cuts(&side).titles, ["", "B"]);
+        done(&side);
+    }
+
+    #[test]
+    fn stray_markers_without_a_length_are_ignored() {
+        let side = side("stray");
+        write(&side, &[(2.0, 2.0), GOOD[0], (31.0, 31.0), GOOD[1], (130.0, 130.0)], "T", MARKERS);
+        write(&side, &GOOD, "Cue", CUE);
+        let c = cuts(&side);
+        assert_regions(&c, &GOOD);
+        assert_eq!(c.titles, ["Cue 1", "Cue 2"]);
+        std::fs::remove_file(side.with_extension("cue")).unwrap();
+        write(&side, &[(2.0, 2.0), (31.0, 31.0)], "T", MARKERS);
+        assert_eq!(found(&side), Found::Misfit);
+        done(&side);
+    }
+
+    #[test]
+    fn a_cue_file_without_tracks_is_unreadable() {
+        let side = side("no-track-line");
+        for text in ["", "bought in Leipzig", "TITLE \"Demo\"\nFILE \"a.wav\" WAVE\n"] {
+            std::fs::write(side.with_extension("cue"), text).unwrap();
+            assert_eq!(found(&side), Found::Unreadable, "{text:?}");
+        }
         done(&side);
     }
 
