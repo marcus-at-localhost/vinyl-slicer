@@ -80,7 +80,7 @@ impl Window {
 
     fn save_to(&self, dir: &Path) {
         let _ = std::fs::create_dir_all(dir);
-        let _ = std::fs::write(dir.join(FILE), self.to_text());
+        let _ = crate::export::replace_file(&dir.join(FILE), self.to_text().as_bytes());
     }
 }
 
@@ -124,6 +124,21 @@ mod tests {
         // Damaged bytes cost only their own line.
         std::fs::write(dir.join("window.txt"), b"\xff\xfe\x00\nmix=0.25\n").unwrap();
         assert_eq!(Window::load_from(&dir).mix, 0.25);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_save_replaces_the_file_as_a_whole() {
+        let dir = temp("whole");
+        let old = Window { mix: 0.25, ..Window::default() };
+        old.save_to(&dir);
+        // Another name of the old file: written into, it would change too.
+        std::fs::hard_link(dir.join(FILE), dir.join("old.txt")).unwrap();
+        let new = Window { mix: 1.0, ..Window::default() };
+        new.save_to(&dir);
+        assert_eq!(Window::load_from(&dir), new);
+        assert_eq!(std::fs::read_to_string(dir.join("old.txt")).unwrap(), old.to_text());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "no temporary file is left");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
