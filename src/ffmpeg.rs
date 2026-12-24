@@ -148,11 +148,19 @@ fn metadata_args(tags: &Tags) -> Vec<String> {
     args
 }
 
+/// How much earlier an Ogg track is cut, in seconds. The first whole packet comes up to 20 ms
+/// after the cut, and Vorbis needs one more to start: the music must not begin too late.
+const OGG_LEAD: f64 = 0.04;
+
+/// Ogg files (Vorbis, Opus, FLAC in Ogg) by extension.
+fn is_ogg(path: &Path) -> bool {
+    path.extension().is_some_and(|e| ["ogg", "oga", "opus"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
 /// Cuts start..end out of `input` without re-encoding. The cut lands between the packets
-/// of the source: a few hundredths of a second off for MP3 and AAC; up to about 0.1 s for
-/// FLAC (blocks of usually 4096 samples) and at the end of WAV and AIFF; in Ogg (Vorbis,
-/// Opus) a few tenths at the start and most of a second at the end. False when `cancel`
-/// stopped it.
+/// of the source: a few hundredths of a second off for MP3, AAC, Vorbis and Opus; up to
+/// about 0.1 s for FLAC (blocks of usually 4096 samples) and at the end of WAV and AIFF.
+/// False when `cancel` stopped it.
 #[allow(clippy::too_many_arguments)]
 pub fn copy_slice(
     exe: &Path,
@@ -165,9 +173,23 @@ pub fn copy_slice(
     cancel: &AtomicBool,
 ) -> Result<bool, String> {
     let mut c = command(exe);
-    c.args(["-hide_banner", "-v", "error", "-y", "-ss", &format!("{start:.3}"), "-i"])
-        .arg(input)
-        .args(["-t", &format!("{:.3}", (end - start).max(0.01)), "-map", "0:a:0", "-c", "copy", "-map_metadata", "-1"]);
+    c.args(["-hide_banner", "-v", "error", "-y"]);
+    let from = if is_ogg(input) {
+        // A seek in Ogg lands on a page, up to a second or more before the start, and all of
+        // it would be copied. `-ss` behind the input reads from the beginning instead and
+        // drops the packets before `from`. At the beginning nothing may be dropped: the
+        // first packets are only there to start the decoder.
+        let from = if start > OGG_LEAD { start - OGG_LEAD } else { 0.0 };
+        c.arg("-i").arg(input);
+        if from > 0.0 {
+            c.args(["-ss", &format!("{from:.3}")]);
+        }
+        from
+    } else {
+        c.args(["-ss", &format!("{start:.3}"), "-i"]).arg(input);
+        start
+    };
+    c.args(["-t", &format!("{:.3}", (end - from).max(0.01)), "-map", "0:a:0", "-c", "copy", "-map_metadata", "-1"]);
     match tags {
         Some(t) => {
             c.args(metadata_args(t));
@@ -242,5 +264,77 @@ mod tests {
         assert!(a.contains(&"STYLE=Folk; Gospel".to_string()));
         assert!(a.contains(&"track=06/10".to_string()));
         assert!(a.contains(&"album_artist=A".to_string()));
+    }
+
+    /// Writes a silent side with a short tone 0.2 s before and after each start and end.
+    fn side_with_tones(path: &Path, cuts: &[(f64, f64)]) {
+        const RATE: u32 = 48_000;
+        let at = |t: f64| (t * RATE as f64) as usize;
+        let mut samples = vec![0.0_f32; at(30.0)];
+        for t in cuts.iter().flat_map(|&(start, end)| [start - 0.2, start + 0.2, end - 0.2, end + 0.2]) {
+            if t >= 0.0 {
+                for (i, v) in samples[at(t)..at(t + 0.03)].iter_mut().enumerate() {
+                    *v = 0.8 * (i as f32 * 1000.0 * std::f32::consts::TAU / RATE as f32).sin();
+                }
+            }
+        }
+        let spec = hound::WavSpec { channels: 1, sample_rate: RATE, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+        let mut w = hound::WavWriter::create(path, spec).unwrap();
+        samples.into_iter().for_each(|v| w.write_sample(v).unwrap());
+        w.finalize().unwrap();
+    }
+
+    /// (length of the track, start of each tone in it), in seconds.
+    fn tones(rate: u32, channels: usize, samples: &[f32]) -> (f64, Vec<f64>) {
+        let seconds = |i: usize| (i / channels) as f64 / rate as f64;
+        let mut found: Vec<f64> = Vec::new();
+        for t in samples.iter().enumerate().filter(|(_, v)| v.abs() > 0.3).map(|(i, _)| seconds(i)) {
+            if found.last().is_none_or(|&last| t > last + 0.1) {
+                found.push(t);
+            }
+        }
+        (seconds(samples.len()), found)
+    }
+
+    #[test]
+    fn ogg_and_opus_copies_start_and_end_at_their_cuts() {
+        let Some(exe) = find() else {
+            eprintln!("skipped: no ffmpeg");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("vinyl-slicer-ogg-cuts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // The cuts lie at different places within the pages, which last a second.
+        let cuts = [(0.0, 2.3), (3.137, 7.418), (8.777, 13.05), (14.5, 18.963), (20.9, 28.61)];
+        let wav = dir.join("side.wav");
+        side_with_tones(&wav, &cuts);
+        for (name, encoder) in [("side.ogg", "libvorbis"), ("side.opus", "libopus")] {
+            let side = dir.join(name);
+            let made = command(&exe).args(["-v", "error", "-y", "-i"]).arg(&wav).args(["-c:a", encoder]).arg(&side).output().unwrap();
+            if !made.status.success() {
+                eprintln!("skipped: this ffmpeg has no {encoder}");
+                continue;
+            }
+            for (start, end) in cuts {
+                let track = dir.join(format!("track-{name}"));
+                assert!(copy_slice(&exe, &side, start, end, "T", None, &track, &AtomicBool::new(false)).unwrap());
+                let mut heard = vec![decode(&track).unwrap()];
+                if encoder == "libvorbis" {
+                    // The decoder of this program has to agree.
+                    let a = crate::audio::load(&track).unwrap();
+                    heard.push((a.rate, a.channels, a.samples.to_vec()));
+                }
+                for (rate, channels, samples) in heard {
+                    let (length, found) = tones(rate, channels, &samples);
+                    let what = format!("{name} {start}..{end}: length {length:.3}, tones at {found:.3?}");
+                    println!("{what}");
+                    // Not the tones 0.2 s outside the track.
+                    assert_eq!(found.len(), 2, "{what}");
+                    assert!((found[0] - 0.2).abs() < 0.05, "start: {what}");
+                    assert!((length - found[1] - 0.2).abs() < 0.05, "end: {what}");
+                }
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

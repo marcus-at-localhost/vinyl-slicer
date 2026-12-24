@@ -77,6 +77,9 @@ person using the program, not for developers.
   come back from the names file as typed, also from the command line.
 - A file that cannot be written completely leaves the old one as it was, track
   files of an export too.
+- **Original** cuts Ogg and Opus recordings where you set the cuts, to within a few
+  hundredths of a second. Before, a track could begin up to a second too early, with
+  the end of the song before it.
 - An export can no longer replace the recording it is cut from.
 - An export into a chosen folder that has since gone says so, instead of making
   the folder again.

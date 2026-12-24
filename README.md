@@ -266,9 +266,9 @@ Before a file is replaced that holds something else, you are asked. The demo sid
 
 Export asks before it replaces files. The top bar shows the progress, with a button to cancel; files that are already written stay. If you close the window during an export, it asks `Cancel the export?` first.
 
-**Original cuts in steps.** It copies the sound in the blocks the file is made of, so a cut can only fall between two blocks. MP3 and M4A/AAC are off by a few hundredths of a second at most. FLAC can be off by up to about a tenth, and WAV and AIFF can end that much late. Ogg and Opus are coarser: a track can begin a few tenths off and run on for most of a second. There are no fades, and faults stay in. If the cuts must be exact, choose **FLAC** or **WAV**: the files are bigger, but they are cut where you set them. For Ogg and Opus recordings, do that.
+**Original cuts in steps.** It copies the sound in the blocks the file is made of, so a cut can only fall between two blocks. MP3, M4A/AAC, Ogg and Opus are off by a few hundredths of a second at most. FLAC can be off by up to about a tenth, and WAV and AIFF can end that much late. There are no fades, and faults stay in. If the cuts must be exact, choose **FLAC** or **WAV**: the files are bigger, but they are cut where you set them.
 
-**Lossy recordings** (MP3, AAC, Ogg, Opus): turning them into FLAC or WAV makes bigger files, not better sound, but the cuts are exact. If `ffmpeg` is there, **Original** is chosen for you, for that side only: the next lossless side has your own choice again. For Ogg and Opus, change it to **FLAC** or **WAV**.
+**Lossy recordings** (MP3, AAC, Ogg, Opus): turning them into FLAC or WAV makes bigger files, not better sound, but the cuts are exact. If `ffmpeg` is there, **Original** is chosen for you, for that side only: the next lossless side has your own choice again.
 
 ### Settings
 
@@ -400,7 +400,7 @@ Saved next to the source audio file without modifying or re-encoding it:
 
 The CUE format defines track start points (`INDEX 01`) and optional pre-gap markers (`INDEX 00`), not standalone track end times. Each track plays until the next track begins, and the final track runs to the end of the file. When playing a `.cue` file directly, inter-track pauses remain audible between tracks.
 
-If you want files with pauses removed, export individual tracks (`FLAC`, `WAV`, or `Original`) or export segments from the `-proj.llc` project in LosslessCut. For lossy inputs (MP3, M4A, Opus), the window chooses `Original` when `ffmpeg` is there, to avoid bigger files without better sound (for Ogg and Opus choose `FLAC` or `WAV`, see [Save and export](#save-and-export)).
+If you want files with pauses removed, export individual tracks (`FLAC`, `WAV`, or `Original`) or export segments from the `-proj.llc` project in LosslessCut. For lossy inputs (MP3, M4A, Opus), the window chooses `Original` when `ffmpeg` is there, to avoid bigger files without better sound.
 
 ## How pause detection works
 
