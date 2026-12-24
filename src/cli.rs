@@ -275,6 +275,14 @@ fn saved_choice(
     }
 }
 
+/// Whether the titles file names a track after the first `tracks`. An empty line or the
+/// placeholder of its own track is no name. The letters of another encoding do not matter.
+fn names_after(path: &Path, tracks: usize) -> bool {
+    let Ok(bytes) = std::fs::read(path) else { return false };
+    let names = export::parse_track_names(&String::from_utf8_lossy(&bytes));
+    names.iter().enumerate().skip(tracks).any(|(i, name)| !name.is_empty() && *name != format!("Track {:02}", i + 1))
+}
+
 /// The lines that compare the titles of a Discogs side with the tracks.
 fn discogs_lines(label: &str, titles: usize, tracks: usize, saved: bool) -> Vec<String> {
     let mut lines = vec![format!("Discogs {label}: {titles} tracks, detected {tracks}")];
@@ -491,10 +499,12 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
         Found::Cuts(c) if hint.is_some() => Some(c),
         _ => None,
     };
-    // With --force, the run can replace the list that holds them. Then there is no hint.
+    // With --force, the run can replace the list that holds them. Then it says so.
     // A new marker list counts before the CUE sheet, so it replaces that one too.
-    let replaced = unused.is_some_and(|c| o.force && !o.print_only && (o.choice.markers || (!c.from_markers && o.choice.cue)));
-    if let Some(hint) = hint.filter(|_| !replaced) {
+    let replaced = unused.filter(|c| o.force && !o.print_only && (o.choice.markers || (!c.from_markers && o.choice.cue)));
+    if let Some(c) = replaced {
+        println!("  Saved cuts replaced: {}", saved::summary(c, Local::now()));
+    } else if let Some(hint) = hint {
         println!("  {hint}");
     }
 
@@ -526,11 +536,12 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
         println!("  written: {}", w.display());
     }
     if !o.print_only {
-        // Never replace a hand-kept names file silently: only write it when it is new
-        // or the names really changed.
+        // The run writes the titles file only if it is new or gives other titles.
         let titles: Vec<String> = slices.iter().map(|s| s.title.clone()).collect();
         let changed = !paths.names.exists() || std::fs::read_to_string(&paths.names).map(|t| export::parse_track_names(&t) != titles).unwrap_or(true);
-        if changed {
+        if changed && !o.force && names_after(&paths.names, slices.len()) {
+            println!("  skipped, holds more names than tracks (--force overwrites): {}", paths.names.display());
+        } else if changed {
             export::write_track_names(&paths.names, &titles)?;
             println!("  written: {}", paths.names.display());
         }
@@ -991,6 +1002,62 @@ mod tests {
             assert_eq!(cli(&[&wav], &["--use-saved"]), 0);
             // The run leaves a file alone when it gives the same titles.
             assert_eq!(export::parse_track_names(&read()), export::parse_track_names(want), "{file:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_titles_file_with_more_names_than_tracks_stays() {
+        let dir = folder("long-titles");
+        let wav = dir.join("Side.wav");
+        write_demo(&wav);
+        write_markers(&wav, &HAND);
+        let names = dir.join("Side-tracks.txt");
+        let line = format!("  skipped, holds more names than tracks (--force overwrites): {}", names.display());
+        // A normal run finds five tracks, the saved cuts have two.
+        let seven = "One\nTwo\nThree\nFour\nFive\nSix\nSeven\n";
+        // A name in Windows-1252 counts too.
+        let ansi = b"One\nTwo\nThree\nFour\nFive\nGr\xFCn\n";
+        for (text, options) in [(seven.as_bytes(), &[][..]), (seven.as_bytes(), &["--use-saved"]), (ansi, &[]), (ansi, &["--use-saved"])] {
+            std::fs::write(&names, text).unwrap();
+            let out = output(&wav, options);
+            assert!(out.contains(&line) && out.contains("exit 0"), "{out}");
+            assert!(!out.contains(&format!("written: {}", names.display())), "{out}");
+            assert_eq!(std::fs::read(&names).unwrap(), text);
+        }
+        // As many names as tracks, or --force: the file gets the titles of the run.
+        std::fs::write(&names, "01. One\nTwo\nThree\nFour\nFive\n").unwrap();
+        assert!(!output(&wav, &[]).contains("holds more names"));
+        std::fs::write(&names, seven).unwrap();
+        let out = output(&wav, &["--use-saved", "--force"]);
+        assert!(!out.contains("holds more names"), "{out}");
+        assert_eq!(std::fs::read_to_string(&names).unwrap(), "One\r\nTwo\r\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn force_says_which_saved_cuts_it_replaces() {
+        let dir = folder("replaced");
+        let wav = dir.join("Side.wav");
+        write_demo(&wav);
+        let today = Local::now().format("%b %-d");
+        let line = format!("  Saved cuts replaced: 2 tracks, {today}");
+        let told = |options: &[&str]| {
+            let out = output(&wav, options);
+            assert!(out.contains("exit 0"), "{out}");
+            assert!(!(out.contains(HINT) && out.contains("Saved cuts replaced")), "{out}");
+            out.lines().any(|l| l == line)
+        };
+        write_markers(&wav, &HAND);
+        assert!(!told(&[]) && !told(&["--force", "--print"]) && !told(&["--force", "--cue"]));
+        assert!(!told(&["--force", "--use-saved"]));
+        assert!(told(&["--force", "--markers"]));
+        // Now the list holds the found cuts, so nothing is lost.
+        assert!(!told(&["--force"]));
+        for options in [["--force", "--cue"], ["--force", "--markers"]] {
+            let _ = std::fs::remove_file(wav.with_extension("txt"));
+            write_sheet(&wav);
+            assert!(told(&options), "{options:?}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
