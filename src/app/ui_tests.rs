@@ -8385,3 +8385,206 @@ fn a_release_carried_on_names_the_saved_tracks_before_the_cue_sheet_does() {
     assert_eq!(app.titles, app.release_titles()[..4]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_split_in_a_pause_and_a_join_keep_the_saved_end() {
+    let want = saved_regions();
+    let (mut app, dir) = opened_with("pause-split", &all_lists(&want, &[]));
+    let at = (want[0].1 + want[1].0) / 2.0;
+    app.add_cut(at);
+    app.join_with_previous(1);
+    assert_times(&app.slices(), &want);
+    // The new track joins the one after it instead.
+    app.add_cut(at);
+    app.join_with_previous(2);
+    assert_times(&app.slices(), &[want[0], (at, want[1].1), want[2], want[3]]);
+    app.undo();
+    app.undo();
+    // With "Keep" no end jumps.
+    let mut w = drawn(app, [1440.0, 900.0]);
+    button(&w, "Keep").click();
+    w.run_steps(3);
+    let app = w.state_mut();
+    let kept = app.slices();
+    app.add_cut(at);
+    app.join_with_previous(1);
+    assert_times(&app.slices(), &kept);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Track 02 starts 1 ms after the end of track 01. Track 03 starts 10 ms before the end
+/// of track 02.
+fn nearly_touching() -> [(f64, f64); 3] {
+    let d = demo_app().slices();
+    let (a, b) = (d[1].0 + 2.0, d[2].0 + 2.0);
+    [(d[0].0 + 2.0, a), (a + 0.001, b), (b - 0.01, d[2].1 - 2.0)]
+}
+
+#[test]
+fn nearly_touching_tracks_stay_together_when_a_start_moves() {
+    let want = nearly_touching();
+    let (mut app, dir) = opened_with("near", &all_lists(&want, &[]));
+    assert!(app.settings.gapless);
+    // The load is exact. A track never runs into the next one.
+    assert_times(&app.slices(), &[want[0], (want[1].0, want[2].0), want[2]]);
+    app.set_start(1, Some(want[1].0 + 3.0));
+    assert_eq!(app.slices()[0].1, want[1].0 + 3.0);
+    app.type_start(2, &super::fmt_time(want[2].0 + 3.0));
+    assert_eq!(app.slices()[1].1, app.slices()[2].0);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_nearly_touching_flag_put_back_is_no_step() {
+    let want = nearly_touching();
+    let (app, dir) = opened_with("near-drag", &all_lists(&want, &[]));
+    let mut w = drawn(app, [1440.0, 900.0]);
+    let before = w.state().slices();
+    let from = at(&w, before[1].0, true) + egui::vec2(8.0, 0.0);
+    let away = from + egui::vec2(40.0, 0.0);
+    drag(&mut w, from, away);
+    assert_eq!(w.state().slices()[0].1, w.state().slices()[1].0, "the end follows");
+    w.hover_at(from);
+    w.run_steps(2);
+    release(&mut w, from);
+    assert_eq!(w.state().slices(), before);
+    assert!(w.state_mut().history.undo().is_none(), "no step");
+    drag(&mut w, from, away);
+    release(&mut w, away);
+    assert_eq!(w.state().slices()[0].1, w.state().slices()[1].0);
+    w.state_mut().undo();
+    assert_eq!(w.state().slices(), before);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Touching tracks: the file turns "Keep" on, while the person has "Leave out".
+fn touching_lists() -> Vec<(String, String)> {
+    let d = demo_app().slices();
+    all_lists(&[(d[0].0, d[1].0), (d[1].0, d[1].1)], &[])
+}
+
+#[test]
+fn a_new_detection_does_not_take_the_pauses_of_the_file() {
+    let (mut app, dir) = opened_with("own-split", &touching_lists());
+    app.redetect("Split again");
+    assert!(!app.settings.gapless && !app.applied.gapless);
+    app.undo();
+    assert!(app.settings.gapless);
+    // After Undo, the file still counts as the one that chose.
+    app.split_into(5);
+    assert!(!app.settings.gapless);
+    app.undo();
+    app.redo();
+    assert!(!app.settings.gapless);
+    open_side(&mut app, &dir.join("Other.wav"));
+    assert!(!app.settings.gapless);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_click_on_pauses_counts_for_new_detections_and_the_next_side() {
+    let (app, dir) = opened_with("own-click", &all_lists(&saved_regions(), &[]));
+    let mut w = drawn(app, [1440.0, 900.0]);
+    button(&w, "Keep").click();
+    w.run_steps(3);
+    let app = w.state_mut();
+    app.find_cuts_again();
+    assert!(app.settings.gapless);
+    app.undo();
+    app.redetect("Split again");
+    assert!(app.settings.gapless);
+    open_side(app, &dir.join("Other.wav"));
+    assert!(app.settings.gapless);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn undo_of_a_click_on_pauses_gives_the_choice_back_to_the_file() {
+    let (app, dir) = opened_with("own-undo", &touching_lists());
+    let mut w = drawn(app, [1440.0, 900.0]);
+    for name in ["Leave out", "Keep"] {
+        button(&w, name).click();
+        w.run_steps(3);
+    }
+    let app = w.state_mut();
+    app.redetect("Split again");
+    assert!(app.settings.gapless, "the person chose \"Keep\"");
+    for _ in 0..3 {
+        app.undo();
+    }
+    assert!(app.settings.gapless && app.from_saved);
+    app.redetect("Split again");
+    assert!(!app.settings.gapless);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn saved_cuts_have_no_track_count() {
+    let (mut app, dir) = opened_with("count", &all_lists(&saved_regions(), &[]));
+    let Some(CutBar::Swap(c)) = &app.cut_bar else { panic!("no swap bar") };
+    let c = c.clone();
+    app.split_into(7);
+    app.use_saved_cuts(c);
+    assert_eq!((app.settings.track_count, app.applied.track_count), (0, 0));
+    assert!(app.missing_pauses().is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Saves the detected cuts with `first`, then moves a start and saves with `then`.
+fn save_twice(name: &str, first: SidecarChoice, then: SidecarChoice) -> (SlicerApp, PathBuf) {
+    let dir = settings_folder(&format!("saved-cuts-{name}"));
+    let ctx = egui::Context::default();
+    let mut app = saving_app(&dir);
+    app.sidecar = first;
+    app.save(&ctx, None);
+    assert!(app.problem.is_none() && app.dialog.is_none());
+    let at = app.slices()[1].0;
+    app.set_start(1, Some(at + 1.0));
+    app.sidecar = then;
+    app.save(&ctx, None);
+    assert!(app.dialog.is_none());
+    (app, dir)
+}
+
+const CUE_ONLY: SidecarChoice = SidecarChoice { cue: true, llc: false, markers: false };
+const LLC_ONLY: SidecarChoice = SidecarChoice { cue: false, llc: true, markers: false };
+
+#[track_caller]
+fn assert_problem(app: &SlicerApp, what: &str, fix: &str) {
+    let p = app.problem.as_ref().expect("a problem");
+    assert_eq!((p.what.as_str(), p.fix.as_str()), (what, fix));
+}
+
+#[test]
+fn an_older_marker_list_with_other_cuts_is_a_problem() {
+    let (mut app, dir) = save_twice("old-markers", CUE_AND_MARKERS, CUE_ONLY);
+    assert_problem(&app, "Older marker list has other cuts", "Also choose RX marker list in the Save menu.");
+    app.sidecar = CUE_AND_MARKERS;
+    app.save(&egui::Context::default(), None);
+    assert!(app.problem.is_none());
+    // The same cuts in both lists are no problem.
+    app.sidecar = CUE_ONLY;
+    app.save(&egui::Context::default(), None);
+    assert!(app.problem.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_older_cue_sheet_with_other_cuts_is_a_problem() {
+    let (app, dir) = save_twice("old-cue", CUE_ONLY, LLC_ONLY);
+    assert_problem(&app, "Older CUE sheet has other cuts", "Also choose CUE sheet in the Save menu.");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_last_end_goes_before_an_older_list() {
+    let (mut app, dir) = save_twice("old-and-end", CUE_AND_MARKERS, CUE_AND_MARKERS);
+    let last = app.slices().len() - 1;
+    let end = app.slices()[last].1;
+    app.set_end(last, Some(end - 1.0));
+    app.set_start(1, Some(app.slices()[1].0 + 1.0));
+    app.sidecar = CUE_ONLY;
+    app.save(&egui::Context::default(), None);
+    assert_problem(&app, "Last track's end not saved", "Also choose RX marker list in the Save menu.");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

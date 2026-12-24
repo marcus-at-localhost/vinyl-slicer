@@ -18,6 +18,7 @@ use super::frame::About;
 use super::SlicerApp;
 use crate::export;
 use crate::faults::{self, Fault};
+use crate::saved;
 
 const WRITE_FIX: &str = "Check that the folder of the side can be written to, then save again.";
 
@@ -37,7 +38,7 @@ pub(super) enum OnDisk {
     #[default]
     Missing,
     Same,
-    /// At least one holds something else, such as cuts set by hand: they are not read back.
+    /// At least one holds something else than the window took from it.
     Differs,
 }
 
@@ -385,6 +386,22 @@ impl SlicerApp {
         }
     }
 
+    /// A list that was not written now, counts when the side opens, and holds other cuts.
+    fn older_list(&self, side: &Path, written: &[What]) -> Option<(String, &'static str)> {
+        if !written.iter().any(|w| matches!(w, What::Cue | What::Llc | What::Markers)) {
+            return None;
+        }
+        let slices = self.slices();
+        let saved::Found::Cuts(c) = saved::read(side, self.duration(), slices.last()?.1) else { return None };
+        let (kind, name, fix) = if c.from_markers {
+            (What::Markers, "marker list", "Also choose RX marker list in the Save menu.")
+        } else {
+            (What::Cue, "CUE sheet", "Also choose CUE sheet in the Save menu.")
+        };
+        let other = !written.contains(&kind) && !saved::same_cuts(&c.regions, &slices);
+        other.then(|| (format!("Older {name} has other cuts"), fix))
+    }
+
     /// Writes the files, each whole or not at all, and says how it went. True when none
     /// failed. What counts as saved is what was written.
     fn write(&mut self, side: &Path, files: Vec<SaveFile>) -> bool {
@@ -440,6 +457,8 @@ impl SlicerApp {
         self.on_disk = if failed.is_empty() { OnDisk::Same } else { self.compare_files() };
         if failed.is_empty() {
             self.solved(About::Save);
+            // One problem at a time: what was not saved goes first.
+            left_out = left_out.or_else(|| self.older_list(side, &written));
             if let Some((what, fix)) = left_out {
                 self.report(About::Save, what, fix);
                 return false;

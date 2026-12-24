@@ -26,6 +26,8 @@ pub struct SavedCuts {
     /// From the CUE sheet if it has as many tracks as `regions` and at least one title.
     /// Else empty.
     pub titles: Vec<String>,
+    /// The cuts come from the marker list, else from the CUE sheet.
+    pub from_markers: bool,
     /// Of the file the cuts come from.
     pub modified: Option<SystemTime>,
 }
@@ -114,13 +116,13 @@ pub fn read(side: &Path, duration: f64, side_end: f64) -> Found {
     let cue: Option<Option<CueCuts>> = list_text(&paths.cue).map(|text| text.ok().and_then(|t| export::parse_cue(&t).ok()));
     let sheet = cue.as_ref().and_then(Option::as_ref);
 
-    let from_markers = || {
+    let marker_cuts = || {
         // A marker without a length is not a track.
         let regions: Vec<(f64, f64)> = markers.as_ref()?.as_ref()?.iter().copied().filter(|r| r.0 != r.1).collect();
         Some((fitting(&regions, duration)?, &paths.markers))
     };
     let from_cue = || Some((fitting(&with_ends(&sheet?.regions, duration, side_end), duration)?, &paths.cue));
-    let Some((regions, source)) = from_markers().or_else(from_cue) else {
+    let Some((regions, source)) = marker_cuts().or_else(from_cue) else {
         let lists = [markers.map(|m| m.is_some()), cue.map(|c| c.is_some())];
         return if lists.contains(&Some(true)) {
             Found::Misfit
@@ -136,6 +138,7 @@ pub fn read(side: &Path, duration: f64, side_end: f64) -> Found {
             .filter(|s| s.titles.len() == regions.len() && s.titles.iter().any(|t| !t.is_empty()))
             .map(|s| s.titles.clone())
             .unwrap_or_default(),
+        from_markers: source == &paths.markers,
         modified: std::fs::metadata(source).and_then(|m| m.modified()).ok(),
         regions,
     })
@@ -517,6 +520,7 @@ mod tests {
             regions: vec![(0.0, 1.0); tracks],
             album: None,
             titles: Vec::new(),
+            from_markers: true,
             modified: modified.map(Into::into),
         };
         assert_eq!(summary(&saved(5, Some(day(2026))), day(2026)), "5 tracks, Dec 24");

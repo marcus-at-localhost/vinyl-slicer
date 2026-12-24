@@ -140,6 +140,8 @@ impl SlicerApp {
         if w::icon_button(ui, icons::RESET, "Reset", "Reset the split settings", None).clicked() {
             const STEP: &str = "Split settings reset";
             self.settings = Settings::default();
+            // "Reset" is the person's choice, also for "Pauses".
+            self.own_gapless = None;
             self.saved_pauses();
             self.settle_detection(STEP);
             self.record(STEP);
@@ -163,6 +165,7 @@ impl SlicerApp {
         w::section(ui, false, None, |ui| {
             let options = [(false, "Leave out", "Pauses belong to no track"), (true, "Keep", "Each pause stays on the track before it")];
             if w::segmented(ui, "Pauses", &mut self.settings.gapless, &options) {
+                self.own_gapless = None;
                 self.saved_pauses();
                 self.record(if self.settings.gapless { "Pauses kept" } else { "Pauses left out" });
             }

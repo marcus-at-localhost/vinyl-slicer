@@ -43,6 +43,8 @@ const PEAK_BLOCK: usize = 256;
 const TIME_FIX: &str = "Type a time like 3:21.85.";
 /// How short moving a start or an end can make a track.
 pub(crate) const MIN_TRACK_S: f64 = 0.2;
+/// Times closer than this are one time.
+const EXACT_S: f64 = 1e-6;
 
 #[derive(Clone)]
 pub struct Peaks {
@@ -288,6 +290,7 @@ struct Doc {
     album: String,
     edited: bool,
     from_saved: bool,
+    own_gapless: Option<bool>,
     settings: Settings,
     applied: Settings,
     threshold_db: f32,
@@ -429,6 +432,8 @@ pub struct SlicerApp {
     edited: bool,
     /// The cuts are the saved ones, also after edits by hand.
     from_saved: bool,
+    /// The person's "Pauses", while a saved file has chosen `settings.gapless`.
+    own_gapless: Option<bool>,
     /// What the window says about the saved cuts of the side.
     cut_bar: Option<CutBar>,
     selected: Option<usize>,
@@ -647,6 +652,7 @@ impl SlicerApp {
             album: String::new(),
             edited: false,
             from_saved: false,
+            own_gapless: None,
             cut_bar: None,
             selected: None,
             view_start: 0.0,
@@ -1039,10 +1045,8 @@ impl SlicerApp {
         self.scroll_fault_to = None;
         // How many tracks there are is true of one side only.
         self.settings.track_count = 0;
-        // The saved cuts of the side before chose its pauses, not the person.
-        if self.from_saved {
-            self.settings.gapless = self.opened_settings.gapless;
-        }
+        // A side starts with the person's choice, not with that of a file.
+        self.take_own_pauses();
         self.cut_bar = None;
         self.opened_settings = self.settings.clone();
         // The release is not used for the new side until `follow_release` or the person
@@ -1295,6 +1299,7 @@ impl SlicerApp {
 
     /// `titled`: see `settle_detection_from`.
     fn detect_again(&mut self, titled: Option<&split::Titled>) {
+        self.take_own_pauses();
         let (Some(a), Some(an)) = (&self.audio, &self.analysis) else { return };
         let d = detect::detect(an, a.duration(), &self.settings);
         let (start, end, cuts) = detect::place(&d, a.duration(), &self.settings);
@@ -1325,8 +1330,6 @@ impl SlicerApp {
     fn place_saved(&mut self, c: &SavedCuts) {
         /// An end this close to the next start touches it.
         const TOUCH_S: f64 = 0.02;
-        /// Times this close are one time.
-        const EXACT_S: f64 = 1e-6;
         let (Some(first), Some(last)) = (c.regions.first(), c.regions.last()) else { return };
         let old_starts = self.track_starts();
         let old_titles = std::mem::take(&mut self.titles);
@@ -1343,8 +1346,11 @@ impl SlicerApp {
             }
         }
         if c.regions.len() > 1 {
+            self.own_gapless.get_or_insert(self.settings.gapless);
             self.settings.gapless = c.regions.windows(2).all(|pair| (pair[0].1 - pair[1].0).abs() <= TOUCH_S);
         }
+        // Saved cuts are what they are: no track count asks for more pauses.
+        self.settings.track_count = 0;
         self.applied = self.settings.clone();
         self.edited = true;
         self.from_saved = true;
@@ -1366,11 +1372,46 @@ impl SlicerApp {
         self.cut_bar = Some(CutBar::Swap(c));
     }
 
-    /// "Find cuts again": one step, with the person's choice about pauses.
+    /// "Find cuts again": one step.
     fn find_cuts_again(&mut self) {
         self.keep_typed();
-        self.settings.gapless = self.opened_settings.gapless;
         self.redetect("Cuts found again");
+    }
+
+    /// Gives "Pauses" back to the person, if a saved file has chosen it.
+    fn take_own_pauses(&mut self) {
+        if let Some(gapless) = self.own_gapless.take() {
+            self.settings.gapless = gapless;
+        }
+    }
+
+    /// With "Keep", a saved end near the next start follows that start when it moves.
+    /// A start that is back where the last step had it gets its saved end back.
+    /// `k`: the index of the cut that moved.
+    fn saved_end_follows(&mut self, k: usize) {
+        if !self.from_saved || !self.settings.gapless {
+            return;
+        }
+        let Some((pos, Some(pause))) = self.cuts.get(k).map(|c| (c.pos, c.pause)) else { return };
+        let saved = |end: &f64| (end - pause).abs() < EXACT_S;
+        let last = self.history.current().filter(|d| d.cuts.len() == self.cuts.len() && d.cuts[k].pos == pos);
+        if let Some(step) = last {
+            if let Some(&end) = step.end_overrides.get(&k).filter(|&end| saved(end)) {
+                self.end_overrides.insert(k, end);
+            }
+        } else if self.end_overrides.get(&k).is_some_and(saved) {
+            self.end_overrides.remove(&k);
+        }
+    }
+
+    /// With "Leave out", puts back the saved end of track `i` if a join removed it.
+    fn restore_saved_end(&mut self, i: usize) {
+        if !self.from_saved || self.settings.gapless {
+            return;
+        }
+        if let Some(pause) = self.cuts.get(i).and_then(|c| c.pause) {
+            self.end_overrides.entry(i).or_insert(pause);
+        }
     }
 
     /// After a change of "Pauses", the saved ends follow it. Ends moved by hand stay.
@@ -1382,7 +1423,7 @@ impl SlicerApp {
             let Some(pause) = cut.pause else { continue };
             if !self.settings.gapless {
                 self.end_overrides.entry(i).or_insert(pause);
-            } else if self.end_overrides.get(&i).is_some_and(|end| (end - pause).abs() < 1e-6) {
+            } else if self.end_overrides.get(&i).is_some_and(|end| (end - pause).abs() < EXACT_S) {
                 self.end_overrides.remove(&i);
             }
         }
@@ -1609,6 +1650,7 @@ impl SlicerApp {
         } else if let Some(c) = self.cuts.get_mut(i - 1) {
             c.manual |= c.pos != t;
             c.pos = t;
+            self.saved_end_follows(i - 1);
         }
     }
 
@@ -1642,6 +1684,7 @@ impl SlicerApp {
             album: self.album.clone(),
             edited: self.edited,
             from_saved: self.from_saved,
+            own_gapless: self.own_gapless,
             settings: self.settings.clone(),
             applied: self.applied.clone(),
             threshold_db: self.threshold_db,
@@ -1660,6 +1703,7 @@ impl SlicerApp {
         self.album = d.album.clone();
         self.edited = d.edited;
         self.from_saved = d.from_saved;
+        self.own_gapless = d.own_gapless;
         self.settings = d.settings.clone();
         self.applied = d.applied.clone();
         self.threshold_db = d.threshold_db;
@@ -1767,6 +1811,7 @@ impl SlicerApp {
             let later = self.end_overrides.remove(&(i + 1));
             self.set_end(i, later);
             self.shift_overrides(i + 1, false);
+            self.restore_saved_end(i);
             self.renumber_placeholders();
             self.edited = true;
             // The joined track stays selected.
