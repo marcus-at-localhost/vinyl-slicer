@@ -766,7 +766,7 @@ impl SlicerApp {
     /// The demo state that `--screenshot` captures. For design review,
     /// VINYL_SLICER_SHOT_STATE picks other states (comma separated: empty, loading,
     /// error, none, gap, detection, export, export-dialog, original, exporting,
-    /// closing, settings, focus, titles, release, count, tags,
+    /// closing, settings, licenses, focus, titles, release, count, tags,
     /// info, changed, unsaved, replace, menu, fade, saved-cuts), VINYL_SLICER_SHOT_ZOOM an
     /// enlarged UI scale and VINYL_SLICER_SHOT_MIX the Wave to Spectrum slider (0 to 1); see docs/ui-code.md. Without them nothing changes.
     fn screenshot_state(&mut self, ctx: &egui::Context) {
@@ -889,6 +889,9 @@ impl SlicerApp {
         }
         if has("settings") {
             self.dialog = Some(Dialog::Settings);
+        }
+        if has("licenses") {
+            self.dialog = Some(Dialog::Licenses);
         }
         if has("focus") {
             self.focus_title_once = true;
@@ -1040,7 +1043,7 @@ impl SlicerApp {
     fn set_loaded(&mut self, l: Loaded) {
         // Another side ends what was about the one before: its dialogs and problems. The
         // settings are about none.
-        self.dialog.take_if(|d| *d != Dialog::Settings);
+        self.dialog.take_if(|d| !d.is_about_no_side());
         // A drag still held belongs to it: the release does nothing to the new one.
         self.drag = None;
         self.problem.take_if(|p| {
@@ -2233,6 +2236,7 @@ impl SlicerApp {
     fn keys(&mut self, ctx: &egui::Context) {
         use egui::{Event, Key, Modifiers};
         let typing = ctx.text_edit_focused();
+        let reading = self.dialog == Some(Dialog::Licenses);
         let (mut space, mut esc, mut del, mut m, mut home) = (false, false, false, false, false);
         let (mut cleared, mut entered, mut tabbed) = (false, false, false);
         ctx.input_mut(|i| {
@@ -2257,6 +2261,8 @@ impl SlicerApp {
                         return true;
                     }
                     _ if typing => return true,
+                    // The start of the text, not of the music.
+                    Key::Home if reading => return true,
                     Key::Space => &mut space,
                     Key::Delete => &mut del,
                     Key::M => &mut m,

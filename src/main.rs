@@ -7,6 +7,7 @@ mod export;
 mod faults;
 mod ffmpeg;
 mod history;
+mod licenses;
 mod player;
 mod prefs;
 mod saved;

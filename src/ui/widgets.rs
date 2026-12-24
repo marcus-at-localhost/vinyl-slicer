@@ -4,6 +4,8 @@
 //! `why` disables a control and becomes its tooltip. Under test every control checks
 //! that its tooltip is short enough.
 
+use std::sync::Arc;
+
 use eframe::egui::text::LayoutJob;
 use eframe::egui::{
     self, Align, Color32, CornerRadius, Frame, Id, Key, Label, Layout, Margin, Painter, Rect, Response, RichText, Sense,
@@ -83,6 +85,11 @@ pub fn ring(ui: &Ui, rect: Rect) {
     if ui.data(|d| d.get_temp::<Option<Id>>(last_focus())) != Some(focused) {
         ui.scroll_to_rect(rect.expand(RING + RING_W), None);
     }
+    paint_ring(ui, rect);
+}
+
+/// The same without a scroll, for what fills its scroll area.
+fn paint_ring(ui: &Ui, rect: Rect) {
     let mut p = painter(ui);
     p.set_clip_rect(ui.clip_rect().expand(RING + RING_W + 0.5));
     p.rect_stroke(rect.expand(RING), corner(metric::RADIUS + RING as u8), Stroke::new(RING_W, color::FOCUS), StrokeKind::Outside);
@@ -480,9 +487,75 @@ pub fn mix_slider(ui: &mut Ui, mix: &mut f32, width: f32) -> Response {
 /// A dialog with a title, its content and a row of buttons, which `buttons` adds from the
 /// right. True beside what they return when Esc or a click outside asks to leave it.
 pub fn modal<R>(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui), buttons: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
+    modal_of(ctx, metric::DIALOG_W, title, body, buttons)
+}
+
+/// A dialog to read a long `text` in, with the button `Close`. True when it is to close.
+/// The text has the focus when `focus` is set: then the arrow keys scroll it.
+pub fn text_modal(ctx: &egui::Context, title: &str, text: &str, focus: bool) -> bool {
+    let body = |ui: &mut Ui| {
+        let r = long_text(ui, title, text);
+        if focus {
+            r.request_focus();
+        }
+    };
+    let close = |ui: &mut Ui| button(ui, Kind::Secondary, "Close", "", None).clicked();
+    let (closed, left) = modal_of(ctx, metric::DIALOG_TEXT_W, title, body, close);
+    closed || left
+}
+
+/// A text of thousands of lines in a scroll area. It draws only the lines in view.
+fn long_text(ui: &mut Ui, name: &str, text: &str) -> Response {
+    let width = ui.available_width();
+    let font = theme::small();
+    let line_h = ui.fonts_mut(|f| f.row_height(&font)) + 2.0;
+    // The lines are broken once for each width.
+    let key = ui.scope_id().with(("long_text", name, width.to_bits(), ui.pixels_per_point().to_bits()));
+    let lines = ui.data(|d| d.get_temp::<Arc<Vec<String>>>(key)).unwrap_or_else(|| {
+        let broken = |line: &str| {
+            let galley = ui.painter().layout(line.to_owned(), font.clone(), Color32::PLACEHOLDER, width);
+            galley.rows.iter().map(|r| r.text().trim_end().to_owned()).collect::<Vec<_>>()
+        };
+        let lines = Arc::new(text.lines().flat_map(broken).collect::<Vec<_>>());
+        ui.data_mut(|d| d.insert_temp(key, lines.clone()));
+        lines
+    });
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, line_h * lines.len() as f32), Sense::hover());
+    let r = ui.interact(rect, ui.scope_id().with(("long_text", name)), Sense::focusable_noninteractive());
+    r.widget_info(|| {
+        let mut info = WidgetInfo::labeled(egui::Role::Label, true, name);
+        info.current_text_value = Some(text.to_owned());
+        info
+    });
+    let seen = rect.intersect(ui.clip_rect());
+    let first = ((seen.top() - rect.top()) / line_h).max(0.0) as usize;
+    let last = ((seen.bottom() - rect.top()) / line_h).ceil().max(0.0) as usize;
+    for (i, line) in lines.iter().enumerate().take(last).skip(first) {
+        let at = egui::pos2(rect.left(), rect.top() + i as f32 * line_h);
+        ui.painter().text(at, egui::Align2::LEFT_TOP, line, font.clone(), color::LABEL);
+    }
+    if r.has_focus() {
+        let filter = egui::EventFilter { vertical_arrows: true, ..Default::default() };
+        ui.memory_mut(|m| m.set_focus_lock_filter(r.id, filter));
+        let page = seen.height() - line_h;
+        let keys = [
+            (Key::ArrowDown, -3.0 * line_h), (Key::ArrowUp, 3.0 * line_h), (Key::PageDown, -page), (Key::PageUp, page),
+            (Key::End, -rect.height()), (Key::Home, rect.height()),
+        ];
+        for (key, by) in keys {
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
+                ui.scroll_with_delta_animation(Vec2::new(0.0, by), egui::style::ScrollAnimation::none());
+            }
+        }
+        paint_ring(ui, seen);
+    }
+    r
+}
+
+fn modal_of<R>(ctx: &egui::Context, width: f32, title: &str, body: impl FnOnce(&mut Ui), buttons: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let screen = ctx.content_rect().size();
     let modal = egui::Modal::new(Id::unique(("dialog", title))).frame(theme::dialog()).show(ctx, |ui| {
-        ui.set_width(metric::DIALOG_W.min(screen.x - 4.0 * space::XL));
+        ui.set_width(width.min(screen.x - 4.0 * space::XL));
         ui.add(Label::new(RichText::new(title).font(theme::title()).color(color::TEXT)));
         let room = (screen.y - 160.0).max(120.0);
         // Up to `room` at once: an area only offers the height it had the frame before.

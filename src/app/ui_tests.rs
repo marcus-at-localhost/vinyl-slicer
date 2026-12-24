@@ -101,6 +101,7 @@ fn all_texts_of_the_window_are_within_their_limits() {
             (Some(Tool::Repair), Some(Dialog::Export)),
             (Some(Tool::Titles), Some(Dialog::Settings)),
             (Some(Tool::Info), Some(Dialog::Unsaved(Leave::Close))),
+            (Some(Tool::Info), Some(Dialog::Licenses)),
         ];
         for (i, format) in [(0, Format::Flac), (1, Format::Copy), (2, Format::Flac)] {
             for (tool, dialog) in &views {
@@ -5886,7 +5887,7 @@ fn every_control_has_a_name() {
         app.tool = Some(Tool::Split);
         app.updates.found = Some(super::updates::demo_found());
         let replace = Dialog::Replace { files: vec!["Side A.cue".into()], then: super::save::Then::Save(None) };
-        for dialog in [Dialog::Export, Dialog::Settings, Dialog::Unsaved(Leave::Close), replace, Dialog::CancelExport] {
+        for dialog in [Dialog::Export, Dialog::Settings, Dialog::Licenses, Dialog::Unsaved(Leave::Close), replace, Dialog::CancelExport] {
             app.dialog = Some(dialog);
             app = all_named(app, size, false);
         }
@@ -6814,7 +6815,7 @@ fn dialogs_keep_their_buttons_in_a_low_window() {
     for size in SMALL {
         for (dialog, buttons, last) in [
             (Dialog::Export, ["Cancel", "Export"], Some("Album folder")),
-            (Dialog::Settings, ["Cancel", "Save settings"], Some("Download")),
+            (Dialog::Settings, ["Cancel", "Save settings"], Some("Show")),
             (Dialog::Replace { files: many.clone(), then: super::save::Then::Save(None) }, ["Cancel", "Replace"], None),
             (Dialog::Unsaved(Leave::Close), ["Don't save", "Save"], None),
             (Dialog::CancelExport, ["Keep exporting", "Cancel export"], None),
@@ -7727,6 +7728,41 @@ fn the_track_count_belongs_to_one_side() {
     button(&w, "Reset").click();
     w.run_steps(3);
     assert_eq!((w.state().settings.track_count, w.state().slices().len()), (0, 5));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_licenses_open_from_settings_scroll_by_key_and_lead_back() {
+    let dir = settings_folder("licenses");
+    let lines = |w: &Side| -> Vec<String> {
+        shapes(w).into_iter().filter_map(|s| if let egui::Shape::Text(t) = s { Some(t.galley.text().to_owned()) } else { None }).collect()
+    };
+    for size in [[960.0, 600.0], [1440.0, 900.0]] {
+        let mut w = drawn(settings_app(&dir), size);
+        type_fake_token(&mut w);
+        focus(&mut w, "Show");
+        press(&mut w, egui::Key::Enter);
+        assert_eq!(w.state().dialog, Some(Dialog::Licenses));
+        w.run_steps(3);
+        assert!(lines(&w).iter().any(|t| t == "Vinyl Slicer"), "the start: {:?}", lines(&w));
+        press(&mut w, egui::Key::PageDown);
+        w.run_steps(3);
+        assert!(!lines(&w).iter().any(|t| t == "Vinyl Slicer"), "a page further");
+        press(&mut w, egui::Key::End);
+        w.run_steps(3);
+        let end = crate::licenses::text().trim_end().lines().last().unwrap();
+        assert!(lines(&w).iter().any(|t| t == end), "the end: {:?}", lines(&w));
+        assert!(lines(&w).len() < 400, "only the lines in view are painted");
+        press(&mut w, egui::Key::Home);
+        w.run_steps(3);
+        assert!(lines(&w).iter().any(|t| t == "Vinyl Slicer"), "the start again");
+        press(&mut w, egui::Key::Tab);
+        assert!(has_focus(&w, "Close"), "{:?}", focused(&w));
+        press(&mut w, egui::Key::Escape);
+        assert_eq!(w.state().dialog, Some(Dialog::Settings), "Esc closes only the licenses");
+        answer(&mut w, "Save settings");
+        assert_eq!(stored::tokens(), [Some(FAKE_TOKEN.to_owned())], "the draft is still there");
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

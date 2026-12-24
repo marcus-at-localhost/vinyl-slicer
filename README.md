@@ -27,17 +27,13 @@ One side, open and split into five tracks. Flags mark where each track starts an
 
 ### Windows (portable binary)
 
-1. Download `vinyl-slicer-windows.zip` from the [latest release](https://github.com/marcus-at-localhost/vinyl-slicer/releases/latest).
-2. Extract the archive to any folder and run `vinyl-slicer.exe`.
+Download `vinyl-slicer.exe` from the [latest release](https://github.com/marcus-at-localhost/vinyl-slicer/releases/latest), put it in any folder and run it.
 
 You do not need an installer or an external runtime. The binary is not code-signed. Thus Windows SmartScreen can show a warning about an unknown publisher at the first start. Click **More info** and then **Run anyway**.
 
 ### Updating
 
-1. Close Vinyl Slicer.
-2. Download `vinyl-slicer-windows.zip` from the [latest release](https://github.com/marcus-at-localhost/vinyl-slicer/releases/latest).
-3. Extract `vinyl-slicer.exe` over the old file.
-4. Start it again. SmartScreen can show the warning again.
+Close Vinyl Slicer and replace the old `vinyl-slicer.exe` with the new one. SmartScreen can show the warning again.
 
 An update does not change your settings, because they are not in the folder of the program (see [Configuration](#configuration-caches-and-updates)). It also does not change your cut lists and track files. [CHANGELOG.md](CHANGELOG.md) lists the changes.
 
@@ -584,10 +580,12 @@ Pushing a `v*` tag triggers [`.github/workflows/release.yml`](https://github.com
 1. It runs the tests.
 2. It builds `vinyl-slicer.exe`.
 3. It uses the applicable `CHANGELOG.md` section as release notes.
-4. It publishes `vinyl-slicer-windows.zip` to GitHub Releases.
+4. It publishes `vinyl-slicer.exe` to GitHub Releases.
 
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+In the program, **Settings** > **Licenses** shows all license texts, also those of the Rust libraries.
 
 The program includes two fonts under their own licenses: [Inter](https://rsms.me/inter/) (SIL Open Font License 1.1, [assets/INTER-LICENSE.txt](assets/INTER-LICENSE.txt)) and the icons of [Phosphor](https://phosphoricons.com/) (MIT, [assets/PHOSPHOR-LICENSE.txt](assets/PHOSPHOR-LICENSE.txt)).

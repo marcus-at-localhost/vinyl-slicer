@@ -68,19 +68,20 @@ without asking each time.
   2. Change `## [Unreleased]` in the changelog to `## [X.Y.Z] - YYYY-MM-DD`.
   3. Put an empty `## [Unreleased]` above it.
   4. Update the compare links at the bottom.
-  5. Run `cargo build` to update `Cargo.lock`.
+  5. Run `cargo build` to update `Cargo.lock`. If a library changed, also run
+     `python -I assets/collect-licenses.py`.
   6. Run `cargo test`. It fails if the version has no changelog section.
   7. Commit the change.
   8. Set an annotated tag `vX.Y.Z` with the message "Vinyl Slicer vX.Y.Z".
   9. Push `main` and the tag.
-- `release.yml` then builds `vinyl-slicer-windows.zip`. It uses the changelog
+- `release.yml` then builds `vinyl-slicer.exe`. It uses the changelog
   section of the version as release text and attaches both to a GitHub release.
 - Never mark a release as pre-release or draft, unless users must not get it.
   The update check ignores such releases.
 - Never publish a version whose build or tests failed. Say in the summary which
   number was published and what it changes.
 - After publishing, check that the "Release" run succeeded and that the release
-  carries `vinyl-slicer-windows.zip` before calling the version published:
+  carries `vinyl-slicer.exe` before calling the version published:
   `https://api.github.com/repos/marcus-at-localhost/vinyl-slicer/releases` and
   `.../actions/runs`. If the API cannot be reached, ask the user to look at the
   Releases page.

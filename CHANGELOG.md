@@ -10,6 +10,16 @@ person using the program, not for developers.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-24
+
+### Added
+
+- **Settings** shows the licenses of the program, its fonts and its libraries.
+
+### Changed
+
+- The download is only `vinyl-slicer.exe`, no zip file. To update, replace the old file.
+
 ## [0.9.1] - 2026-12-24
 
 ### Changed
@@ -292,7 +302,8 @@ person using the program, not for developers.
   (with ffmpeg), tagged with titles from Discogs.
 - Command line for the same steps without the window.
 
-[Unreleased]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.7.0...v0.8.0

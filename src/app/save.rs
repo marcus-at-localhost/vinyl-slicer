@@ -232,7 +232,7 @@ impl SlicerApp {
     /// Leaves without a question.
     pub(super) fn go(&mut self, ctx: &egui::Context, to: Leave) {
         // Settings are about no side: with another one they stay open, with what is typed.
-        self.dialog.take_if(|d| *d != Dialog::Settings || to == Leave::Close);
+        self.dialog.take_if(|d| !d.is_about_no_side() || to == Leave::Close);
         match to {
             Leave::Close => {
                 self.loading = None;

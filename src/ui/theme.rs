@@ -95,6 +95,8 @@ pub mod metric {
     pub const FOOT_H: f32 = 36.0;
     /// Width of a dialog's content.
     pub const DIALOG_W: f32 = 340.0;
+    /// The same for a dialog with a long text.
+    pub const DIALOG_TEXT_W: f32 = 560.0;
 
     /// Height of buttons, fields and segmented controls.
     pub const BUTTON_H: f32 = 28.0;

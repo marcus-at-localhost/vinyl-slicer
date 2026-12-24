@@ -44,6 +44,8 @@ Other modules:
 - `src/saved.rs` reads the cut lists beside a side and decides which list counts. It does not
   use the window. The window and the command line share it.
 - `src/prefs.rs` knows the settings folder and remembers the view in `window.txt`.
+- `src/licenses.rs` holds the license texts. `assets/collect-licenses.py` builds the part for
+  the libraries. Run it after each change of `Cargo.lock`.
 - `src/history.rs` keeps the states of the cut list for Undo and Redo. It is generic and has
   its own tests. `SlicerApp` saves a `Doc` (cut list, titles, detection settings) in it and
   records a step after each edit.
@@ -59,7 +61,7 @@ Other modules:
   `problem`.
 - Bars: `problem_bar`, `notice_bar`.
 - Frame: `side_name`, `time_display`, `footer_text`, `footer_value`, `meter`,
-  `clip_light`, `mix_slider`, `modal`.
+  `clip_light`, `mix_slider`, `modal`, `text_modal` (a long text to read).
 - Structure: `panel_header`, `section`, `fold`.
 - Table: `toolbar`, `table_head`, `table_row`, `cell_text`, `cell_field`, `cell_time`,
   `check_mark`. The fault list also uses `table_row` and `cell_text`. A cell field is as high
@@ -511,6 +513,7 @@ For a design review, these environment variables select other states. Without th
 | `exporting` | Progress in the top bar |
 | `closing` | The question when the user closes the window during an export |
 | `settings` | The Settings dialog |
+| `licenses` | The license texts |
 | `changed` | The demo side as if it had a file, with a cut and a fault not saved |
 | `unsaved`, `replace` | The same with one of the two questions |
 | `menu` | The Save menu |

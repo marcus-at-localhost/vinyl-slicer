@@ -22,12 +22,21 @@ const DEVELOPER_PAGE: &str = "https://www.discogs.com/settings/developers";
 pub(super) enum Dialog {
     Export,
     Settings,
+    /// The license texts, opened from Settings. Close goes back there.
+    Licenses,
     /// These files exist and may hold something of the person's.
     Replace { files: Vec<String>, then: Then },
     /// The side has unsaved changes.
     Unsaved(Leave),
     /// The window is to be closed while an export runs.
     CancelExport,
+}
+
+impl Dialog {
+    /// Settings and the licenses are about no side: they stay open when another one opens.
+    pub fn is_about_no_side(&self) -> bool {
+        matches!(self, Dialog::Settings | Dialog::Licenses)
+    }
 }
 
 /// What the Settings dialog holds until `Save settings`. It is never printed: it may hold
@@ -112,8 +121,8 @@ fn focus_safe(safe: &egui::Response, take: bool) {
 
 impl SlicerApp {
     pub(super) fn dialog_window(&mut self, ctx: &egui::Context) {
-        // A draft lasts as long as its dialog.
-        if self.dialog != Some(Dialog::Settings) {
+        // A draft lasts as long as its dialog and the licenses on top of it.
+        if !self.dialog.as_ref().is_some_and(Dialog::is_about_no_side) {
             self.settings_draft = None;
             self.settings_error = None;
             // A typed token does not stay in the undo history of its field.
@@ -140,6 +149,11 @@ impl SlicerApp {
         match &dialog {
             Dialog::Export => self.export_dialog(ctx, take),
             Dialog::Settings => self.settings_dialog(ctx, take),
+            Dialog::Licenses => {
+                if w::text_modal(ctx, "Licenses", crate::licenses::text(), take) {
+                    self.dialog = Some(Dialog::Settings);
+                }
+            }
             Dialog::Replace { files, then } => self.replace_dialog(ctx, files, then, take),
             Dialog::Unsaved(to) => self.unsaved_dialog(ctx, to, take),
             Dialog::CancelExport => self.cancel_export_dialog(ctx, take),
@@ -239,6 +253,7 @@ impl SlicerApp {
             w::forget_row(ctx, TOKEN_LABEL);
             SettingsDraft { daily, ..Default::default() }
         });
+        let mut licenses = false;
         let (answer, left) = w::modal(
             ctx,
             "Settings",
@@ -247,6 +262,11 @@ impl SlicerApp {
                 self.token_row(ui, &mut draft);
                 self.ffmpeg_row(ui, &mut draft);
                 w::section(ui, false, Some("Updates"), |ui| self.updates_section(ui, &mut draft.daily));
+                w::section(ui, false, None, |ui| {
+                    if w::action_row(ui, "Licenses", "", "", "Show", "The program, its fonts and libraries") {
+                        licenses = true;
+                    }
+                });
                 if let Some((what, cause)) = &self.settings_error {
                     w::problem_with(ui, what, "Try again.", cause);
                 }
@@ -266,7 +286,12 @@ impl SlicerApp {
                 }
             }
             Some(_) => self.dialog = None,
-            None => self.settings_draft = Some(draft),
+            None => {
+                self.settings_draft = Some(draft);
+                if licenses {
+                    self.dialog = Some(Dialog::Licenses);
+                }
+            }
         }
     }
 

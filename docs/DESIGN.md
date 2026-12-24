@@ -307,6 +307,7 @@ The app has one dark theme and no theme or color setting. A light theme needs it
 | Esc | Cancel a drag. If there is no drag, close the top item: menu, dialog, fault selection, then the panel |
 
 - Every action works from the keyboard. The focus ring is always visible and sits 2 points outside the control, because `FOCUS` on `PRIMARY` is only 2.7:1.
+- In `Licenses`, Up, Down, Page Up, Page Down, Home and End scroll the text.
 - Arrow keys change a focused slider and do nothing else at the same time.
 - Every control has an accessible name that starts with its visible label.
 - Click targets are at least 24 × 24.
@@ -330,6 +331,7 @@ Name no other software products or brands in the interface, docs, comments or co
 
 | Exception | Reason |
 | --- | --- |
+| `Licenses`, opened from Settings, is a dialog with only a text and `Close` | The program is one file. The licenses ask that each copy carries their texts |
 | The track table takes 244 below the waveform | Checking the cuts means comparing all tracks with the waveform at once |
 | The footer shows no selection length | The table shows it |
 | The accent is close to the blue of the spectrum | The owner chose it. The outlined selection frame keeps the selection visible |
