@@ -190,11 +190,7 @@ fn paint_dot(p: &Painter, rect: Rect, dot: Dot) {
 fn square_button(ui: &mut Ui, icon: &str, name: &str, on: Option<bool>) -> Response {
     let in_panel = ui.stack().iter().any(|s| s.tags().contains(PANEL_ICONS));
     let size = if in_panel { metric::ICON } else { metric::ICON_BAR };
-    sized_button(ui, metric::BUTTON_L, size, icon, name, on)
-}
-
-fn sized_button(ui: &mut Ui, side: f32, size: f32, icon: &str, name: &str, on: Option<bool>) -> Response {
-    let (rect, r) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
+    let (rect, r) = ui.allocate_exact_size(Vec2::splat(metric::BUTTON_L), Sense::click());
     describe(&r, egui::Role::Button, name, on);
     let (hovered, focused) = look(&r);
     let ink = match (r.enabled(), hovered || on == Some(true)) {
@@ -239,9 +235,25 @@ pub fn dot_button(ui: &mut Ui, icon: &str, name: &str, dot: Option<Dot>, why: Op
 /// A tool of the strip, selected while its panel is open. `name` is the tooltip too.
 pub fn strip_button(ui: &mut Ui, icon: &str, name: &str, on: bool, dot: Option<Dot>, why: Option<&str>) -> Response {
     let r = gated(ui, why, |ui| {
-        let r = sized_button(ui, metric::STRIP_ICON, metric::ICON_STRIP, icon, name, Some(on));
+        let (rect, r) = ui.allocate_exact_size(Vec2::splat(metric::STRIP_ICON), Sense::click());
+        describe(&r, egui::Role::Button, name, Some(on));
+        let (hovered, focused) = look(&r);
+        let ink = match (r.enabled(), hovered || on) {
+            (false, _) => color::OFF,
+            (true, true) => color::TEXT,
+            (true, false) => color::LABEL,
+        };
+        let p = painter(ui);
+        // No blue edge: that is for the selection and the focus. Hovering is fainter than open.
+        if on || hovered {
+            p.rect_filled(rect, corner(metric::RADIUS), if on { color::HOVER } else { color::BUTTON });
+        }
+        p.text(rect.center(), egui::Align2::CENTER_CENTER, icon, theme::icon(metric::ICON_STRIP), ink);
         if let Some(dot) = dot {
-            paint_dot(&painter(ui), r.rect, dot);
+            paint_dot(&p, rect, dot);
+        }
+        if focused {
+            ring(ui, rect);
         }
         r
     });
@@ -1779,6 +1791,31 @@ mod tests {
         };
         assert_eq!(edges(false), 0);
         assert_eq!(edges(true), 1);
+    }
+
+    #[test]
+    fn an_open_tool_has_a_gray_fill_and_no_blue_edge() {
+        let look = |on: bool, hover: bool| {
+            let mut w = harness((), move |ui, _| {
+                strip_button(ui, icons::POWER, "Split", on, None, None);
+            });
+            if hover {
+                w.get_by_label("Split").hover();
+            }
+            w.run_steps(3);
+            let rects = w.output().shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) => Some((r.fill, r.stroke)),
+                _ => None,
+            });
+            let rects: Vec<_> = rects.collect();
+            assert!(rects.iter().all(|(_, s)| s.color != color::FOCUS || s.width == 0.0), "{rects:?}");
+            let has = |c| rects.iter().any(|(f, _)| *f == c);
+            (has(color::HOVER), has(color::BUTTON))
+        };
+        assert_eq!(look(false, false), (false, false));
+        assert_eq!(look(false, true), (false, true));
+        assert_eq!(look(true, false), (true, false));
+        assert_eq!(look(true, true), (true, false));
     }
 
     #[test]

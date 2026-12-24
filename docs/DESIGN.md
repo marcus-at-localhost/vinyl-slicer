@@ -83,7 +83,7 @@ One word for one thing, everywhere.
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- The strip picks the tool. One panel is open at a time; clicking the active icon closes it.
+- The strip picks the tool. One panel is open at a time; clicking the active icon closes it. The open tool has a `HOVER` fill and a `TEXT` icon, never a `FOCUS` edge; a hovered one has a `BUTTON` fill.
 - Transport, position, undo, redo, Save and Export are in the top bar only.
 - Transport and output meter stay visible and usable with every panel. Playback continues while controls change.
 - The footer shows state, never instructions.
@@ -206,7 +206,7 @@ All values are named constants in `src/ui/theme.rs`. Shared controls are in `src
 | `OFF` | `#636367` | Disabled |
 | `ACCENT` | `#2AABEE` | Primary button with `CANVAS` text, selection tint |
 | `ACCENT_HOVER` | `#4DB9F1` | Primary button, hovered |
-| `FOCUS` | `#7CCBF5` | Focus ring, selection frame, selected tiles, edge of the open tool and of an icon toggle that is on, "changed" dot |
+| `FOCUS` | `#7CCBF5` | Focus ring, selection frame, selected tiles, edge of an icon toggle that is on, "changed" dot |
 | `OK` | `#5FBF8A` | Status and meter only |
 | `WARN` | `#E3A83C` | Status and meter only |
 | `BAD` | `#F0706A` | Status and meter only |
@@ -293,3 +293,4 @@ Name no other software products or brands in the interface, docs, comments or co
 | The Wave to Spectrum slider has no label row | The words at its ends name it |
 | The save state does not tell lossless from destructive | The app never changes the source audio |
 | The meter shows no loudness | The app does not measure it |
+| The fill of the open tool is below 3:1 | The open panel beside it carries the tool's name. A `FOCUS` edge would read as selection or keyboard focus |
