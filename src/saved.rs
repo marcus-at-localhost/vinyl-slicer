@@ -308,6 +308,21 @@ mod tests {
     }
 
     #[test]
+    fn one_damaged_end_makes_the_marker_list_unreadable() {
+        let side = side("damaged-end");
+        write(&side, &GOOD, "T", MARKERS);
+        let list = side.with_extension("txt");
+        let text = std::fs::read_to_string(&list).unwrap();
+        let damaged = text.replace("00:01:00,00000000", "soon");
+        assert_ne!(damaged, text);
+        std::fs::write(&list, damaged).unwrap();
+        assert_eq!(found(&side), Found::Unreadable);
+        write(&side, &[(6.0, 31.0), (33.0, 61.0)], "T", CUE);
+        assert_regions(&cuts(&side), &[(6.0, 31.0), (33.0, 95.0)]);
+        done(&side);
+    }
+
+    #[test]
     fn a_list_that_cannot_be_opened_is_unreadable() {
         for ext in ["txt", "cue"] {
             let side = side(&format!("closed-{ext}"));

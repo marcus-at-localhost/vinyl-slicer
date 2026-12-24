@@ -410,12 +410,13 @@ pub fn parse_rx_markers(text: &str) -> Result<Vec<(f64, f64)>, String> {
         if c.len() < 2 || c[1].trim().is_empty() {
             continue;
         }
-        let a = parse_rx_time(c[1]).ok_or_else(|| format!("Can't read the time: {}", line.trim()))?;
-        let b = c
-            .get(2)
-            .filter(|x| !x.trim().is_empty())
-            .and_then(|x| parse_rx_time(x))
-            .unwrap_or(a);
+        let time = |t: &str| parse_rx_time(t).ok_or_else(|| format!("Can't read the time: {}", line.trim()));
+        let a = time(c[1])?;
+        // A marker without an end is a point.
+        let b = match c.get(2).filter(|x| !x.trim().is_empty()) {
+            Some(end) => time(end)?,
+            None => a,
+        };
         out.push((a, b));
     }
     out.sort_by(|x, y| x.0.total_cmp(&y.0));
@@ -876,6 +877,19 @@ mod tests {
         let text = "Marker file version: 1\nTime format: Time\nRegion 1\tsoon\t\t\n";
         let e = parse_rx_markers(text).unwrap_err();
         assert!(e.starts_with("Can't read the time: Region 1"), "{e}");
+    }
+
+    #[test]
+    fn an_unreadable_end_time_is_reported_like_a_start_time() {
+        let text = "Marker file version: 1\nTime format: Time\nRegion 1\t00:00:05\tsoon\t\n";
+        let e = parse_rx_markers(text).unwrap_err();
+        assert!(e.starts_with("Can't read the time: Region 1"), "{e}");
+    }
+
+    #[test]
+    fn a_marker_without_an_end_is_a_point() {
+        let text = "Marker file version: 1\nTime format: Time\nMarker 1\t00:00:05\nMarker 2\t00:00:06\t\t\nMarker 3\t00:00:07\t  \t\n";
+        assert_eq!(parse_rx_markers(text).unwrap(), [(5.0, 5.0), (6.0, 6.0), (7.0, 7.0)]);
     }
 
     /// Reads the file without the help of ffmpeg, which accepts more than other readers.
