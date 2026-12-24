@@ -105,7 +105,9 @@ impl SlicerApp {
         let s = if n == 1 { "" } else { "s" };
         w::problem(ui, &format!("Release lists {n} track{s}, found {found}"), "");
         // As "Split again": it replaces hand-set cuts, and says so first.
-        if self.edited {
+        if self.from_saved {
+            w::note(ui, "Replaces your saved cuts.");
+        } else if self.edited {
             w::note(ui, "Replaces your hand-set cuts.");
         }
         let split = !self.edited && self.settings == self.applied && self.applied.track_count as usize == n;

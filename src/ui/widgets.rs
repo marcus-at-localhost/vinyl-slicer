@@ -1289,17 +1289,48 @@ pub fn problem_bar(ui: &mut Ui, what: &str, fix: &str, cause: &str, actions: &[(
                 ui.set_min_width(text_w);
                 problem_lines(ui, what, fix, cause, fix_rows);
             });
-            ui.allocate_ui_with_layout(Vec2::new(buttons, metric::BUTTON_L), Layout::left_to_right(Align::Center), |ui| {
-                for (i, (text, tip)) in actions.iter().enumerate() {
-                    if button(ui, Kind::Secondary, text, tip, None).clicked() {
-                        clicked = Some(i);
-                    }
-                }
-                dismissed = icon_button(ui, icons::CLOSE, "Dismiss", "Dismiss", None).clicked();
-            });
+            dismissed = bar_buttons(ui, buttons, actions, &mut clicked);
         });
     });
     (dismissed, clicked)
+}
+
+/// The bar for a fact about the side, on one line: `what`, then the quieter `detail`,
+/// the `actions` and a button to close it. In a narrow window `detail` is cut first.
+/// True when the close button was clicked, and the index of the clicked action.
+pub fn notice_bar(ui: &mut Ui, what: &str, detail: &str, actions: &[(&str, &str)]) -> (bool, Option<usize>) {
+    let (mut dismissed, mut clicked) = (false, None);
+    Frame::new().fill(color::CHROME).inner_margin(Margin::symmetric(space::M as i8, space::S as i8)).show(ui, |ui| {
+        // In reading order, which is the order of Tab: the text has what the buttons leave.
+        ui.horizontal_top(|ui| {
+            let gap = ui.spacing().item_spacing.x;
+            let buttons = metric::BUTTON_L + actions.iter().map(|a| button_width(ui, a.0) + gap).sum::<f32>();
+            let text_w = ui.available_width() - buttons - gap;
+            ui.allocate_ui_with_layout(Vec2::new(text_w, metric::BUTTON_L), Layout::left_to_right(Align::Center), |ui| {
+                ui.set_min_size(Vec2::new(text_w, metric::BUTTON_L));
+                ui.add(Label::new(RichText::new(what).color(color::TEXT)).truncate());
+                if !detail.is_empty() {
+                    ui.add(Label::new(RichText::new(detail).color(color::DIM)).truncate());
+                }
+            });
+            dismissed = bar_buttons(ui, buttons, actions, &mut clicked);
+        });
+    });
+    (dismissed, clicked)
+}
+
+/// The buttons at the right end of a bar, `width` wide. True when the close button was
+/// clicked.
+fn bar_buttons(ui: &mut Ui, width: f32, actions: &[(&str, &str)], clicked: &mut Option<usize>) -> bool {
+    ui.allocate_ui_with_layout(Vec2::new(width, metric::BUTTON_L), Layout::left_to_right(Align::Center), |ui| {
+        for (i, (text, tip)) in actions.iter().enumerate() {
+            if button(ui, Kind::Secondary, text, tip, None).clicked() {
+                *clicked = Some(i);
+            }
+        }
+        icon_button(ui, icons::CLOSE, "Dismiss", "Dismiss", None).clicked()
+    })
+    .inner
 }
 
 /// A short result over the waveform, centered with its lower edge at `bottom`.

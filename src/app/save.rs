@@ -13,6 +13,7 @@ use std::sync::atomic::Ordering;
 
 use eframe::egui;
 
+use super::cutbar::BarAction;
 use super::dialogs::Dialog;
 use super::frame::About;
 use super::SlicerApp;
@@ -66,6 +67,8 @@ pub(super) enum Then {
 pub(super) enum Pending {
     Save(Option<Leave>),
     Leave(Leave),
+    /// A button of the bar for saved cuts.
+    Bar(BarAction),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -201,7 +204,7 @@ impl SlicerApp {
     }
 
     /// Whether `what` has to wait for the focused field to be left.
-    fn wait_for_field(&mut self, ctx: &egui::Context, what: Pending) -> bool {
+    pub(super) fn wait_for_field(&mut self, ctx: &egui::Context, what: Pending) -> bool {
         let typing = ctx.text_edit_focused();
         if typing {
             self.pending = Some(what);
@@ -417,6 +420,10 @@ impl SlicerApp {
                     causes.push(format!("{}: {e}", f.path.display()));
                 }
             }
+        }
+        // What the bar says about the saved cuts is past.
+        if written.iter().any(|w| matches!(w, What::Cue | What::Llc | What::Markers)) {
+            self.cut_bar = None;
         }
         let mut left_out = None;
         if failed.iter().all(|f| f.0 == What::Faults) {

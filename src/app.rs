@@ -757,7 +757,7 @@ impl SlicerApp {
     /// VINYL_SLICER_SHOT_STATE picks other states (comma separated: empty, loading,
     /// error, none, gap, detection, export, export-dialog, original, exporting,
     /// closing, settings, focus, titles, release, count, tags,
-    /// info, changed, unsaved, replace, menu, fade), VINYL_SLICER_SHOT_ZOOM an
+    /// info, changed, unsaved, replace, menu, fade, saved-cuts), VINYL_SLICER_SHOT_ZOOM an
     /// enlarged UI scale and VINYL_SLICER_SHOT_MIX the Wave to Spectrum slider (0 to 1); see docs/ui-code.md. Without them nothing changes.
     fn screenshot_state(&mut self, ctx: &egui::Context) {
         let states = std::env::var("VINYL_SLICER_SHOT_STATE").unwrap_or_default().to_ascii_lowercase();
@@ -806,6 +806,9 @@ impl SlicerApp {
         self.player.seek(41.3);
         if !has("none") {
             self.select_track(Some(2), false);
+        }
+        if has("saved-cuts") {
+            self.show_demo_saved_cuts();
         }
         if has("gap") {
             // The timeline is zoomed onto the longest pause, with music on both
@@ -1113,7 +1116,16 @@ impl SlicerApp {
         self.look_for_names_file();
         // Faults marked earlier for this side ("<name>-faults.txt").
         self.load_faults_beside();
-        self.toast(found_text(tracks, unsure, names_read, self.faults.len()));
+        if self.from_saved {
+            // The bar says what became of the tracks.
+            let text = with_counts(String::new(), names_read, self.faults.len());
+            self.toast = None;
+            if !text.is_empty() {
+                self.toast(text);
+            }
+        } else {
+            self.toast(found_text(tracks, unsure, names_read, self.faults.len()));
+        }
         // The history belongs to this side: the state as loaded is the first one.
         self.history.reset(self.doc());
         if used {
@@ -1346,8 +1358,12 @@ impl SlicerApp {
             }
         }
         if c.regions.len() > 1 {
-            self.own_gapless.get_or_insert(self.settings.gapless);
-            self.settings.gapless = c.regions.windows(2).all(|pair| (pair[0].1 - pair[1].0).abs() <= TOUCH_S);
+            let gapless = c.regions.windows(2).all(|pair| (pair[0].1 - pair[1].0).abs() <= TOUCH_S);
+            // The person's choice is kept aside only where the file has another one.
+            if gapless != self.settings.gapless {
+                self.own_gapless.get_or_insert(self.settings.gapless);
+                self.settings.gapless = gapless;
+            }
         }
         // Saved cuts are what they are: no track count asks for more pauses.
         self.settings.track_count = 0;
@@ -2380,6 +2396,7 @@ impl SlicerApp {
 
         self.top_bar(ui);
         self.problem_bar(ui);
+        self.cut_bar(ui);
         // Tab goes in the order things are drawn: table, panel, strip, footer. So their
         // places are fixed first. The waveform takes no focus and comes last: a field has
         // then applied what was typed before a click there moves the rows.
@@ -2447,6 +2464,7 @@ impl SlicerApp {
         match due {
             Some(Pending::Save(then)) => self.save(&ctx, then),
             Some(Pending::Leave(to)) => self.leave(&ctx, to),
+            Some(Pending::Bar(asked)) => self.bar_action(&ctx, asked),
             None => {}
         }
         self.drop_overlay(&ctx);
@@ -2553,8 +2571,14 @@ fn found_text(tracks: usize, unsure: usize, names: usize, faults: usize) -> Stri
     let s = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     let mut text = s(tracks, "track");
     text.push_str(&if unsure > 0 { format!(", {unsure} to check") } else { " found".into() });
+    with_counts(text, names, faults)
+}
+
+/// `text` with the names and faults that were read, as far as a toast holds them.
+fn with_counts(mut text: String, names: usize, faults: usize) -> String {
     for (n, what) in [(names, "name"), (faults, "fault")] {
-        let part = format!(" · {}", s(n, what));
+        let gap = if text.is_empty() { "" } else { " · " };
+        let part = format!("{gap}{n} {what}{}", if n == 1 { "" } else { "s" });
         if n > 0 && text.chars().count() + part.chars().count() <= frame::TOAST_CHARS {
             text.push_str(&part);
         }

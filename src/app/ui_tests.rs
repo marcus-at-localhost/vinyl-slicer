@@ -8588,3 +8588,257 @@ fn the_last_end_goes_before_an_older_list() {
     assert_problem(&app, "Last track's end not saved", "Also choose RX marker list in the Save menu.");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// ------------------------------------------------------------------ the bar for saved cuts
+
+/// The side with saved cuts in a window, ready for the bar.
+fn with_bar(name: &str, size: [f32; 2]) -> (Side, PathBuf) {
+    let (app, dir) = opened_with(name, &all_lists(&saved_regions(), &[]));
+    (drawn(app, size), dir)
+}
+
+fn shows(w: &Side, text: &str) -> bool {
+    w.query_by_label(text).is_some()
+}
+
+fn click_button(w: &mut Side, name: &str) {
+    button(w, name).click();
+    w.run_steps(3);
+}
+
+#[test]
+fn the_bar_swaps_between_saved_and_new_cuts() {
+    let (mut w, dir) = with_bar("bar-swap", [1440.0, 900.0]);
+    let app = w.state();
+    let Some(CutBar::Swap(c)) = &app.cut_bar else { panic!("no swap bar") };
+    let summary = crate::saved::summary(c, chrono::Local::now());
+    assert!(shows(&w, "Saved cuts loaded") && shows(&w, &summary));
+    let saved = w.state().slices();
+    click_button(&mut w, "Find cuts again");
+    let found = w.state().slices();
+    assert_ne!(found, saved);
+    assert!(shows(&w, "New cuts found") && shows(&w, &format!("{} tracks", found.len())));
+    assert!(!shows(&w, "Saved cuts loaded"));
+    click_button(&mut w, "Use saved cuts");
+    assert_eq!(w.state().slices(), saved);
+    assert!(shows(&w, "Saved cuts loaded"));
+    ctrl(&mut w, egui::Key::Z);
+    assert_eq!(w.state().slices(), found);
+    assert!(shows(&w, "New cuts found"));
+    ctrl(&mut w, egui::Key::Z);
+    assert!(shows(&w, "Saved cuts loaded"));
+    ctrl(&mut w, egui::Key::Y);
+    assert!(shows(&w, "New cuts found"));
+    // The count follows the tracks. One track is singular.
+    let app = w.state_mut();
+    while !app.cuts.is_empty() {
+        app.join_with_previous(1);
+    }
+    w.run_steps(3);
+    assert!(shows(&w, "1 track"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_bar_closes_and_stays_closed() {
+    let (mut w, dir) = with_bar("bar-close", [1440.0, 900.0]);
+    click_button(&mut w, "Find cuts again");
+    let found = w.state().slices();
+    click_button(&mut w, "Dismiss");
+    assert!(w.state().cut_bar.is_none());
+    assert!(!shows(&w, "New cuts found") && !shows(&w, "Use saved cuts"));
+    assert_eq!(w.state().slices(), found);
+    ctrl(&mut w, egui::Key::Z);
+    assert!(w.state().from_saved);
+    assert!(w.state().cut_bar.is_none() && !shows(&w, "Saved cuts loaded"));
+    ctrl(&mut w, egui::Key::Y);
+    assert!(w.state().cut_bar.is_none() && !shows(&w, "New cuts found"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn saving_closes_the_bar() {
+    let (mut w, dir) = with_bar("bar-save", [1440.0, 900.0]);
+    w.state_mut().save(&egui::Context::default(), None);
+    w.run_steps(3);
+    assert!(w.state().problem.is_none() && w.state().dialog.is_none());
+    assert!(w.state().cut_bar.is_none() && !shows(&w, "Saved cuts loaded"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_save_that_reports_an_older_list_closes_the_bar() {
+    let (mut app, dir) = opened_with("bar-older", &all_lists(&saved_regions(), &[]));
+    app.sidecar = SidecarChoice { cue: true, llc: false, markers: false };
+    let start = app.slices()[1].0;
+    app.set_start(1, Some(start + 1.0));
+    app.remember_file(&dir.join("Side.cue"));
+    app.save(&egui::Context::default(), None);
+    assert_eq!(app.problem.as_ref().map(|p| p.what.as_str()), Some("Older marker list has other cuts"));
+    assert!(app.cut_bar.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_save_that_writes_no_cut_list_keeps_the_bar() {
+    let (mut app, dir) = opened_with("bar-no-list", &all_lists(&saved_regions(), &[]));
+    app.sidecar = SidecarChoice { cue: false, llc: false, markers: false };
+    app.save_faults_too = true;
+    app.save(&egui::Context::default(), None);
+    assert!(app.cut_bar.is_some());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_problem_goes_before_the_bar() {
+    let (mut w, dir) = with_bar("bar-problem", [1440.0, 900.0]);
+    w.state_mut().report(About::Open, "Can't open Side B.opus", "This format needs ffmpeg, a free helper program.");
+    w.run_steps(3);
+    assert!(shows(&w, "Can't open Side B.opus"));
+    assert!(!shows(&w, "Saved cuts loaded") && !shows(&w, "Find cuts again"));
+    click_button(&mut w, "Dismiss");
+    assert!(!shows(&w, "Can't open Side B.opus"));
+    assert!(shows(&w, "Saved cuts loaded") && shows(&w, "Find cuts again"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_bar_for_unusable_lists_has_no_swap_button() {
+    let markers = SidecarChoice { cue: false, llc: false, markers: true };
+    for (name, files, text) in [
+        ("bar-misfit", lists(&[(1.0, 9000.0)], &[], markers), "Saved cuts don't fit this side"),
+        ("bar-unreadable", vec![("Side.cue".into(), "bought in Leipzig".into())], "Can't read saved cuts"),
+    ] {
+        let (app, dir) = opened_with(name, &files);
+        let w = drawn(app, [1440.0, 900.0]);
+        assert!(shows(&w, text) && shows(&w, "Dismiss"), "{text}");
+        assert!(!shows(&w, "Find cuts again") && !shows(&w, "Use saved cuts"), "{text}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn the_cut_bar_fits_at_640_by_400() {
+    let size = [640.0 + 2.0 * EDGE_PAD, 400.0 + 2.0 * EDGE_PAD];
+    let (mut app, dir) = opened_with("bar-small", &all_lists(&saved_regions(), &[]));
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
+    for name in ["Find cuts again", "Use saved cuts"] {
+        let w = drawn(app, size);
+        controls_are_inside(&w, size, name);
+        texts_are_whole(&w, name);
+        for label in [name, "Dismiss"] {
+            let r = button(&w, label).rect();
+            assert!(window.contains_rect(r), "{label}: {r:?}");
+        }
+        let wave = w.get_by_label("Waveform").rect().height() - 22.0;
+        assert!(wave >= 60.0, "{wave}");
+        app = taken(w);
+        app.find_cuts_again();
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_narrow_bar_cuts_its_text_and_keeps_its_buttons() {
+    let size = [330.0, 100.0];
+    let mut w = Harness::builder().with_size(size).with_context_setup(crate::ui::theme::apply).build_ui(|ui| {
+        let actions = [("Find cuts again", "Find the pauses with the split settings")];
+        crate::ui::widgets::notice_bar(ui, "Saved cuts loaded", "24 tracks, Dec 24, 2025", &actions);
+    });
+    w.run_steps(3);
+    for name in ["Find cuts again", "Dismiss"] {
+        let r = w.get_by_label(name).rect();
+        assert!(r.left() >= 0.0 && r.right() <= size[0], "{name}: {r:?}");
+    }
+    assert!(w.get_by_label("Saved cuts loaded").rect().right() <= w.get_by_label("Find cuts again").rect().left());
+}
+
+#[test]
+fn the_bar_works_from_the_keyboard() {
+    let (mut w, dir) = with_bar("bar-keys", [1440.0, 900.0]);
+    button(&w, "Find cuts again").focus();
+    w.run_steps(3);
+    press(&mut w, egui::Key::Enter);
+    assert!(shows(&w, "New cuts found"));
+    assert_eq!(focused(&w), ["Use saved cuts"]);
+    press(&mut w, egui::Key::Enter);
+    assert!(shows(&w, "Saved cuts loaded"));
+    assert_eq!(focused(&w), ["Find cuts again"]);
+    press(&mut w, egui::Key::Tab);
+    assert_eq!(focused(&w), ["Dismiss"]);
+    press(&mut w, egui::Key::Enter);
+    assert!(w.state().cut_bar.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_time_being_typed_applies_before_the_bar_acts() {
+    let (mut w, dir) = with_bar("bar-typed", [1440.0, 900.0]);
+    let saved = w.state().slices();
+    let start = saved[1].0;
+    let field = w.get_by_label("Start of track 2").rect().center();
+    click(&mut w, field, egui::PointerButton::Primary);
+    w.run_steps(3);
+    ctrl(&mut w, egui::Key::A);
+    w.get_by_label("Start of track 2").type_text(&format!("{}", start + 1.0));
+    w.run_steps(2);
+    let find = button(&w, "Find cuts again").rect().center();
+    click(&mut w, find, egui::PointerButton::Primary);
+    w.run_steps(3);
+    // The typed start went to the saved cuts, not to the new ones.
+    assert_eq!(w.state().slices(), demo_app().slices());
+    w.state_mut().undo();
+    assert!((w.state().slices()[1].0 - (start + 1.0)).abs() < 0.001);
+    assert!(w.state().from_saved);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn opening_saved_cuts_says_only_what_the_bar_does_not() {
+    let (app, dir) = opened_with("bar-toast-none", &lists(&saved_regions(), &[], CUE_AND_MARKERS));
+    assert!(app.toast.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+    let mut files = all_lists(&saved_regions(), &[]);
+    files.push(("Side-faults.txt".into(), crate::faults::list_text(&[crate::faults::Fault::manual(20.0, 21.0)])));
+    let (app, dir) = opened_with("bar-toast", &files);
+    assert_eq!(toast_text(&app), "4 names · 1 fault");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_titles_note_names_the_saved_cuts() {
+    let (mut app, dir) = opened_with("bar-titles-note", &all_lists(&saved_regions(), &[]));
+    app.set_release(super::titles::demo_release(&[5]));
+    app.tool = Some(Tool::Titles);
+    let w = drawn(app, [1440.0, 900.0]);
+    assert!(shows(&w, "Split into 5") && shows(&w, "Replaces your saved cuts."));
+    assert!(!shows(&w, "Replaces your hand-set cuts."));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn reset_with_everything_at_its_default_is_no_step_for_saved_cuts() {
+    let (app, dir) = opened_with("bar-reset", &all_lists(&saved_regions(), &[]));
+    let mut w = drawn(app, [1440.0, 900.0]);
+    click_button(&mut w, "Reset");
+    assert!(w.state_mut().history.undo().is_none(), "no step");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_screenshot_state_shows_the_bar() {
+    let mut app = SlicerApp::fresh(None);
+    app.show_states("saved-cuts");
+    assert!(app.from_saved && app.history.undo().is_none());
+    let w = drawn(app, [1440.0, 900.0]);
+    assert!(shows(&w, "Saved cuts loaded") && shows(&w, "5 tracks, Dec 24"));
+}
+
+#[test]
+fn the_bar_rests_while_another_side_opens() {
+    let (mut w, dir) = with_bar("bar-opening", [1440.0, 900.0]);
+    on_its_way(w.state_mut(), &dir.join("Other.wav"));
+    w.run_steps(3);
+    assert!(disabled(&w, "Find cuts again") && disabled(&w, "Dismiss"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
