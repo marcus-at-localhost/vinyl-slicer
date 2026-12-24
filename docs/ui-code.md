@@ -169,6 +169,8 @@ Contents: [Code structure](#code-structure), [Shared controls](#shared-controls-
   removal out unless Bypass is on; Bypass is for listening only and no export reads it.
 - A search for skips can be canceled, and a side that arrives cancels it; its late result
   is never read. A fault list that cannot be loaded or saved is a problem, also in Repair.
+  A loaded list is made to fit the side (`faults::fit`: in order, inside the side, no
+  overlaps, the same audio left out), and a problem says how many faults had no place.
 - Loading, Discogs and export show their progress next to the operation (the start
   screen, the Titles panel, the top bar). Unavailable actions are disabled with a reason in their tooltip.
 - A result is a toast. A problem stays in the problem bar until it is solved,

@@ -7472,3 +7472,140 @@ fn an_opening_that_comes_to_nothing_leaves_the_search_and_the_release() {
         assert!(w.state().discogs.is_some(), "the release comes, failed: {failed}");
     }
 }
+
+// ------------------------------------------------------------------ fault times out of the way
+
+/// A marker list with these regions (name, start, end).
+fn marker_list(regions: &[(&str, f64, f64)]) -> String {
+    let faults: Vec<faults::Fault> = regions.iter().map(|r| faults::Fault::manual(r.1, r.2)).collect();
+    let text = faults::list_text(&faults);
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    for (line, r) in lines[2..].iter_mut().zip(regions) {
+        *line = format!("{}{}", r.0, &line[line.find('\t').unwrap()..]);
+    }
+    lines.join("\r\n")
+}
+
+#[test]
+fn a_fault_edge_moves_safely_whatever_lies_around_it() {
+    let end = demo_app().duration();
+    let around = [
+        vec![(20.0, 30.0), (25.0, 26.0), (25.5, 40.0)],
+        vec![(20.0, 20.001), (20.001, 20.002)],
+        vec![(end + 5.0, end + 6.0)],
+        vec![(end - 0.001, end)],
+        vec![(0.0, 0.001)],
+    ];
+    for spans in around {
+        for i in 0..spans.len() {
+            for edge in [false, true] {
+                for t in [-5.0, 0.0, 20.0, 25.7, 1e300, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                    let mut app = repair_app(&spans);
+                    app.set_fault_edge(i, edge, t);
+                    let f = &app.faults[i];
+                    assert!(f.start.is_finite() && f.end > f.start, "{spans:?} {i} {edge} {t}: {} to {}", f.start, f.end);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn only_a_real_time_is_taken_as_one() {
+    for text in ["nan", "NaN", "inf", "-inf", "infinity", "1e999", "-1", "1:-5", "1:nan", "1e308:0:0", ""] {
+        assert_eq!(super::parse_time_input(text), None, "{text:?}");
+    }
+    for (text, t) in [("0", 0.0), ("1:05,5", 65.5), ("1:00:01", 3601.0), (" 20.25 ", 20.25)] {
+        assert_eq!(super::parse_time_input(text), Some(t), "{text:?}");
+    }
+    let mut app = repair_app(&[(20.0, 21.0)]);
+    app.selected_fault = Some(0);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    field(&w, "End").click();
+    w.run_steps(3);
+    w.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    w.event(egui::Event::Text("nan".into()));
+    w.run_steps(2);
+    press(&mut w, egui::Key::Enter);
+    assert_eq!(w.state().problem.as_ref().map(|p| p.what.as_str()), Some("\"nan\" is not a time"));
+    assert_eq!(w.state().faults[0].end, 21.0);
+}
+
+#[test]
+fn a_loaded_fault_list_fits_the_side() {
+    let dir = settings_folder("fit-list");
+    let end = demo_app().duration();
+    let list = marker_list(&[
+        ("Beyond", end + 1.0, end + 2.0),
+        ("Over the end", end - 1.0, end + 2.0),
+        ("Later", 60.0, 61.0),
+        ("Around", 20.0, 30.0),
+        ("Inside", 22.0, 23.0),
+        ("Across", 28.0, 40.0),
+        ("Note [keep]", 58.0, 60.5),
+        ("Click", 50.0, 50.002),
+    ]);
+    let fitted = [(20.0, 30.0), (30.0, 40.0), (50.0, 50.002), (58.0, 60.0), (60.0, 61.0), (end - 1.0, end)];
+    let check = |app: &SlicerApp| {
+        assert_eq!(app.faults.len(), fitted.len(), "{:?}", app.faults);
+        for (f, (a, b)) in app.faults.iter().zip(fitted) {
+            assert!((f.start - a).abs() < 1e-6 && (f.end - b).abs() < 1e-6, "{f:?} is {a} to {b}");
+        }
+        assert_eq!(app.faults.iter().map(|f| f.remove).collect::<Vec<_>>(), [true, true, true, false, true, true]);
+        let p = app.problem.as_ref().expect("says that some are missing");
+        assert_eq!((p.what.as_str(), p.fix.as_str()), ("2 faults not loaded", "They are outside the side or inside another fault."));
+    };
+    // By hand, and beside the side when it opens.
+    let mut app = saving_app(&dir);
+    std::fs::write(dir.join("other.txt"), &list).unwrap();
+    app.load_faults_from(&dir.join("other.txt"));
+    assert_eq!(toast_text(&app), "6 faults loaded");
+    check(&app);
+    std::fs::write(dir.join("Side A-faults.txt"), &list).unwrap();
+    let app = saving_app(&dir);
+    check(&app);
+    assert!(app.unsaved().is_empty());
+    let mut w = drawn(app, [1440.0, 900.0]);
+    // Each edge can be dragged and typed.
+    for i in 0..fitted.len() {
+        for edge in [false, true] {
+            w.state_mut().set_fault_edge(i, edge, 35.0);
+        }
+    }
+    w.run_steps(3);
+    // Nothing is said about a list that fits.
+    std::fs::write(dir.join("good.txt"), marker_list(&[("One", 20.0, 21.0), ("Two", 21.0, 22.0)])).unwrap();
+    w.state_mut().load_faults_from(&dir.join("good.txt"));
+    assert_eq!(w.state().faults.len(), 2);
+    assert!(w.state().problem.is_none());
+    // The list beside the side is not replaced without a question: it holds more.
+    let mut app = saving_app(&dir);
+    app.add_fault(100.0, 101.0);
+    app.save(&egui::Context::default(), None);
+    assert!(matches!(app.dialog, Some(Dialog::Replace { .. })));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_fault_list_with_impossible_values_does_no_harm() {
+    let dir = settings_folder("odd-list");
+    for tags in ["[repeat 0 s]", "[repeat nan s]", "[repeat 1e-300 s]", "[repeat -1 s]", "[repeat inf s]", "[thump nan dB]", "[xfade nan ms]", "[xfade -5 ms]", "[xfade inf ms]", "[repeat 1.8 s] [score nan]"] {
+        let list = marker_list(&[(&format!("Fault 01 [remove] {tags}"), 20.0, 21.0)]);
+        std::fs::write(dir.join("Side A-faults.txt"), list).unwrap();
+        let mut app = saving_app(&dir);
+        app.select_fault(Some(0), true);
+        app.close_up(0);
+        let f = &app.faults[0];
+        assert!(f.lag().is_none_or(|l| l > 0.1 && l.is_finite()), "{tags}: {f:?}");
+        assert!(f.xfade_ms.is_finite() && f.xfade_ms >= 0.0 && f.score.is_finite(), "{tags}: {f:?}");
+        assert!(!matches!(f.kind, faults::Kind::Thump { db } if !db.is_finite()), "{tags}");
+        drawn(app, [1440.0, 900.0]);
+    }
+    for time in ["9223372036854775807:00:00,0", "00:00:01,5e999", "00:00:01,nan"] {
+        let list = format!("Marker file version: 1\r\nTime format: Time\r\nOdd\t{time}\t00:00:30,0\t\r\n");
+        std::fs::write(dir.join("Side A-faults.txt"), list).unwrap();
+        let app = saving_app(&dir);
+        assert!(app.faults.is_empty(), "{time}: {:?}", app.faults);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

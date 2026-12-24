@@ -2322,17 +2322,20 @@ fn save_png(path: &Path, img: &egui::ColorImage) -> Result<(), String> {
 }
 
 
-/// Reads a time typed by hand: "m:ss", "h:mm:ss", "ss" or "ss.s".
+/// Reads a time typed by hand: "m:ss", "h:mm:ss", "ss" or "ss.s". Rust reads "nan" and
+/// "inf" as numbers too: they are none here, nor is anything below zero.
 fn parse_time_input(s: &str) -> Option<f64> {
     let s = s.trim().replace(',', ".");
     let parts: Vec<&str> = s.split(':').collect();
-    let nums: Vec<f64> = parts.iter().map(|p| p.trim().parse::<f64>().ok()).collect::<Option<Vec<f64>>>()?;
-    Some(match nums.len() {
+    let number = |p: &&str| p.trim().parse::<f64>().ok().filter(|v| *v >= 0.0);
+    let nums: Vec<f64> = parts.iter().map(number).collect::<Option<Vec<f64>>>()?;
+    let t = match nums.len() {
         1 => nums[0],
         2 => nums[0] * 60.0 + nums[1],
         3 => nums[0] * 3600.0 + nums[1] * 60.0 + nums[2],
         _ => return None,
-    })
+    };
+    t.is_finite().then_some(t)
 }
 
 pub fn fmt_time(t: f64) -> String {

@@ -183,16 +183,16 @@ impl SlicerApp {
     }
 
     /// Moves a bracket of fault `i`; it stays between its neighbours and at least
-    /// 5 ms long. Records nothing (the caller does, once per drag or typed time).
+    /// 5 ms long. Where there is no room for that it does not move. Records nothing (the
+    /// caller does, once per drag or typed time).
     pub(super) fn set_fault_edge(&mut self, i: usize, end: bool, t: f64) {
         let dur = self.duration();
         let prev_end = if i == 0 { 0.0 } else { self.faults[i - 1].end };
         let next_start = self.faults.get(i + 1).map_or(dur, |g| g.start);
         let f = &mut self.faults[i];
-        if end {
-            f.end = t.clamp(f.start + MIN_LEN, next_start);
-        } else {
-            f.start = t.clamp(prev_end, f.end - MIN_LEN);
+        let (edge, min, max) = if end { (&mut f.end, f.start + MIN_LEN, next_start) } else { (&mut f.start, prev_end, f.end - MIN_LEN) };
+        if min <= max && !t.is_nan() {
+            *edge = t.clamp(min, max);
         }
     }
 
@@ -270,10 +270,11 @@ impl SlicerApp {
         if !p.exists() {
             return;
         }
-        match read_list(&p) {
-            Ok(list) => {
+        match self.read_list(&p) {
+            Ok((list, missing)) => {
                 self.faults = list;
                 self.remember_fault_list(&p);
+                self.faults_missing(missing);
             }
             Err(e) => self.list_not_loaded(&p, e),
         }
@@ -291,8 +292,8 @@ impl SlicerApp {
 
     /// Takes the marks of the list at `p` in place of the present ones.
     pub(super) fn load_faults_from(&mut self, p: &std::path::Path) {
-        match read_list(p) {
-            Ok(list) => {
+        match self.read_list(p) {
+            Ok((list, missing)) => {
                 let n = list.len();
                 self.faults = list;
                 self.selected_fault = None;
@@ -304,10 +305,26 @@ impl SlicerApp {
                 }
                 self.fault_problem = None;
                 self.solved(About::Faults);
+                self.faults_missing(missing);
                 self.toast(format!("{n} fault{} loaded", if n == 1 { "" } else { "s" }));
                 self.record(format!("Fault list {} loaded", file_name(p)));
             }
             Err(e) => self.list_not_loaded(p, e),
+        }
+    }
+
+    /// The faults of the list at `p` as they fit the side, and how many do not.
+    fn read_list(&self, p: &std::path::Path) -> Result<(Vec<Fault>, usize), String> {
+        let text = std::fs::read_to_string(p).map_err(|e| e.to_string())?;
+        Ok(faults::fit(faults::parse_list(&text)?, self.duration()))
+    }
+
+    /// Says that `n` faults of a list were not taken, if any.
+    fn faults_missing(&mut self, n: usize) {
+        if n > 0 {
+            let what = format!("{n} fault{} not loaded", if n == 1 { "" } else { "s" });
+            let fix = if n == 1 { "It is outside the side or inside another fault." } else { "They are outside the side or inside another fault." };
+            self.report(About::Faults, what, fix);
         }
     }
 
@@ -505,10 +522,6 @@ impl SlicerApp {
             self.start_find_skips();
         }
     }
-}
-
-fn read_list(p: &std::path::Path) -> Result<Vec<Fault>, String> {
-    std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|t| faults::parse_list(&t))
 }
 
 fn file_name(p: &std::path::Path) -> String {

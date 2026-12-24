@@ -211,15 +211,18 @@ fn parse_time(t: &str) -> Option<f64> {
         Some(p) => (&t[..p], &t[p + 1..]),
         None => (t, ""),
     };
-    let p: Vec<i64> = hms.split(':').map(|x| x.trim().parse().ok()).collect::<Option<Vec<_>>>()?;
+    let p: Vec<f64> = hms.split(':').map(|x| x.trim().parse::<i64>().ok().map(|v| v as f64)).collect::<Option<Vec<_>>>()?;
     let whole = match p.as_slice() {
-        [h, m, s] => h * 3600 + m * 60 + s,
-        [m, s] => m * 60 + s,
+        [h, m, s] => h * 3600.0 + m * 60.0 + s,
+        [m, s] => m * 60.0 + s,
         [s] => *s,
         _ => return None,
     };
+    if !frac.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
     let f: f64 = if frac.is_empty() { 0.0 } else { format!("0.{frac}").parse().ok()? };
-    Some(whole as f64 + f)
+    Some(whole + f)
 }
 
 /// Reads a fault list (also a plain RX marker export: every region becomes a fault
@@ -250,22 +253,56 @@ pub fn parse_list(text: &str) -> Result<Vec<Fault>, String> {
             continue;
         }
         let name = c[0];
-        let lag = tag(name, "repeat").and_then(|v| v.trim_end_matches('s').trim().parse::<f64>().ok());
+        // Values that cannot be, written by hand, count as not there.
+        let lag = tag(name, "repeat").and_then(|v| v.trim_end_matches('s').trim().parse::<f64>().ok()).filter(|v| v.is_finite() && *v >= LAG_MIN);
         out.push(Fault {
             start: a,
             end: b,
-            kind: match (lag, tag(name, "thump").and_then(|v| v.trim_end_matches("dB").trim().parse::<f32>().ok())) {
+            kind: match (lag, tag(name, "thump").and_then(|v| v.trim_end_matches("dB").trim().parse::<f32>().ok()).filter(|v| v.is_finite())) {
                 (Some(lag), _) => Kind::Repeat { lag },
                 (None, Some(db)) => Kind::Thump { db },
                 _ => Kind::Manual,
             },
             remove: !name.contains("[keep]"),
-            xfade_ms: tag(name, "xfade").and_then(|v| v.trim_end_matches("ms").trim().parse().ok()).unwrap_or(DEFAULT_XFADE_MS),
-            score: tag(name, "score").and_then(|v| v.parse::<f32>().ok()).map_or(0.0, |s| s / 100.0),
+            xfade_ms: tag(name, "xfade")
+                .and_then(|v| v.trim_end_matches("ms").trim().parse::<f32>().ok())
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(DEFAULT_XFADE_MS),
+            score: tag(name, "score").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).map_or(0.0, |s| s / 100.0),
         });
     }
     out.sort_by(|x, y| x.start.total_cmp(&y.start));
     Ok(out)
+}
+
+/// `list` in time order, within a side of `dur` seconds and without overlaps, and how
+/// many of it are left with nothing: beyond the side or inside another fault. Where two
+/// overlap, one that is left out keeps its part against one that is kept, else the
+/// earlier one, so that the same audio is left out as before.
+pub fn fit(mut list: Vec<Fault>, dur: f64) -> (Vec<Fault>, usize) {
+    let all = list.len();
+    list.sort_by(|x, y| x.start.total_cmp(&y.start));
+    let mut out: Vec<Fault> = Vec::with_capacity(all);
+    for mut f in list {
+        f.start = f.start.max(0.0);
+        f.end = f.end.min(dur);
+        while let Some(last) = out.last_mut().filter(|l| l.end > f.start) {
+            if last.remove || !f.remove {
+                f.start = last.end;
+                break;
+            }
+            last.end = f.start;
+            if last.end > last.start {
+                break;
+            }
+            out.pop();
+        }
+        if f.end > f.start {
+            out.push(f);
+        }
+    }
+    let missing = all - out.len();
+    (out, missing)
 }
 
 // ------------------------------------------------------------------ finding repeats
@@ -780,6 +817,31 @@ pub fn fit_join(a: &AudioData, start: f64, lag: f64, n: usize) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_made_to_fit_leaves_out_the_same_audio() {
+        let mut seed = 0x2545_f491u32;
+        let mut below = |n: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed % n
+        };
+        let spans = |list: &[Fault]| removals(list, 100, 10_000).iter().map(|r| (r.start, r.end)).collect::<Vec<_>>();
+        for _ in 0..2000 {
+            let list: Vec<Fault> = (0..6)
+                .map(|_| {
+                    let start = f64::from(below(12_000)) / 100.0 - 5.0;
+                    Fault { remove: below(3) > 0, ..Fault::manual(start, start + f64::from(below(3000)) / 100.0) }
+                })
+                .collect();
+            let (fitted, missing) = fit(list.clone(), 100.0);
+            assert_eq!(spans(&fitted), spans(&list), "{list:?}");
+            assert_eq!(fitted.len() + missing, list.len());
+            assert!(fitted.iter().all(|f| f.start >= 0.0 && f.start < f.end && f.end <= 100.0), "{fitted:?}");
+            assert!(fitted.windows(2).all(|w| w[0].end <= w[1].start), "{fitted:?}");
+        }
+    }
 
     /// A minute of noise-like "music" (filtered noise under a changing envelope,
     /// never repeating) at 44.1 kHz stereo; with `skip`, the needle jumps back by

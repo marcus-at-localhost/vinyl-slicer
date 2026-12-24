@@ -90,6 +90,9 @@ person using the program, not for developers.
 - A flag you dragged still counts as set by hand after Undo and Redo, or after Esc in
   the next drag. Before, the next split slider replaced your cut without a word,
   **Split again** was off, and Undo could need an extra press that did nothing.
+- Moving or typing the start or end of a fault can no longer crash the program. A
+  loaded fault list with faults that overlap or lie outside the side is made to fit,
+  and a message says how many could not be loaded.
 - A time typed wrongly says what to type, and a typed time that changes nothing is
   no step to undo.
 
