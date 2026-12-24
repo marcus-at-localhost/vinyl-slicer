@@ -93,6 +93,20 @@ fn with_ends(regions: &[(f64, Option<f64>)], duration: f64, side_end: f64) -> Ve
     regions.iter().enumerate().map(ends).collect()
 }
 
+/// A text file without this first line is not a marker list.
+fn is_marker_list(text: &str) -> bool {
+    text.trim_start_matches('\u{feff}').starts_with("Marker file version")
+}
+
+/// Why the marker list beside `side` cannot be read.
+/// `None`: the list is good, there is no file, or the text is no marker list.
+pub fn marker_error(side: &Path) -> Option<String> {
+    match list_text(&export::sidecars(side).markers)? {
+        Err(e) => Some(e.to_string()),
+        Ok(text) => export::parse_rx_markers(&text).err().filter(|_| is_marker_list(&text)),
+    }
+}
+
 /// The regions, cut at the end of the side, if they fit it.
 fn fitting(regions: &[(f64, f64)], duration: f64) -> Option<Vec<(f64, f64)>> {
     if regions.is_empty() || regions.iter().any(|&(start, end)| start < 0.0 || end > duration + AFTER_END_S) {
@@ -109,9 +123,8 @@ fn fitting(regions: &[(f64, f64)], duration: f64) -> Option<Vec<(f64, f64)>> {
 pub fn read(side: &Path, duration: f64, side_end: f64) -> Found {
     let paths = export::sidecars(side);
     // For each list: `None` when it is not there, `Some(None)` when it cannot be read.
-    // A text file without the first line of a marker list is not a list.
     let markers = list_text(&paths.markers)
-        .filter(|text| text.as_ref().map_or(true, |t| t.trim_start_matches('\u{feff}').starts_with("Marker file version")))
+        .filter(|text| text.as_ref().map_or(true, |t| is_marker_list(t)))
         .map(|text| text.ok().and_then(|t| export::parse_rx_markers(&t).ok()));
     let cue: Option<Option<CueCuts>> = list_text(&paths.cue).map(|text| text.ok().and_then(|t| export::parse_cue(&t).ok()));
     let sheet = cue.as_ref().and_then(Option::as_ref);
@@ -307,6 +320,26 @@ mod tests {
         let side = side("damaged");
         damaged_markers(&side);
         assert_eq!(found(&side), Found::Unreadable);
+        done(&side);
+    }
+
+    #[test]
+    fn only_a_damaged_marker_list_has_an_error() {
+        let side = side("error");
+        assert_eq!(marker_error(&side), None);
+        std::fs::write(side.with_extension("txt"), "bought in Leipzig").unwrap();
+        assert_eq!(marker_error(&side), None);
+        // Notes in another encoding are no list either.
+        std::fs::write(side.with_extension("txt"), b"gekauft in K\xF6ln").unwrap();
+        assert_eq!(marker_error(&side), None);
+        write(&side, &GOOD, "T", MARKERS);
+        assert_eq!(marker_error(&side), None);
+        damaged_markers(&side);
+        let error = marker_error(&side).unwrap();
+        assert!(error.starts_with("Can't read the time: Region 1"), "{error}");
+        std::fs::remove_file(side.with_extension("txt")).unwrap();
+        std::fs::create_dir(side.with_extension("txt")).unwrap();
+        assert!(marker_error(&side).is_some());
         done(&side);
     }
 

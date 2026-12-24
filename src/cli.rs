@@ -2,11 +2,14 @@
 
 use std::path::{Path, PathBuf};
 
+use chrono::{DateTime, Local};
+
 use crate::app::fmt_time;
 use crate::audio;
 use crate::detect::{self, Settings};
 use crate::discogs;
 use crate::export::{self, Format, SidecarChoice, Slice};
+use crate::saved::{self, Found};
 
 pub const HELP: &str = "\
 Vinyl Slicer - finds the pauses of a vinyl side and writes a cut list.
@@ -40,6 +43,7 @@ Output:
   --force              overwrite existing files (otherwise they are skipped)
 
 Detection:
+  --use-saved          use the cuts saved beside the side instead of finding them
   --tracks N           expected track count (e.g. from Discogs); 0 = automatic
   --sensitivity P      threshold between groove noise (0) and music (100), default 30
   --min-gap S          shortest pause in seconds (default 0.8)
@@ -80,6 +84,8 @@ pub struct Options {
     pub debug_levels: Option<(f64, f64)>,
     /// Also look for skips and warn about them (nothing is written for them).
     pub skips: bool,
+    /// Take the cuts from the lists beside the side, not from the detection.
+    pub use_saved: bool,
 }
 
 /// What `main` should do with the command line.
@@ -103,6 +109,7 @@ pub fn parse(args: Vec<String>) -> Result<Mode, String> {
         side: None,
         debug_levels: None,
         skips: false,
+        use_saved: false,
     };
     let mut gui = false;
     let mut screenshot = None;
@@ -151,6 +158,7 @@ pub fn parse(args: Vec<String>) -> Result<Mode, String> {
                 o.debug_levels = Some((from, to));
             }
             "--skips" => o.skips = true,
+            "--use-saved" => o.use_saved = true,
             "--drop-gaps" => o.settings.gapless = false,
             "--keep-gaps" | "--gapless" => o.settings.gapless = true,
             s if s.starts_with("--") => return Err(format!("Unknown option {s} (help: --help)")),
@@ -246,6 +254,27 @@ fn nearest(d: impl Iterator<Item = f64>) -> f64 {
     d.fold(f64::INFINITY, |m, d| if d.abs() < m.abs() { d } else { m })
 }
 
+/// What to do with the saved cuts of a side: the regions that replace the detected ones,
+/// and a hint to print. An error: `use_saved` is set and there are no cuts to use.
+#[allow(clippy::type_complexity)]
+fn saved_choice(
+    found: &Found,
+    regions: &[(f64, f64)],
+    use_saved: bool,
+    now: DateTime<Local>,
+) -> Result<(Option<Vec<(f64, f64)>>, Option<String>), String> {
+    match found {
+        Found::Cuts(c) if use_saved => Ok((Some(c.regions.clone()), None)),
+        Found::Cuts(c) if !saved::same_cuts(&c.regions, regions) => {
+            Ok((None, Some(format!("Saved cuts not used: {} (--use-saved takes them)", saved::summary(c, now)))))
+        }
+        _ if !use_saved => Ok((None, None)),
+        Found::None => Err("No saved cuts beside the side".into()),
+        Found::Misfit => Err("Saved cuts don't fit this side".into()),
+        _ => Err("Can't read saved cuts".into()),
+    }
+}
+
 /// A Discogs release ready for tagging: summary, album name, tags per track, sides.
 struct Loaded {
     summary: String,
@@ -288,6 +317,14 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
     let (start, end, cuts) = detect::place(&d, a.duration(), &o.settings);
     let pairs: Vec<(f64, f64)> = cuts.iter().map(|c| (c.pos, c.gap_start)).collect();
     let regions = detect::regions(start, end, &pairs, &o.settings);
+    let found = saved::read(path, a.duration(), end);
+    let (replacement, hint) = saved_choice(&found, &regions, o.use_saved, Local::now())?;
+    // The saved cuts, only if they replace the detected ones.
+    let used = match &found {
+        Found::Cuts(c) if replacement.is_some() => Some(c),
+        _ => None,
+    };
+    let regions = replacement.unwrap_or(regions);
     let mut slices: Vec<Slice> = regions
         .iter()
         .enumerate()
@@ -310,6 +347,12 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
 
     let paths = export::sidecars(path);
     // Track names: --names FILE, else the list beside the side.
+    // With saved cuts and neither of the two, the titles of the CUE sheet count.
+    if let Some(c) = used.filter(|_| o.names.is_none() && !paths.names.exists()) {
+        for (s, title) in slices.iter_mut().zip(&c.titles).filter(|(_, title)| !title.is_empty()) {
+            s.title.clone_from(title);
+        }
+    }
     let names = o
         .names
         .as_deref()
@@ -346,7 +389,11 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
         let names: Vec<String> = slices.iter().map(|s| s.title.clone()).collect();
         slice_tags = discogs::slice_tags(&r.tags, &r.sides, &side, &names);
     }
-    let reference = std::fs::read_to_string(&paths.markers).ok().and_then(|t| export::parse_rx_markers(&t).ok());
+    // Saved cuts are not compared with the list that they can come from.
+    let reference = used
+        .is_none()
+        .then(|| std::fs::read_to_string(&paths.markers).ok().and_then(|t| export::parse_rx_markers(&t).ok()))
+        .flatten();
     println!(
         "  #   {:>10}  {:>10}  {:>9}  Start found{}",
         "Start",
@@ -355,7 +402,9 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
         if reference.is_some() { "     Start vs RX  End vs RX" } else { "" }
     );
     for (i, s) in slices.iter().enumerate() {
-        let cut = if i == 0 {
+        let cut = if used.is_some() {
+            "saved".to_string()
+        } else if i == 0 {
             if s.start > 0.05 { "after lead-in".to_string() } else { "at file start".to_string() }
         } else {
             let c = cuts[i - 1].confidence;
@@ -408,6 +457,13 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
         );
     }
 
+    if let Some(error) = saved::marker_error(path) {
+        println!("  Warning: marker list not readable: {error}");
+    }
+    if let Some(hint) = hint {
+        println!("  {hint}");
+    }
+
     if o.skips {
         skip_warnings(&a);
     }
@@ -421,7 +477,7 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
             *flag = false;
         }
     }
-    let name = release.map(|r| r.album.clone()).unwrap_or(stem);
+    let name = release.map(|r| r.album.clone()).or_else(|| used.and_then(|c| c.album.clone())).unwrap_or(stem);
     for w in export::write_sidecars(path, &name, &slices, choice)? {
         println!("  written: {}", w.display());
     }
@@ -487,6 +543,8 @@ fn skip_warnings(a: &audio::AudioData) {
 
 #[cfg(test)]
 mod tests {
+    use chrono::TimeZone;
+
     use super::*;
 
     #[test]
@@ -550,5 +608,172 @@ mod tests {
 
     fn paths_placeholder(dir: &Path) -> PathBuf {
         dir.join("The Testers - Demo-tracks.txt")
+    }
+
+    /// A new empty folder for one test.
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("vinyl-slicer-cli-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_demo(wav: &Path) {
+        let a = audio::demo();
+        let spec = hound::WavSpec { channels: 2, sample_rate: a.rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut w = hound::WavWriter::create(wav, spec).unwrap();
+        for v in a.samples.iter() {
+            w.write_sample((v * 32767.0) as i16).unwrap();
+        }
+        w.finalize().unwrap();
+    }
+
+    /// Runs the command line on `inputs` and then `options`.
+    fn cli(inputs: &[&Path], options: &[&str]) -> i32 {
+        let args = inputs.iter().map(|p| p.display().to_string()).chain(options.iter().map(|o| o.to_string()));
+        let Mode::Cli(o) = parse(args.collect()).unwrap() else { panic!("expected CLI mode") };
+        run(o)
+    }
+
+    /// Two tracks that the detection does not find in the demo side.
+    const HAND: [(f64, f64); 2] = [(1.5, 20.25), (22.5, 41.75)];
+
+    fn write_markers(wav: &Path, regions: &[(f64, f64)]) {
+        std::fs::write(wav.with_extension("txt"), export::rx_marker_text(regions)).unwrap();
+    }
+
+    fn found_cuts(regions: &[(f64, f64)]) -> Found {
+        Found::Cuts(saved::SavedCuts {
+            regions: regions.to_vec(),
+            album: None,
+            titles: Vec::new(),
+            from_markers: true,
+            modified: Some(Local.with_ymd_and_hms(2026, 12, 24, 12, 0, 0).unwrap().into()),
+        })
+    }
+
+    fn christmas() -> DateTime<Local> {
+        Local.with_ymd_and_hms(2026, 12, 24, 18, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn saved_cuts_are_named_but_not_used() {
+        let regions = [(0.0, 10.0), (12.0, 20.0), (22.0, 30.0), (32.0, 40.0), (42.0, 50.0)];
+        let other = [(0.0, 10.0), (12.0, 20.0), (22.0, 30.0), (32.0, 40.0), (43.0, 50.0)];
+        let hint = "Saved cuts not used: 5 tracks, Dec 24 (--use-saved takes them)".to_string();
+        assert_eq!(saved_choice(&found_cuts(&other), &regions, false, christmas()), Ok((None, Some(hint))));
+        assert_eq!(saved_choice(&found_cuts(&regions), &regions, false, christmas()), Ok((None, None)));
+        for found in [Found::None, Found::Misfit, Found::Unreadable] {
+            assert_eq!(saved_choice(&found, &regions, false, christmas()), Ok((None, None)));
+        }
+        assert_eq!(saved_choice(&found_cuts(&other), &regions, true, christmas()), Ok((Some(other.to_vec()), None)));
+    }
+
+    #[test]
+    fn use_saved_says_why_it_cannot() {
+        let why = |found| saved_choice(&found, &HAND, true, christmas()).unwrap_err();
+        assert_eq!(why(Found::None), "No saved cuts beside the side");
+        assert_eq!(why(Found::Misfit), "Saved cuts don't fit this side");
+        assert_eq!(why(Found::Unreadable), "Can't read saved cuts");
+    }
+
+    #[test]
+    fn the_rounding_of_a_cue_sheet_gives_no_hint() {
+        let dir = folder("rounding");
+        let wav = dir.join("Side.wav");
+        // Each time lies just below the next CD frame, so the sheet rounds it down the most.
+        let t = |frames: u32| (f64::from(frames) + 0.99) / 75.0;
+        for regions in [[(t(75), t(750)), (t(900), t(1500))], [(t(75), t(750)), (t(750), t(1500))]] {
+            let slices: Vec<Slice> = regions.iter().map(|r| Slice { start: r.0, end: r.1, title: "T".into() }).collect();
+            let cue_only = SidecarChoice { cue: true, llc: false, markers: false };
+            export::write_sidecars(&wav, "A - B", &slices, cue_only).unwrap();
+            let found = saved::read(&wav, 30.0, regions[1].1);
+            assert!(matches!(found, Found::Cuts(_)), "{found:?}");
+            assert_eq!(saved_choice(&found, &regions, false, christmas()), Ok((None, None)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn use_saved_splits_at_the_saved_cuts() {
+        let dir = folder("split");
+        let wav = dir.join("The Testers - Demo.wav");
+        write_demo(&wav);
+        write_markers(&wav, &HAND);
+        assert_eq!(cli(&[&wav], &["--use-saved", "--split", "out"]), 0);
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("out")).unwrap().map(|e| e.unwrap().path()).collect();
+        files.sort();
+        assert_eq!(files.len(), 2, "{files:?}");
+        for (file, region) in files.iter().zip(HAND) {
+            let length = audio::load(file).unwrap().duration();
+            assert!((length - (region.1 - region.0)).abs() <= 0.02, "{length} for {region:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_side_without_saved_cuts_does_not_stop_the_next() {
+        let dir = folder("next");
+        let (first, second) = (dir.join("A.wav"), dir.join("B.wav"));
+        write_demo(&first);
+        write_demo(&second);
+        write_markers(&second, &HAND);
+        assert_eq!(cli(&[&first, &second], &["--use-saved", "--split", "out"]), 1);
+        assert_eq!(std::fs::read_dir(dir.join("out")).unwrap().count(), 2);
+        // The failed side gets no files.
+        assert!(!first.with_extension("cue").exists() && !first.with_extension("txt").exists());
+        assert!(second.with_extension("cue").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn use_saved_with_force_keeps_the_times() {
+        let dir = folder("force");
+        let wav = dir.join("The Testers - Demo.wav");
+        write_demo(&wav);
+        // The marker list is exact, so it stays the same byte for byte.
+        let regions = [(1.23456789, 20.00000001), (20.00000001, 41.987654)];
+        write_markers(&wav, &regions);
+        let markers = std::fs::read(wav.with_extension("txt")).unwrap();
+        assert_eq!(cli(&[&wav], &["--use-saved", "--force", "--tracks", "4", "--post-roll", "3"]), 0);
+        assert_eq!(std::fs::read(wav.with_extension("txt")).unwrap(), markers);
+        let sheet = export::parse_cue(&std::fs::read_to_string(wav.with_extension("cue")).unwrap()).unwrap();
+        let starts: Vec<f64> = sheet.regions.iter().map(|r| r.0).collect();
+        assert_eq!(starts.len(), 2);
+        for (got, want) in starts.iter().zip(regions) {
+            assert!((got - want.0).abs() <= 1.0 / 75.0, "{starts:?}");
+        }
+        // A CUE sheet alone: a second run reads and writes the same frames.
+        std::fs::remove_file(wav.with_extension("txt")).unwrap();
+        let cue = std::fs::read(wav.with_extension("cue")).unwrap();
+        for _ in 0..2 {
+            assert_eq!(cli(&[&wav], &["--use-saved", "--force", "--cue"]), 0);
+            assert_eq!(std::fs::read(wav.with_extension("cue")).unwrap(), cue);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn use_saved_takes_titles_and_album_from_the_cue_sheet() {
+        let dir = folder("titles");
+        let wav = dir.join("Side A.wav");
+        write_demo(&wav);
+        // The second track has no title.
+        let text = "PERFORMER \"The Testers\"\nTITLE \"Demo\"\nFILE \"Side A.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"Opener\"\n    INDEX 01 00:01:00\n  TRACK 02 AUDIO\n    INDEX 01 00:22:00\n";
+        std::fs::write(wav.with_extension("cue"), text).unwrap();
+        let names = dir.join("Side A-tracks.txt");
+        let cue = || std::fs::read_to_string(wav.with_extension("cue")).unwrap();
+        assert_eq!(cli(&[&wav], &["--use-saved", "--force"]), 0);
+        assert_eq!(std::fs::read_to_string(&names).unwrap(), "Opener\r\nTrack 02\r\n");
+        assert!(cue().contains("PERFORMER \"The Testers\"") && cue().contains("TITLE \"Demo\""), "{}", cue());
+        // The titles file comes before the CUE sheet.
+        std::fs::write(&names, "From File\n").unwrap();
+        std::fs::write(wav.with_extension("cue"), text).unwrap();
+        assert_eq!(cli(&[&wav], &["--use-saved", "--force"]), 0);
+        assert!(cue().contains("TITLE \"From File\"") && !cue().contains("Opener"), "{}", cue());
+        // Without --use-saved, the album comes from the file name, as before.
+        assert_eq!(cli(&[&wav], &["--force"]), 0);
+        assert!(cue().contains("TITLE \"Side A\"") && !cue().contains("PERFORMER"), "{}", cue());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
