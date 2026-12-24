@@ -469,6 +469,75 @@ pub fn cue_text(file_name: &str, performer: &str, album: &str, slices: &[Slice])
     format!("\u{feff}{}\r\n", out.join("\r\n"))
 }
 
+/// What a CUE sheet says about a side.
+pub struct CueCuts {
+    /// Start and end of each track, in seconds. `None`: the sheet states no end.
+    pub regions: Vec<(f64, Option<f64>)>,
+    /// "Artist - Album", or the album alone. Empty when the sheet has no album title.
+    pub album: String,
+    /// One for each track, empty for a track without a title.
+    pub titles: Vec<String>,
+}
+
+/// "MM:SS:FF" with 75 frames in a second -> seconds.
+fn parse_cue_time(t: &str) -> Option<f64> {
+    let p: Vec<u32> = t.trim().split(':').map(str::parse).collect::<Result<_, _>>().ok()?;
+    let &[m, s, f] = p.as_slice() else { return None };
+    Some(f64::from(m) * 60.0 + f64::from(s) + f64::from(f) / 75.0)
+}
+
+/// Reads a CUE sheet. A track starts at `INDEX 01` and ends at the `INDEX 00` of the next.
+/// A sheet for more than one file gives no regions: its times do not fit one side.
+pub fn parse_cue(text: &str) -> Result<CueCuts, String> {
+    #[derive(Default)]
+    struct Track {
+        title: String,
+        /// `INDEX 00`, where the track before this one ends.
+        pause: Option<f64>,
+        start: Option<f64>,
+    }
+    let unquoted = |v: &str| {
+        let v = v.trim();
+        v.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(v).to_string()
+    };
+    let (mut performer, mut album) = (String::new(), String::new());
+    let mut tracks: Vec<Track> = Vec::new();
+    let mut files = 0;
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let line = line.trim();
+        let (command, value) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        match command.to_ascii_uppercase().as_str() {
+            "FILE" => files += 1,
+            "TRACK" => tracks.push(Track::default()),
+            "TITLE" => *tracks.last_mut().map_or(&mut album, |t| &mut t.title) = unquoted(value),
+            "PERFORMER" if tracks.is_empty() => performer = unquoted(value),
+            "INDEX" => {
+                let Some(track) = tracks.last_mut() else { continue };
+                let (number, time) = value.trim().split_once(char::is_whitespace).unwrap_or((value, ""));
+                let index = match number.parse::<u32>() {
+                    Ok(0) => &mut track.pause,
+                    Ok(1) => &mut track.start,
+                    _ => continue,
+                };
+                *index = Some(parse_cue_time(time).ok_or_else(|| format!("Can't read the time: {line}"))?);
+            }
+            _ => {}
+        }
+    }
+    let mut regions = Vec::new();
+    for (i, track) in tracks.iter().enumerate() {
+        let start = track.start.ok_or_else(|| format!("Track {} has no INDEX 01", i + 1))?;
+        regions.push((start, tracks.get(i + 1).and_then(|next| next.pause)));
+    }
+    if files > 1 {
+        regions.clear();
+    }
+    if !performer.is_empty() && !album.is_empty() {
+        album = format!("{performer} - {album}");
+    }
+    Ok(CueCuts { regions, album, titles: tracks.into_iter().map(|t| t.title).collect() })
+}
+
 fn json_str(s: &str) -> String {
     let mut o = String::from("\"");
     for c in s.chars() {
@@ -851,6 +920,41 @@ mod tests {
         let names = parse_track_names(text);
         assert_eq!(names, vec!["First Song", "Second Song", "Third, Song", "Just A Title", "Intro"]);
         assert!(parse_track_names("").is_empty());
+    }
+
+    #[test]
+    fn a_cue_sheet_gives_its_cuts_back() {
+        let slices = [
+            Slice { start: 3.2, end: 36.0, title: "A \"b\"".into() },
+            Slice { start: 37.76, end: 64.6, title: "C".into() },
+        ];
+        let c = parse_cue(&cue_text("Side.wav", "The Testers", "Demo", &slices)).unwrap();
+        assert_eq!(c.album, "The Testers - Demo");
+        assert_eq!(c.titles, ["A 'b'", "C"]);
+        assert_eq!(c.regions.len(), 2);
+        assert!((c.regions[0].0 - 3.2).abs() < 0.02 && (c.regions[0].1.unwrap() - 36.0).abs() < 0.02);
+        assert!((c.regions[1].0 - 37.76).abs() < 0.02 && c.regions[1].1.is_none());
+    }
+
+    #[test]
+    fn a_cue_sheet_without_pauses_states_no_ends() {
+        let c = parse_cue("FILE \"a.wav\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    INDEX 01 01:00:00\n").unwrap();
+        assert_eq!(c.regions, [(0.0, None), (60.0, None)]);
+    }
+
+    #[test]
+    fn a_cue_sheet_without_performer_names_the_album_by_its_title() {
+        let c = parse_cue("TITLE \"Demo\"\nFILE \"a.wav\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n").unwrap();
+        assert_eq!(c.album, "Demo");
+        assert_eq!(c.titles, [""]);
+    }
+
+    #[test]
+    fn a_damaged_cue_sheet_is_an_error() {
+        for index in ["INDEX 01 soon", "INDEX 01 00:00", "INDEX 00 00:00:00"] {
+            let text = format!("FILE \"a.wav\" WAVE\n  TRACK 01 AUDIO\n    {index}\n");
+            assert!(parse_cue(&text).is_err(), "{index}");
+        }
     }
 
     #[test]

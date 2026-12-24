@@ -9,6 +9,7 @@ mod ffmpeg;
 mod history;
 mod player;
 mod prefs;
+mod saved;
 mod ui;
 mod update;
 

@@ -39,7 +39,7 @@ const PEAK_BLOCK: usize = 256;
 /// What to do about a typed time that cannot be read.
 const TIME_FIX: &str = "Type a time like 3:21.85.";
 /// How short moving a start or an end can make a track.
-const MIN_TRACK_S: f64 = 0.2;
+pub(crate) const MIN_TRACK_S: f64 = 0.2;
 
 #[derive(Clone)]
 pub struct Peaks {
