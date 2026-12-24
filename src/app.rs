@@ -478,6 +478,8 @@ pub struct SlicerApp {
     release_jobs: Vec<u64>,
     /// The names last read from the file beside the side.
     names_read: Vec<String>,
+    /// The titles of the CUE sheet for the saved cuts of this side. Can be empty.
+    cue_titles: Vec<String>,
     /// Whether that file is there: looked up when the side opens and when the window
     /// comes back, not while drawing.
     names_file_there: bool,
@@ -683,6 +685,7 @@ impl SlicerApp {
             #[cfg(test)]
             release_jobs: Vec::new(),
             names_read: Vec::new(),
+            cue_titles: Vec::new(),
             names_file_there: false,
             tool_clicked: None,
             token,
@@ -1044,6 +1047,7 @@ impl SlicerApp {
         // A search or a release still loading for the side before is dropped with it.
         self.discogs_job = None;
         self.names_read.clear();
+        self.cue_titles.clear();
         self.fault_job = None;
         self.scroll_fault_to = None;
         // How many tracks there are is true of one side only.
@@ -1105,9 +1109,7 @@ impl SlicerApp {
             if let Ok(text) = std::fs::read_to_string(&p) {
                 let names = export::parse_track_names(&text);
                 if !names.is_empty() {
-                    let n = names.len().min(self.titles.len());
-                    self.titles[..n].clone_from_slice(&names[..n]);
-                    names_read = n;
+                    names_read = self.put_names(&names);
                     self.names_read = names;
                     self.remember_names_file(&p, &text);
                 }
@@ -1148,6 +1150,7 @@ impl SlicerApp {
                 if let Some(album) = &c.album {
                     self.album.clone_from(album);
                 }
+                self.cue_titles.clone_from(&c.titles);
                 Some(CutBar::Swap(c))
             }
         };
@@ -1166,11 +1169,38 @@ impl SlicerApp {
         d.side = Some(side.clone());
         self.apply_discogs_titles();
         // The names file beside the side still wins.
-        let n = self.names_read.len().min(self.titles.len());
-        self.titles[..n].clone_from_slice(&self.names_read[..n]);
+        for i in 0..self.names_read.len().min(self.titles.len()) {
+            // A placeholder of the file leaves the title of the release.
+            if self.cue_title_over(i, &self.names_read[i]).is_none() {
+                self.titles[i].clone_from(&self.names_read[i]);
+            }
+        }
         let step = format!("Titles from side {side}");
         self.record(step.clone());
         self.toast(step);
+    }
+
+    /// Puts the lines of the titles file over the titles. Returns how many count.
+    fn put_names(&mut self, names: &[String]) -> usize {
+        let mut count = 0;
+        for (i, name) in names.iter().enumerate().take(self.titles.len()) {
+            match self.cue_title_over(i, name) {
+                Some(title) => self.titles[i] = title,
+                None => {
+                    self.titles[i].clone_from(name);
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    /// The title of the CUE sheet that the line `name` does not hide: the line is only the
+    /// placeholder of track `i`. None when the tracks are not the saved ones.
+    fn cue_title_over(&self, i: usize, name: &str) -> Option<String> {
+        let saved = self.from_saved && self.cue_titles.len() == self.titles.len();
+        let title = self.cue_titles.get(i).filter(|t| saved && !t.is_empty())?;
+        (name == save::placeholder(i) && title != name).then(|| title.clone())
     }
 
     fn look_for_names_file(&mut self) {
@@ -1857,7 +1887,7 @@ impl SlicerApp {
             Ok((names, text)) => {
                 self.remember_names_file(&p, &text);
                 let n = names.len().min(self.titles.len());
-                self.titles[..n].clone_from_slice(&names[..n]);
+                self.put_names(&names);
                 self.names_read = names;
                 self.solved(About::Names);
                 self.toast(format!("{n} track names read"));

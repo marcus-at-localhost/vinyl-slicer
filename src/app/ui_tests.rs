@@ -8206,6 +8206,79 @@ fn without_a_titles_file_the_cue_sheet_names_the_tracks() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The lists of the saved cuts with the titles A to D, and a titles file with `names`.
+fn lists_and_names(names: &[&str]) -> Vec<(String, String)> {
+    let mut files = lists(&saved_regions(), &["A", "B", "C", "D"], CUE_AND_MARKERS);
+    files.push(("Side-tracks.txt".into(), names.iter().map(|n| format!("{n}\r\n")).collect()));
+    files
+}
+
+/// What a command line run writes for five detected tracks.
+const PLACEHOLDERS: [&str; 5] = ["Track 01", "Track 02", "Track 03", "Track 04", "Track 05"];
+
+#[test]
+fn a_placeholder_line_does_not_hide_a_title_of_the_cue_sheet() {
+    let files = lists_and_names(&PLACEHOLDERS);
+    let (app, dir) = opened_with("placeholders", &files);
+    assert_eq!(app.titles, ["A", "B", "C", "D"]);
+    assert!(app.unsaved().is_empty(), "{:?}", app.unsaved());
+    // Save would replace the titles file, so the files differ.
+    assert_eq!(app.on_disk, super::save::OnDisk::Differs);
+    for (file, text) in &files {
+        assert_eq!(&read(&dir, file), text, "{file}");
+    }
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert_eq!(save_look(&mut w).0, "Saved files differ");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_real_name_still_wins_over_the_cue_sheet() {
+    let (app, dir) = opened_with("real-name", &lists_and_names(&["Real", "Track 02", "Track 01"]));
+    // The placeholder of another place is a name.
+    assert_eq!(app.titles, ["Real", "B", "Track 01", "D"]);
+    assert!(app.unsaved().is_empty(), "{:?}", app.unsaved());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn placeholders_do_not_come_back_over_the_cue_titles() {
+    for (name, file, want) in [("again-all", &PLACEHOLDERS[..], "A"), ("again-mixed", &["Real", "Track 02", "Track 03"], "Real")] {
+        let titles = [want, "B", "C", "D"];
+        let (mut app, dir) = opened_with(name, &lists_and_names(file));
+        assert_eq!(app.titles, titles);
+        app.find_cuts_again();
+        for title in titles {
+            assert!(app.titles.iter().any(|t| t == title), "{title}: {:?}", app.titles);
+        }
+        app.undo();
+        assert_eq!(app.titles, titles);
+        app.redo();
+        let Some(CutBar::Swap(c)) = &app.cut_bar else { panic!("no swap bar") };
+        app.use_saved_cuts(c.clone());
+        assert_eq!(app.titles, titles);
+        app.undo();
+        app.undo();
+        assert_eq!(app.titles, titles);
+        app.load_names_from_side();
+        assert_eq!(app.titles, titles);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn a_release_carried_on_is_not_hidden_by_placeholders() {
+    let dir = settings_folder("saved-cuts-release-placeholders");
+    for (file, text) in lists_and_names(&PLACEHOLDERS) {
+        std::fs::write(dir.join(file.replace("Side", "Album Side B")), text).unwrap();
+    }
+    let mut app = side_a_of_a_release(&dir);
+    open_side(&mut app, &dir.join("Album Side B.wav"));
+    assert_eq!(chosen(&app).as_deref(), Some("B"));
+    assert_eq!(app.titles, app.release_titles()[..4]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn finding_again_and_undo_swap_the_cuts() {
     let want = saved_regions();

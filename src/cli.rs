@@ -370,8 +370,8 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
 
     let paths = export::sidecars(path);
     // Track names: --names FILE, else the list beside the side.
-    // With saved cuts and neither of the two, the titles of the CUE sheet count.
-    if let Some(c) = used.filter(|_| o.names.is_none() && !paths.names.exists()) {
+    // With saved cuts and no --names, the titles of the CUE sheet lie below the list.
+    if let Some(c) = used.filter(|_| o.names.is_none()) {
         for (s, title) in slices.iter_mut().zip(&c.titles).filter(|(_, title)| !title.is_empty()) {
             s.title.clone_from(title);
         }
@@ -384,9 +384,13 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
     match names {
         Ok(text) => {
             let names = export::parse_track_names(&text);
-            let n = names.len().min(slices.len());
-            for (s, name) in slices.iter_mut().zip(&names).take(n) {
-                s.title = name.clone();
+            let mut n = 0;
+            for (i, (s, name)) in slices.iter_mut().zip(&names).enumerate() {
+                // The placeholder of its own track does not hide a title of the CUE sheet.
+                if *name != format!("Track {:02}", i + 1) || s.title == *name {
+                    s.title = name.clone();
+                    n += 1;
+                }
             }
             if n > 0 {
                 println!("  {} track names taken from {}", n, o.names.as_deref().unwrap_or(&paths.names).display());
@@ -488,7 +492,8 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
         _ => None,
     };
     // With --force, the run can replace the list that holds them. Then there is no hint.
-    let replaced = unused.is_some_and(|c| o.force && !o.print_only && if c.from_markers { o.choice.markers } else { o.choice.cue });
+    // A new marker list counts before the CUE sheet, so it replaces that one too.
+    let replaced = unused.is_some_and(|c| o.force && !o.print_only && (o.choice.markers || (!c.from_markers && o.choice.cue)));
     if let Some(hint) = hint.filter(|_| !replaced) {
         println!("  {hint}");
     }
@@ -505,8 +510,8 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
         println!("  not written, it would replace your saved cuts: {} (--force writes it)", paths.markers.display());
         choice.markers = false;
     }
-    // --force does not replace a marker list that did not give the saved cuts.
-    if choice.markers && o.force && used.is_some_and(|c| !c.from_markers) && saved::has_marker_list(path) {
+    // A marker list that did not give the saved cuts stays, also with --force.
+    if choice.markers && used.is_some_and(|c| !c.from_markers) && saved::has_marker_list(path) {
         println!("  skipped, not the source of the saved cuts: {}", paths.markers.display());
         choice.markers = false;
     }
@@ -900,9 +905,12 @@ mod tests {
         for text in [DAMAGED, too_long.as_str()] {
             write_sheet(&wav);
             std::fs::write(&markers, text).unwrap();
-            let out = output(&wav, &["--use-saved", "--force"]);
-            assert!(out.contains(&format!("  {NOT_THE_SOURCE}{}", markers.display())) && out.contains("exit 0"), "{out}");
-            assert_eq!(std::fs::read_to_string(&markers).unwrap(), text);
+            for options in [&["--use-saved"][..], &["--use-saved", "--force"]] {
+                let out = output(&wav, options);
+                assert!(out.contains(&format!("  {NOT_THE_SOURCE}{}", markers.display())) && out.contains("exit 0"), "{out}");
+                assert!(!out.contains(&format!("(--force overwrites): {}", markers.display())), "{out}");
+                assert_eq!(std::fs::read_to_string(&markers).unwrap(), text);
+            }
         }
         // Notes are no marker list, so --force replaces them as before.
         write_sheet(&wav);
@@ -932,6 +940,10 @@ mod tests {
         write_sheet(&wav);
         assert!(hinted(&["--force", "--llc"]));
         assert!(!hinted(&["--force", "--cue"]));
+        // A new marker list counts before the CUE sheet.
+        write_sheet(&wav);
+        assert!(!wav.with_extension("txt").exists());
+        assert!(!hinted(&["--force", "--markers"]));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -955,5 +967,31 @@ mod tests {
         assert_eq!(discogs_lines("side A", 5, 4, false), ["Discogs side A: 5 tracks, detected 4", "Warning: track count differs - try --tracks 5"]);
         assert_eq!(discogs_lines("side A", 5, 4, true), ["Discogs side A: 5 tracks, 4 saved", "Warning: track count differs"]);
         assert_eq!(discogs_lines("all tracks", 2, 2, true), ["Discogs all tracks: 2 tracks, 2 saved"]);
+    }
+
+    #[test]
+    fn a_placeholder_line_does_not_hide_a_title_of_the_cue_sheet() {
+        let dir = folder("placeholders");
+        let wav = dir.join("Side.wav");
+        write_demo(&wav);
+        let sheet = "TITLE \"Demo\"\nFILE \"Side.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"One\"\n    INDEX 01 00:01:00\n  TRACK 02 AUDIO\n    TITLE \"Two\"\n    INDEX 01 00:22:00\n";
+        std::fs::write(wav.with_extension("cue"), sheet).unwrap();
+        let names = dir.join("Side-tracks.txt");
+        let read = || std::fs::read_to_string(&names).unwrap();
+        // A normal run names the detected tracks with placeholders.
+        assert_eq!(cli(&[&wav], &[]), 0);
+        assert!(read().starts_with("Track 01\r\nTrack 02\r\n"), "{}", read());
+        let out = output(&wav, &["--use-saved", "--print"]);
+        assert!(out.contains("exit 0") && !out.contains("track names taken"), "{out}");
+        assert_eq!(cli(&[&wav], &["--use-saved"]), 0);
+        assert_eq!(read(), "One\r\nTwo\r\n");
+        // A real name wins. A placeholder or a missing line does not.
+        for (file, want) in [("Real\nTrack 02\n", "Real\r\nTwo\r\n"), ("Real\n", "Real\r\nTwo\r\n"), ("Track 02\nReal\n", "Track 02\r\nReal\r\n")] {
+            std::fs::write(&names, file).unwrap();
+            assert_eq!(cli(&[&wav], &["--use-saved"]), 0);
+            // The run leaves a file alone when it gives the same titles.
+            assert_eq!(export::parse_track_names(&read()), export::parse_track_names(want), "{file:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
