@@ -1276,25 +1276,26 @@ fn problem_lines(ui: &mut Ui, what: &str, fix: &str, cause: &str, fix_rows: usiz
 pub fn problem_bar(ui: &mut Ui, what: &str, fix: &str, cause: &str, actions: &[(&str, &str)]) -> (bool, Option<usize>) {
     let (mut dismissed, mut clicked) = (false, None);
     Frame::new().fill(color::CHROME).inner_margin(Margin::symmetric(space::M as i8, space::S as i8)).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                dismissed = icon_button(ui, icons::CLOSE, "Dismiss", "Dismiss", None).clicked();
-                if !actions.is_empty() {
-                    let gap = ui.spacing().item_spacing.x;
-                    let width = actions.iter().map(|a| button_width(ui, a.0) + gap).sum::<f32>() - gap;
-                    ui.allocate_ui_with_layout(Vec2::new(width, metric::BUTTON_L), Layout::left_to_right(Align::Center), |ui| {
-                        for (i, (text, tip)) in actions.iter().enumerate() {
-                            if button(ui, Kind::Secondary, text, tip, None).clicked() {
-                                clicked = Some(i);
-                            }
-                        }
-                    });
+        // In reading order, which is the order of Tab: the text has what the buttons leave.
+        ui.horizontal_top(|ui| {
+            let gap = ui.spacing().item_spacing.x;
+            let buttons = metric::BUTTON_L + actions.iter().map(|a| button_width(ui, a.0) + gap).sum::<f32>();
+            let text_w = ui.available_width() - buttons - gap;
+            // It can hold what a decoder said, and must leave the waveform its room.
+            // Up to 2 points over a tiny window, two lines of it would leave the wave
+            // less than 60.
+            let fix_rows = if ui.ctx().content_rect().height() < metric::TINY_WINDOW + 2.0 { 1 } else { 2 };
+            ui.allocate_ui_with_layout(Vec2::new(text_w, 0.0), Layout::left_to_right(Align::Min), |ui| {
+                ui.set_min_width(text_w);
+                problem_lines(ui, what, fix, cause, fix_rows);
+            });
+            ui.allocate_ui_with_layout(Vec2::new(buttons, metric::BUTTON_L), Layout::left_to_right(Align::Center), |ui| {
+                for (i, (text, tip)) in actions.iter().enumerate() {
+                    if button(ui, Kind::Secondary, text, tip, None).clicked() {
+                        clicked = Some(i);
+                    }
                 }
-                // It can hold what a decoder said, and must leave the waveform its room.
-                // Up to 2 points over a tiny window, two lines of it would leave the wave
-                // less than 60.
-                let fix_rows = if ui.ctx().content_rect().height() < metric::TINY_WINDOW + 2.0 { 1 } else { 2 };
-                ui.with_layout(Layout::left_to_right(Align::Min), |ui| problem_lines(ui, what, fix, cause, fix_rows));
+                dismissed = icon_button(ui, icons::CLOSE, "Dismiss", "Dismiss", None).clicked();
             });
         });
     });

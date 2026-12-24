@@ -56,8 +56,7 @@ impl SlicerApp {
             self.read_from_file(ui);
         });
         w::section(ui, false, Some("Discogs"), |ui| {
-            let tip = "The page of your record on Discogs, or its number";
-            let field = w::text_row(ui, "Release link", tip, "link or number", &mut self.discogs_ref, None);
+            let field = w::text_row(ui, "Release link", "", "link or number", &mut self.discogs_ref, None);
             if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 self.start_discogs();
             }

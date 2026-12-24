@@ -53,7 +53,7 @@ Vinyl Slicer decodes WAV, FLAC, AIFF, MP3, M4A/AAC, and Ogg Vorbis natively. Ins
 2. Under **Assets**, download the static 64-bit `.zip` archive:
    - On `GyanD/codexffmpeg`, pick **`ffmpeg-...-essentials_build.zip`** (skip `.7z` archives unless you use 7-Zip, and skip `-shared` builds because they require extra `.dll` files).
    - On `FFmpeg-Builds`, pick **`ffmpeg-master-latest-win64-gpl.zip`**.
-3. Open the `.zip`, open its `bin` folder, and copy **`ffmpeg.exe`** into the same folder as `vinyl-slicer.exe` (`ffplay.exe` and `ffprobe.exe` are not needed). Alternatively, keep `ffmpeg.exe` anywhere and select it once: with **Choose ffmpeg…** in the message about a side that needs it, or in **Settings** (the gear): next to **ffmpeg** click **Choose…**, then **Save settings**.
+3. Open the `.zip`, open its `bin` folder, and copy **`ffmpeg.exe`** into the same folder as `vinyl-slicer.exe` (`ffplay.exe` and `ffprobe.exe` are not needed). Alternatively, keep `ffmpeg.exe` anywhere and select it once: with **Choose ffmpeg…** in the message about a side that needs it, or in **Settings** (the gear): next to **ffmpeg** click **Choose…**, then **Save settings**. If a side could not be opened before, open it again.
 
 #### Option B: Install via Winget (Windows 10/11)
 
@@ -61,7 +61,7 @@ Vinyl Slicer decodes WAV, FLAC, AIFF, MP3, M4A/AAC, and Ogg Vorbis natively. Ins
 winget install "FFmpeg (Essentials Build)"
 ```
 
-Restart Vinyl Slicer (or open a new terminal) afterward so it picks up the updated `PATH`.
+Restart Vinyl Slicer (or open a new terminal) afterward so it picks up the updated `PATH`, then open the side again.
 
 ### Build from source
 
@@ -120,7 +120,7 @@ vinyl-slicer "Artist - Album - Side B.flac" --discogs 25004809 --split tracks
 
 ### The window
 
-- **Top bar:** **Open…** and the name of the side, the buttons to go to the start of the music and to play or pause, the time, then Undo, Redo, **Export…**, Settings (the gear) and **Save cut list** (only **Save** in a very narrow window). Save is blue while something is not saved.
+- **Top bar:** **Open…** and the name of the side, the buttons to go to the start of the music and to play or pause, the time, then Undo, Redo, **Export…**, Settings (the gear) and **Save cut list** (only **Save** in a very narrow window). Save is blue while something is not saved. `Saved files differ` in the bottom line means that the files beside your recording hold something else than you see: cuts you set by hand are not read back when you open a side again, so do not save over them by mistake.
 - **Waveform:** at the top a small picture of the whole side; drag in it to move. Below it the time and the flags. A flag pointing right is the start of a track, a flag pointing left is its end. The number is the track number.
 - **Track list:** title, start, end and length. Type into a title or a time to change it. The buttons above the list act on the selected track: **Play track**, **Play transition** (4 seconds before the start to 4 seconds after it), **Show track**, **Split at playhead** and **Join with previous** (the last two are icons where there is no room for the words).
 - **Right edge:** four icons open one panel at a time: **Split**, **Repair**, **Titles** and **File info**. Click the icon again to close the panel. A blue dot means the tool changed something; a red dot means something is missing.
@@ -196,7 +196,7 @@ The demo side with two marked parts. The hatched one is left out. The one with b
 - Drag the `[` and `]` brackets to move the edges, or type the times. **Crossfade** blends the two sides of the join (10 ms to begin with, 0 ms is a hard cut). You can drag the brackets while **Repaired** plays.
 - To mark something yourself, hold `Shift` and drag across the waveform, or click **Mark at playhead**. Your mark is left out at once, in playback and in FLAC or WAV export; switch off **Leave out** to keep that part.
 - The power icon at the top of the panel (**Bypass**) plays everything as recorded. It is only for listening; export is not affected.
-- **Save cut list** writes the marks to `<name>-faults.txt`, and they are read again when you open the side. The folder icon (**Load fault list…**) reads such a list, or any iZotope RX marker list. It replaces the marks you have (**Undo** brings them back), and every region of an RX marker list becomes a fault that is left out. So do not load the `<name>.txt` that **Save** wrote for your tracks: every track would be left out.
+- **Save cut list** writes the marks to `<name>-faults.txt`, and they are read again when you open the side. The folder icon (**Load fault list…**) reads such a list, or any iZotope RX marker list. It replaces the marks you have (**Undo** brings them back), and every region of an RX marker list becomes a fault that is left out. So do not load the `<name>.txt` that **Save cut list** wrote for your tracks: every track would be left out.
 
 Playback and FLAC or WAV export in the window leave out what you chose to leave out (`--split` on the command line does not). Cut lists stay as they are, and `Original` export keeps the faults.
 
@@ -246,7 +246,7 @@ A loaded release goes on to the next file only if that file is in the same folde
 
 ### Save and export
 
-**Save cut list** writes text files beside your recording, not songs; those come from **Export…**. The audio is not copied or changed:
+**Save cut list** writes text files beside your recording, not tracks you can play; those come from **Export…**. The audio is not copied or changed:
 
 - the cut lists you chose with the arrow beside **Save cut list**: **CUE sheet**, **RX marker list** (both on at the start), **LosslessCut project**
 - the titles, as `<name>-tracks.txt`
@@ -360,7 +360,7 @@ If a UTF-8 text file named `<name>-tracks.txt` sits next to `<name>.flac`, Vinyl
 03. I'll Live On
 ```
 
-Leading track numbers (`01.`, `1)`, `01 `) and `-` prefixes are stripped, empty lines are skipped, and anything after a tab character (such as a track duration) is ignored. **Save** writes the titles back to `<name>-tracks.txt`. Titles that would be read differently (a leading number or dash, for example) are written as numbered lines; empty titles or spaces at an end need the first line `# Vinyl Slicer: exact titles`, after which each line is taken as it is behind its number.
+Leading track numbers (`01.`, `1)`, `01 `) and `-` prefixes are stripped, empty lines are skipped, and anything after a tab character (such as a track duration) is ignored. **Save cut list** writes the titles back to `<name>-tracks.txt`. Titles that would be read differently (a leading number or dash, for example) are written as numbered lines; empty titles or spaces at an end need the first line `# Vinyl Slicer: exact titles`, after which each line is taken as it is behind its number.
 
 ### Discogs integration
 

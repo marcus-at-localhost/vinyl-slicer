@@ -492,7 +492,7 @@ pub struct SlicerApp {
     /// What the files of the side hold.
     saved: Saved,
     /// Something was written since the side was opened.
-    was_saved: bool,
+    on_disk: save::OnDisk,
     /// The file opened last, also when that failed.
     opening: Option<PathBuf>,
     /// The files of this side that may be replaced without asking, each with the content
@@ -697,7 +697,7 @@ impl SlicerApp {
             dialog: None,
             pending: None,
             saved: Default::default(),
-            was_saved: false,
+            on_disk: Default::default(),
             opening: None,
             may_replace: Default::default(),
             save_faults_too: true,
@@ -775,6 +775,7 @@ impl SlicerApp {
             let path = dir.join("Side B.opus");
             let _ = std::fs::create_dir_all(&dir);
             let _ = std::fs::write(&path, [0x55u8; 4096]);
+            self.opening = Some(path.clone());
             if let Err(e) = audio::load_with(&path, |_| Err("ffmpeg not found".into())) {
                 self.open_failed("Side B.opus", &e);
             }
@@ -1001,7 +1002,7 @@ impl SlicerApp {
             None if fix == error => (fix, ""),
             None => (fix, error),
         };
-        let needs_ffmpeg = unknown && !error.contains("; ");
+        let needs_ffmpeg = self.opening.clone().filter(|_| unknown && !error.contains("; "));
         let p = self.report(About::Open, format!("Can't open {name}"), fix);
         p.cause = cause.into();
         p.needs_ffmpeg = needs_ffmpeg;
@@ -1042,7 +1043,6 @@ impl SlicerApp {
         self.edited = false;
         self.selected = None;
         self.may_replace.clear();
-        self.was_saved = false;
         self.side_no += 1;
         self.out_dir_chosen = false;
         self.album = a
@@ -1100,7 +1100,6 @@ impl SlicerApp {
             self.follow_release(before.as_deref());
         }
         self.mark_saved();
-        self.was_saved = self.is_written();
     }
 
     /// Takes the release on to the side just opened, if its file is named like the one

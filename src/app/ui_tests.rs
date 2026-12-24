@@ -299,7 +299,7 @@ fn app_with_file(folder: &std::path::Path) -> SlicerApp {
 fn a_save_is_a_toast_and_solves_the_problem_before() {
     let dir = settings_folder("cutlist");
     let mut app = app_with_file(&dir);
-    app.problem = Some(Problem { about: About::Save, what: "Side A.cue not saved".into(), fix: String::new(), cause: String::new(), needs_ffmpeg: false });
+    app.problem = Some(Problem { about: About::Save, what: "Side A.cue not saved".into(), fix: String::new(), cause: String::new(), needs_ffmpeg: None });
     app.save(&egui::Context::default(), None);
     assert_eq!(toast_text(&app), "Saved, 3 files");
     assert!(app.problem.is_none(), "solved");
@@ -7929,6 +7929,9 @@ fn a_side_that_needs_ffmpeg_offers_to_get_and_to_choose_it() {
     app.system.is_ffmpeg = |_| false;
     let mut w = drawn(app, [640.0, 400.0]);
     texts_are_whole(&w, "needs ffmpeg");
+    in_order(&tab_order(&mut w), &["Get ffmpeg", "Choose ffmpeg…", "Dismiss"]);
+    // Another side that was opened and canceled since does not take its place.
+    w.state_mut().opening = Some(dir.join("Other.flac"));
     button(&w, "Get ffmpeg").click();
     w.run_steps(3);
     assert_eq!(w.state().opened, [crate::update::FFMPEG_GUIDE]);
@@ -7936,7 +7939,7 @@ fn a_side_that_needs_ffmpeg_offers_to_get_and_to_choose_it() {
     button(&w, "Choose ffmpeg…").click();
     w.run_steps(3);
     let p = w.state().problem.as_ref().unwrap();
-    assert_eq!((p.what.as_str(), p.needs_ffmpeg), ("This is not ffmpeg", true));
+    assert_eq!((p.what.as_str(), p.needs_ffmpeg.is_some()), ("This is not ffmpeg", true));
     assert!(w.state().ffmpeg.is_none() && w.state().loading.is_none());
 
     w.state_mut().system.is_ffmpeg = |_| true;
@@ -7952,10 +7955,11 @@ fn a_side_that_needs_ffmpeg_offers_to_get_and_to_choose_it() {
 fn only_a_missing_ffmpeg_offers_ffmpeg() {
     let dir = settings_folder("other");
     let mut app = demo_app();
+    app.opening = Some(dir.join("Side B.opus"));
     fail_to_open(&mut app, load_error(&dir, "ffmpeg cannot read the file: Invalid data"));
-    assert!(!app.problem.as_ref().unwrap().needs_ffmpeg);
+    assert!(app.problem.as_ref().unwrap().needs_ffmpeg.is_none());
     fail_to_open(&mut app, "Can't read the file: gone".into());
-    assert!(!app.problem.as_ref().unwrap().needs_ffmpeg);
+    assert!(app.problem.as_ref().unwrap().needs_ffmpeg.is_none());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -7983,4 +7987,71 @@ fn split_and_join_are_words_where_there_is_room() {
         }
         controls_are_inside(&w, size, "track actions");
     }
+}
+
+/// The bottom line about saving, and whether Save is blue.
+fn save_look(w: &mut Side) -> (String, bool) {
+    w.hover_at(egui::pos2(500.0, 300.0));
+    w.run_steps(3);
+    let texts = ["Saved", "Not saved yet", "Saved files differ", "No cut list chosen", "Unsaved: tracks"];
+    let shown: Vec<&str> = texts.into_iter().filter(|t| w.query_by_label(t).is_some()).collect();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    (shown[0].into(), save_is_blue(w))
+}
+
+#[test]
+fn a_side_with_corrected_cuts_on_disk_does_not_ask_to_be_saved_again() {
+    let dir = settings_folder("reopened");
+    let ctx = egui::Context::default();
+    let mut app = saving_app(&dir);
+    app.add_cut(second_track_middle(&app));
+    app.save(&ctx, None);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert_eq!(save_look(&mut w), ("Saved".into(), false));
+    let mut w = drawn(saving_app(&dir), [1440.0, 900.0]);
+    assert_eq!(save_look(&mut w), ("Saved files differ".into(), false), "the cuts are not read back");
+
+    // The same cut again, another file type and back, then Undo: the files still differ.
+    let at = second_track_middle(w.state());
+    w.state_mut().add_cut(at);
+    w.state_mut().sidecar.llc = true;
+    w.state_mut().on_disk = w.state().compare_files();
+    w.state_mut().sidecar.llc = false;
+    w.state_mut().on_disk = w.state().compare_files();
+    w.state_mut().undo();
+    assert_eq!(save_look(&mut w), ("Saved files differ".into(), false));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn another_file_type_during_an_edit_does_not_change_what_was_saved() {
+    let dir = settings_folder("types");
+    let mut w = drawn(saving_app(&dir), [1440.0, 900.0]);
+    button(&w, "Save cut list").click();
+    w.run_steps(3);
+    let at = second_track_middle(w.state());
+    w.state_mut().add_cut(at);
+    assert_eq!(save_look(&mut w), ("Unsaved: tracks".into(), true));
+    button(&w, "Save options").click();
+    w.run_steps(3);
+    for _ in 0..2 {
+        w.get_by_label("LosslessCut project").click();
+        w.run_steps(3);
+    }
+    w.state_mut().undo();
+    assert_eq!(save_look(&mut w), ("Saved".into(), false));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn without_a_cut_list_chosen_nothing_is_called_saved() {
+    let dir = settings_folder("no-list");
+    let mut app = saving_app(&dir);
+    app.sidecar = crate::export::SidecarChoice { cue: false, llc: false, markers: false };
+    let mut w = drawn(app, [1440.0, 900.0]);
+    button(&w, "Save cut list").click();
+    w.run_steps(3);
+    assert_eq!(files_in(&dir), ["Side A-tracks.txt"]);
+    assert_eq!(save_look(&mut w), ("No cut list chosen".into(), false));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

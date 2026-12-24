@@ -3,12 +3,13 @@
 //! over the waveform; a failure, or a result the person must act on, is a problem that
 //! stays until it is solved, dismissed or replaced.
 
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use eframe::egui::{self, Align, Layout, Margin, Rect, Ui, UiBuilder, Vec2};
 
 use super::dialogs::Dialog;
-use super::save::Leave;
+use super::save::{Leave, OnDisk};
 use super::{SlicerApp, fmt_time};
 use crate::ui::icons;
 use crate::ui::theme::{self, metric, space};
@@ -124,8 +125,8 @@ pub(super) struct Problem {
     pub fix: String,
     /// What the system said, for the tooltip; it may hold a full path.
     pub cause: String,
-    /// ffmpeg solves it: the bar offers to get and to choose it.
-    pub needs_ffmpeg: bool,
+    /// The side that ffmpeg would open: the bar offers to get and to choose it.
+    pub needs_ffmpeg: Option<PathBuf>,
 }
 
 impl SlicerApp {
@@ -148,7 +149,7 @@ impl SlicerApp {
         } else if self.problem.as_ref().is_some_and(|p| p.about == About::ExportRun) {
             self.export_held = self.problem.take();
         }
-        self.problem.insert(Problem { about, what: what.into(), fix: fix.into(), cause: String::new(), needs_ffmpeg: false })
+        self.problem.insert(Problem { about, what: what.into(), fix: fix.into(), cause: String::new(), needs_ffmpeg: None })
     }
 
     /// Removes the problem about `about`, now that it is solved.
@@ -179,7 +180,7 @@ impl SlicerApp {
         }
         let Some(p) = &self.problem else { return };
         let actions: &[(&str, &str)] =
-            if p.needs_ffmpeg { &[("Get ffmpeg", "Open the guide with the download"), ("Choose ffmpeg…", "Choose ffmpeg.exe and open the side again")] } else { &[] };
+            if p.needs_ffmpeg.is_some() { &[("Get ffmpeg", "Open the guide with the download"), ("Choose ffmpeg…", "Choose ffmpeg.exe and open the side again")] } else { &[] };
         let (mut dismissed, mut clicked) = (false, None);
         egui::Panel::top("problem")
             .resizable(false)
@@ -199,6 +200,7 @@ impl SlicerApp {
 
     /// Takes the ffmpeg the person picks, remembers it and opens the side that needed it.
     fn choose_ffmpeg_and_open(&mut self, ctx: &egui::Context) {
+        let Some(side) = self.problem.as_ref().and_then(|p| p.needs_ffmpeg.clone()) else { return };
         let Some(exe) = (self.system.pick_ffmpeg)() else { return };
         let failed = if !(self.system.is_ffmpeg)(&exe) {
             Some(("This is not ffmpeg", "Choose the file ffmpeg.exe.", exe.display().to_string()))
@@ -208,14 +210,12 @@ impl SlicerApp {
         if let Some((what, fix, cause)) = failed {
             let p = self.report(About::Open, what, fix);
             p.cause = cause;
-            p.needs_ffmpeg = true;
+            p.needs_ffmpeg = Some(side);
             return;
         }
         self.ffmpeg = Some(exe);
         self.solved(About::Open);
-        if let Some(side) = self.opening.clone() {
-            self.leave(ctx, Leave::Open(side));
-        }
+        self.leave(ctx, Leave::Open(side));
     }
 
     /// The toast over `lane`, the space of the waveform, until its time is up.
@@ -385,7 +385,7 @@ impl SlicerApp {
         w::checkbox(ui, &mut self.sidecar.llc, "LosslessCut project", "", None);
         w::checkbox(ui, &mut self.save_faults_too, "Fault list", "", None);
         if chosen(self) != before {
-            self.was_saved = self.is_written();
+            self.on_disk = self.compare_files();
         }
     }
 
@@ -593,9 +593,10 @@ impl SlicerApp {
         self.view_controls(&mut right, slider_w);
     }
 
-    /// Whether Save has anything to do: the button is blue then, and gray with "Saved".
+    /// Whether something would be lost without Save: the button is blue then. Files that hold
+    /// something else, perhaps better cuts, do not ask to be replaced.
     fn save_is_due(&self) -> bool {
-        self.side_path().is_some() && !(self.was_saved && self.unsaved().is_empty())
+        self.side_path().is_some() && (!self.unsaved().is_empty() || (self.cuts_kind() && self.on_disk == OnDisk::Missing))
     }
 
     /// What the footer says about saving. The demo side only knows whether anything was
@@ -608,11 +609,16 @@ impl SlicerApp {
             return if self.history.can_undo() { String::new() } else { "No changes".into() };
         }
         let unsaved = self.unsaved();
-        match (unsaved.is_empty(), self.was_saved) {
-            (false, _) => format!("Unsaved: {}", unsaved.join(", ")),
-            (true, true) => "Saved".into(),
-            (true, false) => "Not saved yet".into(),
+        if !unsaved.is_empty() {
+            return format!("Unsaved: {}", unsaved.join(", "));
         }
+        match self.on_disk {
+            _ if !self.cuts_kind() => "No cut list chosen",
+            OnDisk::Missing => "Not saved yet",
+            OnDisk::Same => "Saved",
+            OnDisk::Differs => "Saved files differ",
+        }
+        .into()
     }
 
     /// The slider from the waveform to the spectrum, then zoom and fit.

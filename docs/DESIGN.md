@@ -160,7 +160,7 @@ One shared widget per job. Never style a control inside a panel. A test must fai
 
 - **Sliders** all look the same: no icon, no unit in the label, no reset button. Double-click resets, a click on the value lets the user type, one drag is one undo step. The unit follows the value: `0.80 s`, `10 ms`, `−44 dB`. Show `+` or `−` when the range goes both ways. Time ranges are logarithmic where that matches hearing.
 - **Buttons:** Primary (accent fill, at most one per panel or dialog; Save is separate), Secondary (gray fill), Quiet (no fill until hovered). Text buttons have no icon and icon buttons no text. What corrects a cut above the table has words, because a newcomer cannot guess the icons. Tiles are the only mix.
-- **Save** is labeled `Save cut list`, because a bare `Save` would promise the songs. It is blue while something is not saved (`Not saved yet`, `Unsaved: titles`), and gray with `Saved`. It writes the chosen cut lists, titles and fault list. The arrow beside it picks the file types. What the chosen types cannot hold stays unsaved, with a problem that names the type to add: a CUE sheet has no end for the last track, so a hand-set one gives `Last track's end not saved`.
+- **Save** is labeled `Save cut list`, because a bare `Save` would promise the tracks. It is blue while something is not saved (`Not saved yet`, `Unsaved: titles`), and gray with `Saved`. It is gray too with `Saved files differ`: the files may hold better cuts, which are not read back. Without a type that holds cuts the footer says `No cut list chosen`. It writes the chosen cut lists, titles and fault list. The arrow beside it picks the file types. What the chosen types cannot hold stays unsaved, with a problem that names the type to add: a CUE sheet has no end for the last track, so a hand-set one gives `Last track's end not saved`.
 - **Confirmation:** only before replacing files and before closing or leaving a side with unsaved changes. Never for what Undo can take back. Closing during an export asks `Cancel the export?` (`Cancel export`, `Keep exporting`) first; an export that fails keeps the window open, so that the problem is seen.
 - **Status:** a dot on a strip icon is `BAD` when something is missing and `FOCUS` when the tool changed something. The accessible name says it in words: `Split, cuts missing`. No badges.
 - **A problem** the app can help with has the buttons for it beside the text, such as `Get ffmpeg` and `Choose ffmpeg…`.
@@ -295,5 +295,7 @@ Name no other software products or brands in the interface, docs, comments or co
 | The spectrum is in color | Color carries the level; gray would hide quiet hum beside music |
 | The Wave to Spectrum slider has no label row | The words at its ends name it |
 | The save state does not tell lossless from destructive | The app never changes the source audio |
+| The note in Titles says `your record's page` | The person has a record in hand and does not know the word release yet |
+| The Save menu always says `Text files next to the audio` | Without it Save is taken for the way to get the tracks |
 | The meter shows no loudness | The app does not measure it |
 | The fill of the open tool is below 3:1 | The open panel beside it carries the tool's name. A `FOCUS` edge would read as selection or keyboard focus |

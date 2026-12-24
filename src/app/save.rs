@@ -30,6 +30,17 @@ pub(super) struct Saved {
     faults: Vec<Fault>,
 }
 
+/// How the files beside the side compare with `Saved`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum OnDisk {
+    /// Not all are there; those that are hold the same.
+    #[default]
+    Missing,
+    Same,
+    /// At least one holds something else, such as cuts set by hand: they are not read back.
+    Differs,
+}
+
 /// Where the person wants to go.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Leave {
@@ -137,12 +148,19 @@ impl SlicerApp {
 
     /// The side as it is now, taken as what its files hold.
     pub(super) fn mark_saved(&mut self) {
-        self.saved = Saved { slices: self.slices(), titles: self.titles.clone(), album: self.album.clone(), faults: self.faults.clone() };
+        self.saved = self.state();
+        self.on_disk = self.compare_files();
+    }
+
+    /// The side as it is now.
+    fn state(&self) -> Saved {
+        Saved { slices: self.slices(), titles: self.titles.clone(), album: self.album.clone(), faults: self.faults.clone() }
     }
 
     /// The fault list beside the side was read: its marks are saved.
     pub(super) fn saved_faults_read(&mut self) {
         self.saved.faults = self.faults.clone();
+        self.on_disk = self.compare_files();
     }
 
     /// Times closer than this are the same: below one sample.
@@ -173,6 +191,12 @@ impl SlicerApp {
     pub(super) fn no_kind(&self) -> Option<&'static str> {
         let c = self.sidecar;
         (!(c.cue || c.llc || c.markers || self.save_faults_too)).then_some("Choose a file type in Save options")
+    }
+
+    /// Whether a type is chosen that holds the cuts.
+    pub(super) fn cuts_kind(&self) -> bool {
+        let c = self.sidecar;
+        c.cue || c.llc || c.markers
     }
 
     /// Whether `what` has to wait for the focused field to be left.
@@ -273,7 +297,7 @@ impl SlicerApp {
         if self.no_kind().is_some() {
             return;
         }
-        let files = self.files_to_save(&side);
+        let files = self.files_to_save(&side, &self.state());
         let foreign: Vec<String> = files.iter().filter(|f| self.is_foreign(f)).map(|f| name_of(&f.path)).collect();
         if !foreign.is_empty() {
             self.dialog = Some(Dialog::Replace { files: foreign, then: Then::Save(then) });
@@ -301,28 +325,40 @@ impl SlicerApp {
         self.report(About::Save, format!("Not saved: {}", left.join(", ")), fix);
     }
 
-    fn files_to_save(&self, side: &Path) -> Vec<SaveFile> {
+    /// The files Save writes for `state`.
+    fn files_to_save(&self, side: &Path, state: &Saved) -> Vec<SaveFile> {
+        let slices: Vec<export::Slice> =
+            state.slices.iter().zip(&state.titles).map(|(r, t)| export::Slice { start: r.0, end: r.1, title: t.clone() }).collect();
         let names = export::sidecars(side).names;
         let chosen = self.sidecar;
         let kinds = [(chosen.cue, What::Cue), (chosen.llc, What::Llc), (chosen.markers, What::Markers)];
-        let mut files: Vec<SaveFile> = export::sidecar_texts(side, &self.album, &self.titled_slices(), chosen)
+        let mut files: Vec<SaveFile> = export::sidecar_texts(side, &state.album, &slices, chosen)
             .into_iter()
             .zip(kinds.into_iter().filter_map(|(on, what)| on.then_some(what)))
             .map(|((path, text), what)| SaveFile { path, what, text })
             .collect();
-        files.push(SaveFile { path: names, what: What::Names, text: export::names_text(&self.titles) });
+        files.push(SaveFile { path: names, what: What::Names, text: export::names_text(&state.titles) });
         // Without marks now and before there is nothing to say, and a list that could not
         // be read stays as it is.
-        if self.save_faults_too && !(self.faults.is_empty() && self.saved.faults.is_empty()) {
-            files.push(SaveFile { path: faults::list_path(side), what: What::Faults, text: faults::list_text(&self.faults) });
+        if self.save_faults_too && !(state.faults.is_empty() && self.saved.faults.is_empty()) {
+            files.push(SaveFile { path: faults::list_path(side), what: What::Faults, text: faults::list_text(&state.faults) });
         }
         files
     }
 
-    /// Whether the files Save would write are there and hold just that.
-    pub(super) fn is_written(&self) -> bool {
-        let Some(side) = self.side_path() else { return false };
-        self.files_to_save(&side).iter().all(|f| std::fs::read(&f.path).is_ok_and(|now| now == f.text.as_bytes()))
+    /// Compares the files beside the side with `saved`, not with what was edited since: an
+    /// Undo leads back to that.
+    pub(super) fn compare_files(&self) -> OnDisk {
+        let Some(side) = self.side_path() else { return OnDisk::Missing };
+        let mut all = OnDisk::Same;
+        for f in self.files_to_save(&side, &self.saved) {
+            match std::fs::read(&f.path) {
+                Ok(now) if now == f.text.as_bytes() => {}
+                Ok(_) => return OnDisk::Differs,
+                Err(_) => all = OnDisk::Missing,
+            }
+        }
+        all
     }
 
     /// Whether replacing this file could lose something.
@@ -396,7 +432,7 @@ impl SlicerApp {
         if written.contains(&What::Names) {
             self.names_file_there = true;
         }
-        self.was_saved = failed.is_empty() && !written.is_empty();
+        self.on_disk = if failed.is_empty() { OnDisk::Same } else { self.compare_files() };
         if failed.is_empty() {
             self.solved(About::Save);
             if let Some((what, fix)) = left_out {
