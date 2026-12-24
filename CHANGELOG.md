@@ -82,7 +82,11 @@ person using the program, not for developers.
   the folder again.
 - A program chosen as ffmpeg is taken only if it is ffmpeg, and a choice that
   cannot be remembered says so.
-- A drag still held while another side opens no longer changes the new side.
+- Skips that are found, a release or a side that finishes loading while you drag a flag
+  or a fault bracket wait until you let go. Before, the drag could go on with another
+  fault and leave out a long piece of music, or Esc no longer put the flag back.
+- Canceling the opening of a side, or a file that cannot be opened, no longer stops the
+  search for skips or the release that is loading. Only another side does.
 - A flag you dragged still counts as set by hand after Undo and Redo, or after Esc in
   the next drag. Before, the next split slider replaced your cut without a word,
   **Split again** was off, and Undo could need an extra press that did nothing.

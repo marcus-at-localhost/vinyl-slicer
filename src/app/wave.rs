@@ -102,6 +102,17 @@ impl SlicerApp {
         flags
     }
 
+    /// Ends the drag held, if any: what it moved becomes one step.
+    pub(super) fn end_drag(&mut self) {
+        match self.drag.take() {
+            Some(Drag::Handle(Handle::Start(i))) => self.record_drag(format!("Start flag of track {:02} moved", i + 1)),
+            Some(Drag::Handle(Handle::End(i))) => self.record_drag(format!("End flag of track {:02} moved", i + 1)),
+            Some(Drag::Bracket { i, end }) => self.record_drag(format!("Fault {:02} {} moved", i + 1, if end { "end" } else { "start" })),
+            Some(Drag::NewFault { anchor, to }) if (to - anchor).abs() >= 0.005 => self.add_fault(anchor, to),
+            _ => {}
+        }
+    }
+
     /// The flag being dragged, else the one the pointer was on in the last frame.
     fn hot_flag(&self) -> Option<Handle> {
         match self.drag {
@@ -356,19 +367,7 @@ impl SlicerApp {
             }
         }
         if resp.drag_stopped() {
-            match self.drag {
-                Some(Drag::Bracket { i, end }) => self.record_drag(format!("Fault {:02} {} moved", i + 1, if end { "end" } else { "start" })),
-                Some(Drag::NewFault { anchor, to }) if (to - anchor).abs() >= 0.005 => self.add_fault(anchor, to),
-                _ => {}
-            }
-            if let Some(Drag::Handle(h)) = self.drag {
-                let label = match h {
-                    Handle::Start(i) => format!("Start flag of track {:02} moved", i + 1),
-                    Handle::End(i) => format!("End flag of track {:02} moved", i + 1),
-                };
-                self.record_drag(label);
-            }
-            self.drag = None;
+            self.end_drag();
         }
         if resp.double_clicked() {
             // Not on a flag: there it would split the track beside its own cut.

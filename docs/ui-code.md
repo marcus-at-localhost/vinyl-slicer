@@ -167,8 +167,8 @@ Contents: [Code structure](#code-structure), [Shared controls](#shared-controls-
   while they move and stops on a second click. The tile of what plays is marked; another
   start, stop or jump ends it (`Player::run`). Playback leaves the parts marked for
   removal out unless Bypass is on; Bypass is for listening only and no export reads it.
-- A search for skips can be canceled and another side cancels it; its late result is
-  never read. A fault list that cannot be loaded or saved is a problem, also in Repair.
+- A search for skips can be canceled, and a side that arrives cancels it; its late result
+  is never read. A fault list that cannot be loaded or saved is a problem, also in Repair.
 - Loading, Discogs and export show their progress next to the operation (the start
   screen, the Titles panel, the top bar). Unavailable actions are disabled with a reason in their tooltip.
 - A result is a toast. A problem stays in the problem bar until it is solved,
@@ -205,7 +205,8 @@ Contents: [Code structure](#code-structure), [Shared controls](#shared-controls-
 - **Split**: the sliders keep the units of `detect::Settings` and convert at the edge
   (Sensitivity 5 to 75 % is 0.05 to 0.75). "Split again" is enabled only while hand-set
   cuts exist; its note says that it replaces them.
-- **Titles**: opening another side stops a load at once. A loaded release stays; it follows
+- **Titles**: a side that arrives stops a load; one that fails or is canceled does not.
+  A loaded release stays; it follows
   to a file in the same folder whose name differs only in the side, if it has that side
   (one step, "Titles from side B"; a names file still wins). Otherwise it is unused: no
   side chosen, "Release not used yet", a `BAD` dot, and nothing of it in titles, cut lists,
@@ -219,7 +220,10 @@ Contents: [Code structure](#code-structure), [Shared controls](#shared-controls-
   double-click stays on that row; a press that becomes a drag holds nothing, so a finger
   scrolls the table by its rows). A table that gets lower keeps the selected row in view
   if it was.
-- A drag still held when another side opens is dropped.
+- Skips found, a release and a loading side stay in their slots while a flag, a bracket or
+  a new fault is dragged (`SlicerApp::dragging`), the first two also while a side is
+  loading (`results_wait`). A drag whose end the waveform did not see, because it was not
+  drawn, ends in the next frame without a button down (`end_drag`).
 - **Dialogs** (`app/dialogs.rs`, `widgets::modal`): Esc, a click outside or Cancel leaves;
   Tab stays in the dialog; the editing keys do nothing meanwhile. A dialog takes the focus
   (its first field, in a question the safe button: Cancel or Keep exporting) and gives it
@@ -280,15 +284,15 @@ file that is not there needs no look. Everything else is asked about, before any
 written.
 
 **Leaving** (another side by Open, drop or command line, the demo side, closing the
-window) asks while something is unsaved; the demo side never does. It cancels a search for
-skips and a loading release; a running export goes on (closing the window asks about it). Save
+window) asks while something is unsaved; the demo side never does. A search for
+skips and a loading release end when the other side arrives; a running export goes on (closing the window asks about it). Save
 from that question goes on only if everything is saved afterwards, else the side stays
 with a problem that says which type to turn on. A file dropped while a question is open is
 ignored (toast). A field still being typed in applies first. A close request is also caught
 while the window is minimized (`eframe::App::logic`), and restores the window.
 
-A side that finishes loading while such a question is open (or a save is due) waits for
-the answer. Cancel, or a save that does not get everything, drops it: the side with the
+A side that finishes loading while such a question is open (or a save is due, or a drag is
+held) waits for the answer. Cancel, or a save that does not get everything, drops it: the side with the
 changes stays.
 
 **A new split** keeps a title typed by hand with the track that starts at the same place

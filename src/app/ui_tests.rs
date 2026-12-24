@@ -3295,23 +3295,18 @@ fn a_removed_or_replaced_release_leaves_the_history_in_step() {
 }
 
 #[test]
-fn opening_another_side_cancels_the_release_at_once() {
-    for demo in [false, true] {
-        let mut app = released_app();
-        let slot = release_job(&mut app);
-        let before = (chosen(&app), app.titles.clone(), app.album.clone());
-        if demo {
-            app.load_demo();
-        } else {
-            app.start_loading(std::path::PathBuf::from("no such side.wav"));
-        }
-        assert!(app.discogs_job.is_none());
-        // Canceling the opening leaves the old side as it was.
-        app.loading = None;
-        *slot.lock().unwrap() = Some(Ok(super::titles::demo_release(&[5])));
-        app.poll_jobs();
-        assert_eq!((chosen(&app), app.titles.clone(), app.album.clone()), before);
-    }
+fn a_side_that_arrives_drops_the_release_on_its_way() {
+    let mut app = released_app();
+    let slot = release_job(&mut app);
+    app.start_loading(std::path::PathBuf::from("no such side.wav"));
+    assert!(app.discogs_job.is_some(), "not before there is another side");
+    open_demo_again(&mut app);
+    app.loading = None;
+    assert!(app.discogs_job.is_none());
+    let before = (chosen(&app), app.titles.clone(), app.album.clone());
+    *slot.lock().unwrap() = Some(Ok(super::titles::demo_release(&[5])));
+    app.poll_jobs();
+    assert_eq!((chosen(&app), app.titles.clone(), app.album.clone()), before);
 }
 
 #[test]
@@ -3982,14 +3977,20 @@ fn a_time_still_being_typed_counts_before_closing() {
 }
 
 #[test]
-fn leaving_cancels_the_search_and_the_release() {
+fn leaving_keeps_the_search_and_the_release_until_the_side_arrives() {
     let dir = settings_folder("cancel-jobs");
+    let b = dir.join("Side B.wav");
     let mut app = saving_app(&dir);
     job(&mut app);
     release_job(&mut app);
     let ctx = egui::Context::default();
-    app.leave(&ctx, Leave::Open(dir.join("Side B.wav")));
-    assert!(app.fault_job.is_none() && app.discogs_job.is_none());
+    app.leave(&ctx, Leave::Open(b.clone()));
+    assert!(app.fault_job.is_some() && app.discogs_job.is_some());
+    let slot = on_its_way(&mut app, &b);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    arrive(&mut w, &slot, &b);
+    assert_eq!(file_of(w.state()), "Side B.wav");
+    assert!(w.state().fault_job.is_none() && w.state().discogs_job.is_none());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -7314,4 +7315,160 @@ fn nothing_changed_after_a_drag_is_no_step() {
     w.run_steps(2);
     ctrl(&mut w, egui::Key::Z);
     assert_eq!(toast_text(w.state()), "Undone: Start flag of track 02 moved");
+}
+
+// ------------------------------------------------------------------ results under a drag
+
+#[test]
+fn skips_found_under_a_drag_wait_until_it_ends() {
+    let spans = |w: &Side| w.state().faults.iter().map(|f| (f.start, f.end)).collect::<Vec<_>>();
+    for cancel in [false, true] {
+        let mut app = repair_app(&[(60.0, 62.0)]);
+        app.selected_fault = Some(0);
+        let slot = job(&mut app);
+        let mut w = drawn(app, [1440.0, 900.0]);
+        let [from, half, to] = [62.0, 64.0, 66.0].map(|t| at(&w, t, false));
+        drag(&mut w, from, half);
+        slot.lock().unwrap().1 = Some(vec![faults::Fault::manual(20.0, 21.8)]);
+        w.run_steps(3);
+        w.hover_at(to);
+        w.run_steps(3);
+        let held = spans(&w);
+        assert!(held.len() == 1 && held[0].0 == 60.0 && held[0].1 > 65.0, "only the dragged end moves: {held:?}");
+        if cancel {
+            press(&mut w, egui::Key::Escape);
+        }
+        release(&mut w, to);
+        w.run_steps(3);
+        assert!(w.state().fault_job.is_none(), "taken after the drag");
+        let end = if cancel { 62.0 } else { held[0].1 };
+        assert_eq!(spans(&w), [(20.0, 21.8), (60.0, end)], "canceled: {cancel}");
+        ctrl(&mut w, egui::Key::Z);
+        assert_eq!(spans(&w), [(60.0, end)], "the search is a step of its own");
+        if !cancel {
+            ctrl(&mut w, egui::Key::Z);
+            assert_eq!(spans(&w), [(60.0, 62.0)]);
+        }
+        assert!(!w.state().history.can_undo());
+    }
+}
+
+#[test]
+fn a_release_under_a_drag_waits_until_it_ends() {
+    for cancel in [false, true] {
+        let mut app = titles_app("");
+        app.history.reset(app.doc());
+        let slot = release_job(&mut app);
+        let mut w = drawn(app, [1440.0, 900.0]);
+        let before = w.state().slices();
+        let start = before[1].0;
+        let grab = egui::vec2(6.0, 0.0);
+        let (from, to) = (at(&w, start, true) + grab, at(&w, start + 3.0, true) + grab);
+        drag(&mut w, from, to);
+        *slot.lock().unwrap() = Some(Ok(super::titles::demo_release(&[5])));
+        w.run_steps(3);
+        assert!(w.state().discogs.is_none() && !w.state().history.can_undo(), "nothing is recorded under the drag");
+        if cancel {
+            press(&mut w, egui::Key::Escape);
+        }
+        release(&mut w, to);
+        w.run_steps(3);
+        assert!(w.state().discogs.is_some(), "taken after the drag");
+        ctrl(&mut w, egui::Key::Z);
+        assert_eq!(toast_text(w.state()), "Undone: Titles from Discogs");
+        if cancel {
+            assert_eq!(w.state().slices(), before, "Esc puts the flag back");
+        } else {
+            assert!(w.state().slices()[1].0 > start + 2.0);
+            ctrl(&mut w, egui::Key::Z);
+            assert_eq!(toast_text(w.state()), "Undone: Start flag of track 02 moved");
+        }
+        assert!(!w.state().history.can_undo());
+    }
+}
+
+#[test]
+fn another_side_waits_for_the_end_of_a_drag() {
+    let dir = settings_folder("side-under-drag");
+    let b = dir.join("Side B.wav");
+    let mut w = drawn(saving_app(&dir), [1440.0, 900.0]);
+    let start = w.state().slices()[1].0;
+    let grab = egui::vec2(6.0, 0.0);
+    let (from, to) = (at(&w, start, true) + grab, at(&w, start + 3.0, true) + grab);
+    drag(&mut w, from, to);
+    let slot = on_its_way(w.state_mut(), &b);
+    arrive(&mut w, &slot, &b);
+    assert_eq!(file_of(w.state()), "Side A.wav", "the button is still down");
+    release(&mut w, to);
+    w.run_steps(3);
+    assert_eq!(file_of(w.state()), "Side B.wav");
+    assert!(w.state().drag.is_none() && w.state().loading.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_drag_that_ends_unseen_holds_no_result_back() {
+    // The waveform is not drawn while a side is loading: it does not see the button go up.
+    let mut app = repair_app(&[(60.0, 62.0)]);
+    app.selected_fault = Some(0);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    let (from, to) = (at(&w, 62.0, false), at(&w, 66.0, false));
+    drag(&mut w, from, to);
+    let moved = w.state().faults[0].end;
+    on_its_way(w.state_mut(), std::path::Path::new("Side B.wav"));
+    w.run_steps(3);
+    release(&mut w, to);
+    w.run_steps(3);
+    assert!(w.state().drag.is_none(), "the drag is over");
+    w.state_mut().loading = None;
+    let slot = job(w.state_mut());
+    slot.lock().unwrap().1 = Some(vec![faults::Fault::manual(20.0, 21.8)]);
+    w.run_steps(3);
+    assert_eq!(w.state().faults.len(), 2);
+    ctrl(&mut w, egui::Key::Z);
+    assert_eq!(w.state().faults.iter().map(|f| f.end).collect::<Vec<_>>(), [moved], "the drag is a step");
+    ctrl(&mut w, egui::Key::Z);
+    assert_eq!(w.state().faults[0].end, 62.0);
+}
+
+#[test]
+fn panning_holds_no_result_back() {
+    let mut app = repair_app(&[]);
+    app.show_range(10.0, 60.0);
+    let slot = job(&mut app);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    let (from, to) = (at(&w, 30.0, false), at(&w, 35.0, false));
+    drag(&mut w, from, to);
+    assert!(matches!(w.state().drag, Some(super::Drag::Pan { .. })));
+    slot.lock().unwrap().1 = Some(vec![faults::Fault::manual(20.0, 21.8)]);
+    w.run_steps(3);
+    assert_eq!(w.state().faults.len(), 1);
+}
+
+#[test]
+fn an_opening_that_comes_to_nothing_leaves_the_search_and_the_release() {
+    for failed in [false, true] {
+        let mut app = titles_app("");
+        let (skips, release) = (job(&mut app), release_job(&mut app));
+        app.start_loading(PathBuf::from("no such side.wav"));
+        let slot = super::LoadSlot::default();
+        app.loading.as_mut().unwrap().1 = slot.clone();
+        skips.lock().unwrap().1 = Some(vec![faults::Fault::manual(20.0, 21.8)]);
+        *release.lock().unwrap() = Some(Ok(super::titles::demo_release(&[5])));
+        let mut w = drawn(app, [1440.0, 900.0]);
+        w.run_steps(3);
+        // They would change a side that may be gone in a moment.
+        assert!(w.state().faults.is_empty() && w.state().discogs.is_none(), "nothing while it opens");
+        if failed {
+            *slot.lock().unwrap() = Some(Err("Can't read the file: gone".into()));
+        } else {
+            // The one over the waveform; the panel has its own for the release.
+            let at = w.query_all_by_label("Cancel").map(|n| n.rect().center()).min_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+            click(&mut w, at, egui::PointerButton::Primary);
+        }
+        w.run_steps(5);
+        assert!(w.state().loading.is_none());
+        assert_eq!(w.state().faults.len(), 1, "the search goes on, failed: {failed}");
+        assert!(w.state().discogs.is_some(), "the release comes, failed: {failed}");
+    }
 }

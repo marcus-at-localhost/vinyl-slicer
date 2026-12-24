@@ -65,7 +65,7 @@ impl SlicerApp {
     /// Takes the result of "Find skips", ends a finished audition and tells the player
     /// which parts to jump over. Called every frame.
     pub(super) fn poll_faults(&mut self) {
-        let done = self.fault_job.as_ref().and_then(|s| s.lock().unwrap().1.take());
+        let done = self.fault_job.as_ref().filter(|_| !self.results_wait()).and_then(|s| s.lock().unwrap().1.take());
         if let Some(found) = done {
             self.fault_job = None;
             let before = self.faults.len();

@@ -955,8 +955,6 @@ impl SlicerApp {
     // ------------------------------------------------------------------ loading
 
     fn start_loading(&mut self, path: PathBuf) {
-        self.discogs_job = None;
-        self.fault_job = None;
         let slot: LoadSlot = Arc::new(Mutex::new(None));
         let out = slot.clone();
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -971,8 +969,6 @@ impl SlicerApp {
     }
 
     fn load_demo(&mut self) {
-        self.discogs_job = None;
-        self.fault_job = None;
         let slot: LoadSlot = Arc::new(Mutex::new(None));
         let out = slot.clone();
         std::thread::spawn(move || {
@@ -1116,8 +1112,20 @@ impl SlicerApp {
         }
     }
 
+    /// Whether a flag, a bracket or a new fault is being dragged: what changes the side
+    /// meanwhile would move the wrong one, or go into the step of the drag.
+    fn dragging(&self) -> bool {
+        matches!(self.drag, Some(Drag::Handle(_) | Drag::Bracket { .. } | Drag::NewFault { .. }))
+    }
+
+    /// Whether what was found or loaded for this side waits in its slot: for the end of a
+    /// drag, or until it is certain that no other side takes the place of this one.
+    fn results_wait(&self) -> bool {
+        self.dragging() || self.loading.is_some()
+    }
+
     fn poll_jobs(&mut self) {
-        let fetched = self.discogs_job.as_ref().and_then(|slot| slot.lock().unwrap().take());
+        let fetched = self.discogs_job.as_ref().filter(|_| !self.results_wait()).and_then(|slot| slot.lock().unwrap().take());
         if let Some(r) = fetched {
             self.discogs_job = None;
             match r {
@@ -1125,8 +1133,10 @@ impl SlicerApp {
                 Err(e) => self.release_not_loaded(e),
             }
         }
-        // A side that arrives would take the one a question is about: it waits.
-        let asked = self.pending.is_some()
+        // A side that arrives would take the one a question is about, or whose flag is
+        // being dragged: it waits.
+        let asked = self.dragging()
+            || self.pending.is_some()
             || matches!(self.dialog, Some(Dialog::Unsaved(_) | Dialog::CancelExport | Dialog::Replace { then: Then::Save(_), .. }));
         let done = self.loading.as_ref().filter(|_| !asked).and_then(|(_, slot)| slot.lock().unwrap().take());
         if let Some(r) = done {
@@ -2018,9 +2028,7 @@ impl SlicerApp {
         }
         // Nothing edits a side while another one is opening, or under a drag: it could
         // then hold another cut.
-        // Without the button nothing is dragged, whatever was left behind.
-        let dragging = !matches!(self.drag, None | Some(Drag::Pan { .. })) && ctx.input(|i| i.pointer.any_down() || i.pointer.any_released());
-        let open = self.loading.is_none() && !dragging;
+        let open = !self.results_wait();
         let (undo, redo, del, m) = (undo && open, redo && open, del && open, m && open);
         if undo {
             self.undo();
@@ -2150,6 +2158,11 @@ impl SlicerApp {
         }
         let tool = self.tool;
         self.guard_close(&ctx);
+        // Without the button nothing is dragged. The waveform does not see the end of a drag
+        // while another side is loading: it is not drawn then.
+        if self.dragging() && !ctx.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+            self.end_drag();
+        }
         // Before what is due is taken: a side that arrives waits for it.
         self.poll_jobs();
         self.poll_export(&ctx);
