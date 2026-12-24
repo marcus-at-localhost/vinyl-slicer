@@ -320,7 +320,7 @@ these environment variables select other states, without which nothing changes:
   (no selection), `gap` (timeline zoomed onto the longest pause, playhead in the
   gap, the track after it selected), `detection` (Split panel; level curve and
   blended spectrogram, which is the standard view; it wins over the panels of
-  `titles`, `release`, `tags`, `info` and `faults`; `skip` and `thump` still show Repair), `fade` (the fade-out of track 4, no panel), `export` (Export dialog of the
+  `titles`, `release`, `count`, `tags`, `info` and `faults`; `skip` and `thump` still show Repair), `fade` (the fade-out of track 4, no panel), `export` (Export dialog of the
   plain demo side), `export-dialog` (the same filled in),
   `original` (Export as Original with a fault left out), `exporting` (progress in the
   top bar), `closing` (the question on closing during an export), `settings`,
@@ -356,5 +356,5 @@ size; 1440 x 900 where none is given.
 | `editor-gap.png` | `gap` | 1113 x 524 + 0 + 96 |
 | `repair.png` | `faults`, at 1100 x 900 | 1100 x 576 + 0 + 44 |
 | `skip-check.png`, `thump-check.png` | `skip`, `thump` | 1113 x 524 + 0 + 96 |
-| `titles.png` | `titles`, at 960 x 900 | table (632 x 244 + 0 + 620) left of the panel (280 x 488 + 632 + 44) |
+| `titles.png` | `titles`, at 960 x 900 | table (632 x 244 + 0 + 620) left of the panel (280 x 488 + 632 + 44), 16 apart on a 928 x 488 canvas |
 | `export.png` | `export-dialog` | 392 x 359 + 524 + 271 |

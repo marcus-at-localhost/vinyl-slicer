@@ -124,7 +124,7 @@ vinyl-slicer "Artist - Album - Side B.flac" --discogs 25004809 --split tracks
 - **Waveform:** at the top a small picture of the whole side; drag in it to move. Below it the time and the flags. A flag pointing right is the start of a track, a flag pointing left is its end. The number is the track number.
 - **Track list:** title, start, end and length. Type into a title or a time to change it. The buttons above the list act on the selected track: **Play track**, **Play transition** (4 seconds before the start to 4 seconds after it), **Show track**, **Split at playhead** and **Join with previous**.
 - **Right edge:** four icons open one panel at a time: **Split**, **Repair**, **Titles** and **File info**. Click the icon again to close the panel. A blue dot means the tool changed something; a red dot means something is missing.
-- **Bottom line:** format, output level with a clip light (click it to reset), what is not saved yet, the **Wave** to **Spectrum** slider and zoom.
+- **Bottom line:** format (in wide windows only), output level with a clip light (click it to reset), what is not saved yet, the **Wave** to **Spectrum** slider and zoom.
 
 Short messages appear over the waveform and go away. A problem stays in a bar at the top until it is solved or you close it.
 
@@ -134,7 +134,7 @@ The slider at the bottom goes from **Wave** (loudness over time) to **Spectrum**
 
 ![The end of a track with a fade-out three times: as waveform, both, and spectrum. In the waveform the last seconds are a thin line, in the spectrum the colors run on to the end flag](docs/wave-spectrum.png)
 
-The same fade-out three times. In the waveform its last seconds are a thin line that looks much like the pause. In the spectrum the notes stay visible until they really stop. The waveform is better for clicks and knocks.
+The same fade-out three times. In the waveform its last seconds are a thin line that looks much like the pause. In the spectrum the notes stay visible much longer. The waveform is better for clicks and knocks.
 
 ### How the pauses are found
 
@@ -217,7 +217,7 @@ A skip put into the demo side on purpose: the needle jumped back twice. Click **
 A needle knock put into the demo side on purpose, in the close-up. The whole picture is less than half a second.
 
 - **Look** in the waveform: one or two tall strokes, far taller than the music around them, and right after it the music is as before. A drum hit or a sung "b" or "p" is smaller and rings much longer.
-- **Listen:** **Recorded**: a dull knock. If the tune or the words jump ahead at the knock, music is missing: switch on **Leave out**. A longer **Crossfade** (10 to 30 ms) hides the jump. If nothing is missing, keep it; a restoration program can remove the knock.
+- **Listen:** **Recorded**: a dull knock. If the tune or the words jump ahead at the knock, music is missing: switch on **Leave out**. A longer **Crossfade** (up to 30 ms) hides the jump. If nothing is missing, keep it; a restoration program can remove the knock.
 
 #### How faults are found
 
@@ -266,17 +266,17 @@ Before a file is replaced that holds something else, you are asked. The demo sid
 
 Export asks before it replaces files. The top bar shows the progress, with a button to cancel; files that are already written stay. If you close the window during an export, it asks `Cancel the export?` first.
 
-**Original cuts in steps.** It copies the sound in the blocks the file is made of, so a cut can only fall between two blocks. MP3 and M4A/AAC are off by a few hundredths of a second at most. FLAC can be off by up to about a tenth, and WAV and AIFF can end that much late. Ogg and Opus are coarser: a track can begin a few tenths off and run on for most of a second. There are no fades, and faults stay in.
+**Original cuts in steps.** It copies the sound in the blocks the file is made of, so a cut can only fall between two blocks. MP3 and M4A/AAC are off by a few hundredths of a second at most. FLAC can be off by up to about a tenth, and WAV and AIFF can end that much late. Ogg and Opus are coarser: a track can begin a few tenths off and run on for most of a second. There are no fades, and faults stay in. If the cuts must be exact, choose **FLAC** or **WAV**: the files are bigger, but they are cut where you set them. For Ogg and Opus recordings, do that.
 
-**Lossy recordings** (MP3, AAC, Ogg, Opus): turning them into FLAC or WAV makes bigger files, not better sound. If `ffmpeg` is there, **Original** is chosen for you.
+**Lossy recordings** (MP3, AAC, Ogg, Opus): turning them into FLAC or WAV makes bigger files, not better sound, but the cuts are exact. If `ffmpeg` is there, **Original** is chosen for you, and it stays chosen for the next side until you change it. For Ogg and Opus, change it to **FLAC** or **WAV**.
 
 ### Settings
 
-The gear in the top bar. It holds the [Discogs token](#getting-a-discogs-personal-access-token) and the place of [ffmpeg](#optional-ffmpeg). Under **Updates** you see your version and can click **Check now**; with **Check daily** the program asks once a day. A newer version shows as a dot on the gear, with **Download** and **Skip** in Settings. Nothing changes until you click **Save settings** (**Check now**, **Download**, **Skip** and **Remind me** act at once).
+The gear in the top bar. It holds the [Discogs token](#getting-a-discogs-personal-access-token) and the place of [ffmpeg](#optional-ffmpeg). Under **Updates** you see your version and can click **Check now** (once a newer version is found, **Download** takes its place); with **Check daily** the program asks once a day. A newer version shows as a dot on the gear, with **Download** and **Skip** in Settings. Nothing changes until you click **Save settings** (**Check now**, **Download**, **Skip** and **Remind me** act at once).
 
 ### Keyboard and mouse
 
-Everything works from the keyboard. `Tab` and `Shift+Tab` go through the window, `Enter` presses the button or box that has the focus, the arrow keys move a focused slider. While you type in a field the keys belong to the field; with a menu or dialog open the editing shortcuts rest: `Tab` and `Enter` work as usual, and of the shortcuts only `Space` and `Esc` act.
+Everything works from the keyboard. `Tab` and `Shift+Tab` go through the window, `Enter` presses the button or box that has the focus, the arrow keys move a focused slider. While you type in a field the keys belong to the field; with a menu or dialog open, `Space` and `Esc` are the only shortcuts; `Tab` and `Enter` work as usual.
 
 | Action | Keys and mouse |
 | --- | --- |
@@ -305,9 +305,7 @@ vinyl-slicer SIDE.flac [...] [opts]  analyze files in CLI mode
 vinyl-slicer FOLDER [...] [opts]     analyze all audio files in FOLDER (non-recursive)
 ```
 
-Dropping an audio file or folder onto `vinyl-slicer.exe` runs CLI mode with default outputs (`--cue` and `--markers`). Cut lists and track files that exist are not overwritten unless `--force` is passed. The track names are the exception: see `<name>-tracks.txt` below.
-
-Every run except `--print` also writes the titles to `<name>-tracks.txt`, and rewrites that file when the titles differ (for example with `--discogs` or `--names`), also without `--force`.
+Dropping an audio file or folder onto `vinyl-slicer.exe` runs CLI mode with default outputs (`--cue` and `--markers`). Existing cut lists and audio files are not overwritten unless `--force` is passed. The text file with the titles, `<name>-tracks.txt`, is different: every run except `--print` writes it, and rewrites it when the titles differ (for example with `--discogs` or `--names`), also without `--force`.
 
 Folder arguments scan `.wav`, `.flac`, `.aif`, `.aiff`, `.mp3`, `.ogg`, `.m4a`, `.caf`, and `.mka` files. Other formats supported by `ffmpeg` (such as `.opus` or `.wma`) can be passed directly by filename.
 
@@ -318,13 +316,13 @@ Folder arguments scan `.wav`, `.flac`, `.aif`, `.aiff`, `.mp3`, `.ogg`, `.m4a`, 
 | `--cue` | Write CUE sheet `<name>.cue` (default when no output flag is set) |
 | `--markers` | Write iZotope RX marker list `<name>.txt` (default when no output flag is set) |
 | `--llc` | Write LosslessCut project `<name>-proj.llc` |
-| `--split DIR` | Export individual track files into `DIR` (relative paths resolve next to the source file) |
+| `--split DIR` | Export one audio file per track into `DIR` (relative paths resolve next to the source file) |
 | `--format flac\|wav\|copy` | Export format for `--split`: `flac` (default), `wav`, or `copy` (stream copy via `ffmpeg`) |
 | `--names FILE` | Read track titles (one per line) from `FILE`; defaults to `<name>-tracks.txt` if present |
 | `--discogs REF` | Fetch titles and tags from a Discogs release ID (`25004809`, `[r25004809]`) or URL |
 | `--side X` | Select vinyl side (`A`, `B`, ...) for `--discogs`; inferred from filename if omitted |
 | `--print`, `--dry-run` | Print analysis and detected tracks without writing files |
-| `--force` | Overwrite existing cut lists and exported track files (`<name>-tracks.txt` is rewritten without it) |
+| `--force` | Overwrite existing cut lists and audio files (not needed for `<name>-tracks.txt`) |
 | `--skips` | Also look for skips and thumps and list them as warnings with their times; nothing is written or changed for them |
 | `--gui` | Open the input file in the desktop editor instead of running headless |
 | `--screenshot FILE.png` | Render the demo side to `FILE.png` and exit (used for automated UI checks) |
@@ -402,7 +400,7 @@ Saved next to the source audio file without modifying or re-encoding it:
 
 The CUE format defines track start points (`INDEX 01`) and optional pre-gap markers (`INDEX 00`), not standalone track end times. Each track plays until the next track begins, and the final track runs to the end of the file. When playing a `.cue` file directly, inter-track pauses remain audible between tracks.
 
-If you want files with pauses removed, export individual tracks (`FLAC`, `WAV`, or `Original`) or export segments from the `-proj.llc` project in LosslessCut. For lossy inputs (MP3, M4A, Opus), the window chooses `Original` when `ffmpeg` is there, to avoid bigger files without better sound.
+If you want files with pauses removed, export individual tracks (`FLAC`, `WAV`, or `Original`) or export segments from the `-proj.llc` project in LosslessCut. For lossy inputs (MP3, M4A, Opus), the window chooses `Original` when `ffmpeg` is there, to avoid bigger files without better sound (for Ogg and Opus choose `FLAC` or `WAV`, see [Save and export](#save-and-export)).
 
 ## How pause detection works
 
