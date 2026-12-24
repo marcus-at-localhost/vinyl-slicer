@@ -352,7 +352,8 @@ changed titles or starts in between; nothing of a drag is used after it ends.
   character stays empty. A footer list of unsaved parts that does not fit becomes
   `Unsaved`, with the list as tooltip. A dialog scrolls its body and keeps its buttons.
   Whatever overflows shows its thin scrollbar all the time; in a dialog the bar stands
-  beside the body. In the problem bar a long first line takes two lines at most.
+  beside the body. In the problem bar each of the two lines takes two lines at most (the second only one
+  in a window under 500 high), with the whole text as tooltip.
 
 ## Implementation boundary
 

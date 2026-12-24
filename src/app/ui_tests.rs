@@ -7108,3 +7108,80 @@ fn a_problem_bar_fits_at_640_by_400() {
     let bottom = size[1] - EDGE_PAD - 36.0;
     assert!(w.get_by_label("Track 1").rect().bottom() <= bottom + 0.5);
 }
+
+/// Where the table's scroll handle is, in a window `width` wide.
+fn table_handle(w: &Side, width: f32) -> egui::Pos2 {
+    let top = rows_top(w);
+    let at = |r: &egui::Rect| r.right() < width - 328.0 && r.top() >= top - 1.0;
+    scroll_bars(w).into_iter().find(at).expect("the table's scrollbar").center()
+}
+
+/// Drags the table's handle 40 down and `left` aside; how far the rows moved.
+fn drag_the_table_bar(w: &mut Side, left: f32) -> f32 {
+    let from = table_handle(w, 960.0);
+    let before = w.get_by_label("Track 1").rect().top();
+    let to = from + egui::vec2(-left, 40.0);
+    drag(w, from, to);
+    w.run_steps(20);
+    let moved = before - w.get_by_label("Track 1").rect().top();
+    release(w, to);
+    w.run_steps(20);
+    moved
+}
+
+#[test]
+fn the_table_bar_is_dragged_wherever_the_pointer_drifts() {
+    let straight = drag_the_table_bar(&mut drawn(crowded_app(), [960.0, 600.0]), 0.0);
+    assert!(straight > 100.0, "straight down: {straight}");
+    let drifting = drag_the_table_bar(&mut drawn(crowded_app(), [960.0, 600.0]), 60.0);
+    assert!((drifting - straight).abs() < 1.0, "drifting left: {drifting}, straight: {straight}");
+
+    // Also right after a click on a row, while its second click could still come.
+    let mut w = quick(crowded_app(), [960.0, 600.0]);
+    let r = w.get_by_label("Track 2").rect();
+    click(&mut w, egui::pos2(r.left() + 12.0, r.center().y), egui::PointerButton::Primary);
+    let from = table_handle(&w, 960.0);
+    let before = w.get_by_label("Track 1").rect().top();
+    w.hover_at(from);
+    w.drag_at(from);
+    w.step();
+    w.hover_at(from + egui::vec2(0.0, 40.0));
+    w.run_steps(2);
+    let moved = before - w.get_by_label("Track 1").rect().top();
+    assert!(moved > 100.0, "right after a click: {moved}");
+}
+
+#[test]
+fn the_wheel_scrolls_right_after_a_click_on_a_row() {
+    let mut w = quick(crowded_app(), [960.0, 600.0]);
+    let r = w.get_by_label("Track 2").rect();
+    let at = egui::pos2(r.left() + 12.0, r.center().y);
+    let before = w.get_by_label("Track 1").rect().top();
+    click(&mut w, at, egui::PointerButton::Primary);
+    wheel(&mut w, at, -100.0);
+    let moved = before - w.get_by_label("Track 1").rect().top();
+    assert!((moved - 100.0).abs() < 1.0, "{moved}");
+}
+
+#[test]
+fn both_lines_of_a_long_problem_leave_the_waveform() {
+    let fix = format!("{}. Try another file.", "the decoder found something it cannot read; ".repeat(8));
+    assert!(fix.len() > 358);
+    for (inner, lines) in [([640.0, 400.0], 1), ([960.0, 600.0], 2)] {
+        let size = [inner[0] + 2.0 * EDGE_PAD, inner[1] + 2.0 * EDGE_PAD];
+        let mut app = crowded_app();
+        app.tool = Some(Tool::Split);
+        app.report(About::Open, format!("Can't open {}.opus", long_word()), fix.clone());
+        let mut w = drawn(app, size);
+        controls_are_inside(&w, size, "long problem");
+        texts_are_whole(&w, "long problem");
+        let wave = w.get_by_label("Waveform").rect().height() - 22.0;
+        assert!(wave >= 60.0, "{inner:?}: {wave}");
+        let (rows, at) = texts(&w).into_iter().find(|t| t.0.text() == fix).map(|t| (t.0.rows.len(), t.1)).expect("the second line");
+        assert_eq!(rows, lines, "{inner:?}");
+        // The whole of it on hover.
+        w.hover_at(at.left_center() + egui::vec2(20.0, 0.0));
+        w.run_steps(8);
+        assert!(texts(&w).iter().any(|(g, ..)| g.text() == fix && !g.elided), "{inner:?}: no tooltip");
+    }
+}

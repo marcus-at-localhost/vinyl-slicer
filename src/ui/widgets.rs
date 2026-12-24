@@ -1228,6 +1228,11 @@ pub fn problem(ui: &mut Ui, what: &str, fix: &str) {
 
 /// A problem whose tooltip holds the `cause` as the system told it.
 pub fn problem_with(ui: &mut Ui, what: &str, fix: &str, cause: &str) {
+    problem_lines(ui, what, fix, cause, usize::MAX);
+}
+
+/// `problem_with`, the second line cut after `fix_rows` lines with the whole as tooltip.
+fn problem_lines(ui: &mut Ui, what: &str, fix: &str, cause: &str, fix_rows: usize) {
     let explained = |r: Response| {
         if !cause.is_empty() {
             r.on_hover_text(RichText::new(cause).font(theme::small()));
@@ -1244,7 +1249,9 @@ pub fn problem_with(ui: &mut Ui, what: &str, fix: &str, cause: &str) {
             job.wrap.max_rows = 2;
             explained(ui.add(Label::new(job).wrap()));
             if !fix.is_empty() {
-                explained(ui.add(Label::new(RichText::new(fix).font(theme::small()).color(color::LABEL)).wrap()));
+                let mut job = LayoutJob::simple(fix.to_owned(), theme::small(), color::LABEL, ui.available_width());
+                job.wrap.max_rows = fix_rows;
+                explained(ui.add(Label::new(job).wrap()));
             }
         });
     });
@@ -1258,7 +1265,9 @@ pub fn problem_bar(ui: &mut Ui, what: &str, fix: &str, cause: &str) -> bool {
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                 dismissed = icon_button(ui, icons::CLOSE, "Dismiss", "Dismiss", None).clicked();
-                ui.with_layout(Layout::left_to_right(Align::Min), |ui| problem_with(ui, what, fix, cause));
+                // It can hold what a decoder said, and must leave the waveform its room.
+                let fix_rows = if ui.ctx().content_rect().height() < metric::TINY_WINDOW { 1 } else { 2 };
+                ui.with_layout(Layout::left_to_right(Align::Min), |ui| problem_lines(ui, what, fix, cause, fix_rows));
             });
         });
     });

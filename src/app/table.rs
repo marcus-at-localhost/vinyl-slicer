@@ -2,7 +2,7 @@
 //! selected track once on top, then a row for each track, where title and times are
 //! typed. Built from the shared components in `crate::ui`.
 
-use eframe::egui::{Id, Rect, ScrollArea, Ui, UiBuilder, Vec2};
+use eframe::egui::{self, Id, Rect, ScrollArea, Ui, UiBuilder, Vec2};
 
 use super::{SlicerApp, fmt_time};
 use crate::ui::icons;
@@ -57,9 +57,13 @@ impl Columns {
 /// What the track table showed in the frame before.
 #[derive(Default)]
 pub(super) struct TableView {
-    /// Where the rows were, without the scrollbar.
+    /// Where rows were, without the scrollbar and any empty room below them.
     rows: Option<Rect>,
+    /// The last press began on a row.
+    on_row: bool,
     offset: f32,
+    /// How high the rows' viewport was.
+    height: f32,
     /// The selected track, if its row was in view.
     shown: Option<usize>,
     /// Until this time a click on a row may still get its second one.
@@ -102,18 +106,31 @@ impl SlicerApp {
         // the last one stays clear of the footer.
         let rows = (ui.available_height() / metric::ROW_H + 0.01).floor().max(1.0) * metric::ROW_H;
         // A table that got lower keeps the selected row, if that was in view.
-        let lower = self.table_view.rows.is_some_and(|r| rows < r.height() - 0.5);
+        let lower = rows < self.table_view.height - 0.5;
         if lower && self.selected.is_some() && self.table_view.shown == self.selected {
             self.scroll_table_to = self.selected;
         }
         // The rows stay under the pointer while a second click may follow, so that it
         // means the row of the first one. What is to come into view does so after that.
         let delay = ui.ctx().options(|o| o.input_options.max_double_click_delay);
-        let (now, pressed, wheel) = ui.input(|i| {
-            let pointer = i.pointer.primary_down() || i.pointer.primary_clicked();
-            (i.time, i.pointer.interact_pos().filter(|_| pointer), i.smooth_scroll_delta() != Vec2::ZERO)
+        // What counts is where the press began: a drag of the scrollbar that drifts over
+        // the rows stays a drag of the scrollbar. The frame of the release has no
+        // origin any more, and a quick press and release has none at all.
+        let (now, pressed, down, wheel) = ui.input(|i| {
+            let in_this_frame = i.events.iter().find_map(|e| match e {
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some(*pos),
+                _ => None,
+            });
+            let down = i.pointer.primary_down() || i.pointer.primary_released();
+            (i.time, i.pointer.press_origin().or(in_this_frame), down, i.smooth_scroll_delta() != Vec2::ZERO)
         });
-        if pressed.is_some_and(|p| self.table_view.rows.is_some_and(|r| r.contains(p))) {
+        if let Some(p) = pressed {
+            self.table_view.on_row = self.table_view.rows.is_some_and(|r| r.contains(p));
+            if !self.table_view.on_row {
+                self.table_view.held_until = 0.0;
+            }
+        }
+        if down && self.table_view.on_row {
             self.table_view.held_until = now + delay;
         }
         // (A clock that started again holds nothing.)
@@ -195,8 +212,12 @@ impl SlicerApp {
                 }
             }
         });
-        self.table_view.rows = Some(Rect::from_min_size(out.inner_rect.min, Vec2::new(width, out.inner_rect.height())));
+        // The bar widens under the pointer and then reaches past the gutter.
+        let beside_bar = width.min(out.inner_rect.width() - ui.spacing().scroll.bar_width);
+        let filled = out.inner_rect.height().min(out.content_size.y);
+        self.table_view.rows = Some(Rect::from_min_size(out.inner_rect.min, Vec2::new(beside_bar, filled)));
         self.table_view.shown = shown;
+        self.table_view.height = rows;
         if !held {
             self.table_view.offset = out.state.unclamped_offset().y;
         }
