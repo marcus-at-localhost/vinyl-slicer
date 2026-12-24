@@ -104,18 +104,27 @@ Preserve the CLI as an independent, supported way to use the same engine.
 fault list (when chosen, and there are marks or the list held some). The arrow opens the
 menu `CUE sheet`, `RX marker list`, `LosslessCut project`, `Fault list`; the choice lasts
 while the program runs. With nothing chosen Save is off. Each file is written to a
-temporary name and renamed over the old one.
+temporary name and renamed over the old one; through a symbolic link it goes into the file
+linked to. Several failures read `4 files not saved`, with the paths in the cause.
+
+The titles file is plain, one title per line. Where a line would be read back differently
+the lines are numbered, and where that is not enough (empty title, spaces at an end, a
+last comma) they stand below `# Vinyl Slicer: exact titles` and are taken as they are.
+A line break inside a title cannot be kept: the title stays unsaved, with a problem.
 
 **Unsaved** is what differs from the side as it was opened (after a release followed to
 it and a names file was read), or as far as it was written since. Undo history plays no
 part; times are compared to half a sample. The tracks count as saved when every chosen
 list and the titles file were written and at least one list was chosen, "Artist - Album"
-only with a CUE sheet, faults only with the fault list.
+only with a CUE sheet, faults only with the fault list. A CUE sheet holds every end but the
+last track's: saved alone, a changed last end stays unsaved (`Last track's end not saved`).
 
 **Replacing** needs no question when the file holds exactly what is about to be written,
-or what this window wrote for this side, or the fault list read beside it, or a names file
-it read that is a plain list with no more names than there are tracks; each only while the
-file is unchanged on disk. Everything else is asked about, before anything is written.
+or what this window wrote for this side, or the fault list read beside it or a names file
+read, each only if writing what was read gives the same content (a names file may hold
+fewer names than there are tracks); and only while the file is unchanged on disk. Only a
+file that is not there needs no look. Everything else is asked about, before anything is
+written.
 
 **Leaving** (another side by Open, drop or command line, the demo side, closing the
 window) asks while something is unsaved; the demo side never does. It cancels a search for
@@ -125,9 +134,14 @@ with a problem that says which type to turn on. A file dropped while a question 
 ignored (toast). A field still being typed in applies first. A close request is also caught
 while the window is minimized (`eframe::App::logic`), and restores the window.
 
+A side that finishes loading while such a question is open (or a save is due) waits for
+the answer. Cancel, or a save that does not get everything, drops it: the side with the
+changes stays.
+
 **A new split** keeps a title typed by hand with the track that starts at the same place
 (within 1 s), else under its number if neither a release nor a names file names that
 track. A names file keeps winning over the release unless a release was loaded after it.
+Every step of one slider drag starts from the titles before the drag.
 "Artist - Album" stays as typed.
 
 ## Visual system

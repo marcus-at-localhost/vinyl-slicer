@@ -83,6 +83,8 @@ not for developers.
   starts at the same place, and names from the names file keep winning over a
   release.
 - A file that cannot be written completely leaves the old one as it was.
+- Track names that start with a number or a dash, end with a comma or are empty
+  come back from the names file as typed, also from the command line.
 - A cut can be moved earlier into the track before, by dragging or typing, also a
   hand-added one and with Gapless pauses. Before, it could only be moved later
   there.

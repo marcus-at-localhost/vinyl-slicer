@@ -273,7 +273,7 @@ impl SlicerApp {
         match read_list(&p) {
             Ok(list) => {
                 self.faults = list;
-                self.remember_file(&p);
+                self.remember_fault_list(&p);
             }
             Err(e) => self.list_not_loaded(&p, e),
         }
@@ -299,7 +299,7 @@ impl SlicerApp {
                 self.audition = None;
                 // Another list's marks are not yet in the one beside the side.
                 if self.side_path().is_some_and(|side| faults::list_path(&side) == p) {
-                    self.remember_file(p);
+                    self.remember_fault_list(p);
                     self.saved_faults_read();
                 }
                 self.fault_problem = None;
@@ -308,6 +308,15 @@ impl SlicerApp {
                 self.record(format!("Fault list {} loaded", file_name(p)));
             }
             Err(e) => self.list_not_loaded(p, e),
+        }
+    }
+
+    /// The marks read from the list at `p` may be written over it only if that gives the
+    /// same file: what reading skips or renames would be gone.
+    fn remember_fault_list(&mut self, p: &std::path::Path) {
+        let same = std::fs::read_to_string(p).is_ok_and(|text| faults::list_text(&self.faults) == text);
+        if same {
+            self.remember_file(p);
         }
     }
 

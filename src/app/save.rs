@@ -78,6 +78,22 @@ pub(super) fn pick_file() -> Option<PathBuf> {
         .pick_file()
 }
 
+/// Whether writing `new` over `path` could lose something, `known` being the content
+/// this window knows there.
+pub(super) fn could_lose(path: &Path, new: &[u8], known: Option<&Vec<u8>>) -> bool {
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+        // Writing fails there and says so.
+        Ok(m) if m.is_dir() => return false,
+        _ => {}
+    }
+    match std::fs::read(path) {
+        Ok(now) => now != new && known != Some(&now),
+        // It cannot be compared: asked once.
+        Err(_) => known.is_none(),
+    }
+}
+
 fn name_of(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -128,11 +144,17 @@ impl SlicerApp {
         self.saved.faults = self.faults.clone();
     }
 
+    /// Times closer than this are the same: below one sample.
+    fn tolerance(&self) -> f64 {
+        self.audio.as_ref().map_or(0.0, |a| 0.5 / f64::from(a.rate))
+    }
+
     /// What the files of the side do not hold: "tracks", "titles", "faults".
     pub(super) fn unsaved(&self) -> Vec<&'static str> {
-        let Some(a) = self.audio.as_ref().filter(|a| a.path.is_some()) else { return Vec::new() };
-        // Below one sample.
-        let tolerance = 0.5 / f64::from(a.rate);
+        if self.side_path().is_none() {
+            return Vec::new();
+        }
+        let tolerance = self.tolerance();
         let slices = self.slices();
         let same_slices = slices.len() == self.saved.slices.len()
             && slices.iter().zip(&self.saved.slices).all(|(a, b)| same_time(a.0, b.0, tolerance) && same_time(a.1, b.1, tolerance));
@@ -179,6 +201,7 @@ impl SlicerApp {
         self.dialog = None;
         match to {
             Leave::Close => {
+                self.loading = None;
                 self.closing = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -190,6 +213,13 @@ impl SlicerApp {
             Leave::Open(p) => self.start_loading(p),
             Leave::Demo => self.load_demo(),
         }
+    }
+
+    /// The person stays with the side: one that is still on its way is not wanted any
+    /// more, as it would take what was not saved.
+    pub(super) fn stay(&mut self) {
+        self.dialog = None;
+        self.loading = None;
     }
 
     /// Cancels a close request while something would be lost, and asks. Called also while
@@ -230,13 +260,18 @@ impl SlicerApp {
             return;
         }
         let complete = self.write(&side, files);
-        let Some(to) = then.filter(|_| complete) else { return };
+        let Some(to) = then else { return };
+        if !complete {
+            self.stay();
+            return;
+        }
         let left = self.unsaved();
         let Some(&first) = left.first() else {
             self.go(ctx, to);
             return;
         };
         // What was chosen does not hold everything: the side stays.
+        self.stay();
         let kind = match first {
             "tracks" => "a cut list",
             "titles" => "CUE sheet",
@@ -266,14 +301,7 @@ impl SlicerApp {
 
     /// Whether replacing this file could lose something.
     fn is_foreign(&self, f: &SaveFile) -> bool {
-        if !f.path.is_file() {
-            return false;
-        }
-        match std::fs::read(&f.path) {
-            Ok(now) => now != f.text.as_bytes() && self.may_replace.get(&f.path) != Some(&now),
-            // It cannot be compared: asked once.
-            Err(_) => !self.may_replace.contains_key(&f.path),
-        }
+        could_lose(&f.path, f.text.as_bytes(), self.may_replace.get(&f.path))
     }
 
     /// Lets this content of the file at `path` be replaced without asking.
@@ -306,12 +334,29 @@ impl SlicerApp {
                 }
             }
         }
+        let mut left_out = None;
         if failed.iter().all(|f| f.0 == What::Faults) {
             let chosen = self.sidecar;
             if chosen.cue || chosen.llc || chosen.markers {
-                self.saved.slices = self.slices();
+                let mut slices = self.slices();
+                // A CUE sheet holds each end as the next INDEX 00, but not the last one.
+                if !(chosen.llc || chosen.markers) {
+                    let was = self.saved.slices.last().map(|s| s.1);
+                    let tolerance = self.tolerance();
+                    if let (Some(last), Some(was)) = (slices.last_mut(), was) {
+                        if !same_time(last.1, was, tolerance) {
+                            last.1 = was;
+                            left_out = Some(("Last track's end not saved".to_string(), "Also choose RX marker list in the Save menu."));
+                        }
+                    }
+                }
+                self.saved.slices = slices;
             }
-            self.saved.titles = self.titles.clone();
+            // What the names file gives back, which is not every title as typed.
+            self.saved.titles = export::parse_track_names(&export::names_text(&self.titles));
+            if let Some(i) = (0..self.titles.len()).find(|&i| self.saved.titles.get(i) != Some(&self.titles[i])) {
+                left_out = Some((format!("Title of track {} not saved", i + 1), "Type it again without a line break."));
+            }
             // Only a CUE sheet holds it.
             if chosen.cue {
                 self.saved.album = self.album.clone();
@@ -328,6 +373,10 @@ impl SlicerApp {
         self.was_saved |= !written.is_empty();
         if failed.is_empty() {
             self.solved(About::Save);
+            if let Some((what, fix)) = left_out {
+                self.report(About::Save, what, fix);
+                return false;
+            }
             let s = if written.len() == 1 { "" } else { "s" };
             self.toast(format!("Saved, {} file{s}", written.len()));
             return true;
@@ -338,7 +387,12 @@ impl SlicerApp {
         }
         let about = if failed.iter().all(|f| f.0 == What::Faults) { About::Faults } else { About::Save };
         let names: Vec<&str> = failed.iter().map(|f| f.1.as_str()).collect();
-        self.report(about, format!("{} not saved", names.join(", ")), WRITE_FIX).cause = causes.join("\n");
+        let what = match names.as_slice() {
+            [one] => format!("{one} not saved"),
+            _ => format!("{} files not saved", names.len()),
+        };
+        // Each cause starts with its path, so the names are in it.
+        self.report(about, what, WRITE_FIX).cause = causes.join("\n");
         false
     }
 }

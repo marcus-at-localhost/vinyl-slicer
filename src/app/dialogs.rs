@@ -64,7 +64,8 @@ impl SlicerApp {
         );
         match answer.or(left.then_some(Answer::Cancel)) {
             Some(Answer::Yes) => self.replace(ctx, files, then.clone()),
-            Some(_) => self.dialog = matches!(then, Then::Export).then_some(Dialog::Export),
+            Some(_) if *then == Then::Export => self.dialog = Some(Dialog::Export),
+            Some(_) => self.stay(),
             None => {}
         }
     }
@@ -101,7 +102,7 @@ impl SlicerApp {
         match answer.or(left.then_some(Answer::Cancel)) {
             Some(Answer::Yes) => self.save(ctx, Some(to.clone())),
             Some(Answer::DontSave) => self.go(ctx, to.clone()),
-            Some(Answer::Cancel) => self.dialog = None,
+            Some(Answer::Cancel) => self.stay(),
             None => {}
         }
     }

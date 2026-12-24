@@ -246,7 +246,7 @@ If a UTF-8 text file named `<name>-tracks.txt` sits next to `<name>.flac`, Vinyl
 03. I'll Live On
 ```
 
-Leading track numbers (`01.`, `1)`, `01 `) and `-` prefixes are stripped, empty lines are skipped, and anything after a tab character (such as a track duration) is ignored. When you save a cut list, modified titles are written back to `<name>-tracks.txt`.
+Leading track numbers (`01.`, `1)`, `01 `) and `-` prefixes are stripped, empty lines are skipped, and anything after a tab character (such as a track duration) is ignored. **Save** writes the titles back to `<name>-tracks.txt`. Titles that would be read differently (a leading number or dash, for example) are written as numbered lines; empty titles or spaces at an end need the first line `# Vinyl Slicer: exact titles`, after which each line is taken as it is behind its number.
 
 ### Discogs integration
 

@@ -118,6 +118,13 @@ const ROLLS: [Setting; 2] = [
     },
 ];
 
+/// One drag, or held key, on a split slider: the titles and track starts before it and
+/// after its latest step.
+pub(super) struct Gesture {
+    pub before: (Vec<String>, Vec<f64>),
+    pub after: (Vec<String>, Vec<f64>),
+}
+
 impl SlicerApp {
     /// The icons of the panel's header.
     pub(super) fn split_icons(&mut self, ui: &mut Ui) {
@@ -177,6 +184,8 @@ impl SlicerApp {
         let slid = w::slider(ui, &setting.slider, &mut value, None);
         if slid.began {
             self.history.seal();
+            let now = (self.titles.clone(), self.track_starts());
+            self.split_gesture = Some(Gesture { before: now.clone(), after: now });
         }
         if slid.changed {
             (setting.write)(&mut self.settings, value);
@@ -186,6 +195,7 @@ impl SlicerApp {
         }
         if slid.finished {
             self.history.seal();
+            self.split_gesture = None;
         }
     }
 }

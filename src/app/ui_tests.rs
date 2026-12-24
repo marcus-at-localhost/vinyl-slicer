@@ -3628,8 +3628,9 @@ fn a_failed_save_keeps_the_side_open() {
     assert!(!app.closing && app.dialog.is_none());
     assert_eq!(app.unsaved(), before);
     let p = app.problem.as_ref().unwrap();
+    assert_eq!(p.what, "4 files not saved");
     for name in ["Side A.cue", "Side A.txt", "Side A-tracks.txt", "Side A-faults.txt"] {
-        assert!(p.what.contains(name), "{}", p.what);
+        assert!(p.cause.contains(name), "{}", p.cause);
     }
     assert_eq!(p.fix, "Check that the folder of the side can be written to, then save again.");
     assert!(!p.what.contains(&missing.display().to_string()));
@@ -4087,4 +4088,292 @@ fn typed_titles_stay_with_the_track_that_starts_at_the_same_place() {
     app.redetect("Split again");
     assert_eq!(app.titles[2], "Third", "{:?}", app.titles);
     assert_eq!(app.cuts[1].pos, start);
+}
+
+// ------------------------------------------------------------------ a load that finishes
+
+/// Another side is on its way, as after "Don't save".
+fn on_its_way(app: &mut SlicerApp, path: &std::path::Path) -> super::LoadSlot {
+    let slot = super::LoadSlot::default();
+    app.loading = Some((path.file_name().unwrap().to_string_lossy().into_owned(), slot.clone()));
+    slot
+}
+
+fn arrive(w: &mut Side, slot: &super::LoadSlot, path: &std::path::Path) {
+    let mut a = audio::demo();
+    a.path = Some(path.to_path_buf());
+    let spectro = Spectro::build(&a);
+    *slot.lock().unwrap() = Some(Ok(Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a }));
+    w.run_steps(3);
+}
+
+fn file_of(app: &SlicerApp) -> String {
+    app.side_path().unwrap().file_name().unwrap().to_string_lossy().into_owned()
+}
+
+#[test]
+fn a_load_that_finishes_waits_for_the_answer() {
+    for choice in ["Replace", "Cancel"] {
+        let dir = settings_folder("late-load");
+        std::fs::write(dir.join("Side A.cue"), "my own sheet").unwrap();
+        let b = dir.join("Side B.wav");
+        let mut app = saving_app(&dir);
+        cut_and_mark(&mut app);
+        let cuts = app.cuts.len();
+        let slot = on_its_way(&mut app, &b);
+        let mut w = drawn(app, [1440.0, 900.0]);
+        request_close(&mut w);
+        answer(&mut w, "Save");
+        arrive(&mut w, &slot, &b);
+        assert!(matches!(w.state().dialog, Some(Dialog::Replace { .. })), "{choice}: {:?}", w.state().dialog);
+        assert_eq!((file_of(w.state()).as_str(), w.state().cuts.len()), ("Side A.wav", cuts));
+        answer(&mut w, choice);
+        assert_eq!((file_of(w.state()).as_str(), w.state().cuts.len()), ("Side A.wav", cuts), "{choice}");
+        if choice == "Replace" {
+            assert!(w.state().closing);
+            assert!(read(&dir, "Side A.cue").contains("TRACK 01 AUDIO"));
+            assert!(!canceled(&request_close(&mut w)));
+        } else {
+            assert!(w.state().dialog.is_none() && w.state().loading.is_none(), "the side is kept");
+            assert_eq!(w.state().unsaved(), ["tracks", "faults"]);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn a_load_that_finishes_leaves_the_question_about_a_second_file() {
+    for choice in ["Save", "Cancel"] {
+        let dir = settings_folder("late-drop");
+        let (b, c) = (dir.join("Side B.wav"), dir.join("Side C.wav"));
+        let mut app = saving_app(&dir);
+        cut_and_mark(&mut app);
+        let slot = on_its_way(&mut app, &b);
+        let mut w = drawn(app, [1440.0, 900.0]);
+        drop_files(&mut w, std::slice::from_ref(&c));
+        arrive(&mut w, &slot, &b);
+        assert_eq!(w.state().dialog, Some(Dialog::Unsaved(Leave::Open(c.clone()))), "{choice}");
+        assert_eq!(file_of(w.state()), "Side A.wav");
+        answer(&mut w, choice);
+        assert_eq!(file_of(w.state()), "Side A.wav", "{choice}: B is not wanted any more");
+        if choice == "Save" {
+            assert_eq!(loading(w.state()), Some("Side C.wav"));
+            assert!(dir.join("Side A.cue").exists());
+        } else {
+            assert!(w.state().loading.is_none());
+            assert_eq!(w.state().unsaved(), ["tracks", "faults"]);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    // Without a question the side that arrives is taken, and a failed save drops it.
+    let dir = settings_folder("late-plain");
+    let b = dir.join("Side B.wav");
+    let mut app = saving_app(&dir);
+    let slot = on_its_way(&mut app, &b);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    arrive(&mut w, &slot, &b);
+    assert_eq!(file_of(w.state()), "Side B.wav");
+    let mut app = saving_app(&dir.join("missing"));
+    cut_and_mark(&mut app);
+    let slot = on_its_way(&mut app, &b);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    request_close(&mut w);
+    answer(&mut w, "Save");
+    arrive(&mut w, &slot, &b);
+    assert_eq!(file_of(w.state()), "Side A.wav", "what was not saved stays");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_fault_list_holding_more_than_the_marks_is_asked_about() {
+    const HEAD: &str = "Marker file version: 1\r\nTime format: Time\r\n";
+    let points = format!("{HEAD}Listen here\t00:00:10,00000000\t\t\r\nDust\t00:00:12,00000000\t00:00:12,00000000\t\r\n");
+    let named = format!("{HEAD}Scratch by the label\t00:00:20,00000000\t00:00:21,00000000\t\r\n");
+    let ctx = egui::Context::default();
+    for list in [points, named] {
+        let dir = settings_folder("hand-faults");
+        let path = dir.join("Side A-faults.txt");
+        std::fs::write(&path, &list).unwrap();
+        let mut app = saving_app(&dir);
+        if app.faults.is_empty() {
+            app.add_fault(20.0, 21.0);
+        }
+        for again in [false, true] {
+            if again {
+                app.load_faults_from(&path);
+                app.add_fault(30.0, 31.0);
+            }
+            app.save(&ctx, None);
+            let Some(Dialog::Replace { files, .. }) = app.dialog.take() else { panic!("no question: {list}") };
+            assert_eq!(files, ["Side A-faults.txt"]);
+            assert_eq!(read(&dir, "Side A-faults.txt"), list);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// Where on the "Track count" rail `tracks` is, as `slide` counts.
+fn track_count_share(w: &Side, tracks: f32) -> f32 {
+    let width = w.get_by_label("Track count").rect().width();
+    (7.0 + tracks / 60.0 * (width - 14.0)) / width
+}
+
+#[test]
+fn typed_titles_come_back_within_one_slider_gesture() {
+    for names_file in [false, true] {
+        let dir = settings_folder("gesture");
+        if names_file {
+            std::fs::write(dir.join("Side A-tracks.txt"), "One\nTwo\nThree\nFour\nFive\nSix\n").unwrap();
+        }
+        let mut app = saving_app(&dir);
+        app.settings.track_count = 5;
+        app.redetect("Split again");
+        for (i, title) in app.titles.iter_mut().enumerate().skip(1) {
+            *title = format!("Typed {}", i + 1);
+        }
+        app.record("Titles typed");
+        let before = app.titles.clone();
+        let mut w = drawn(app, [1440.0, 900.0]);
+        let shares = [track_count_share(&w, 5.0), track_count_share(&w, 3.0), track_count_share(&w, 5.0)];
+        slide(&mut w, "Track count", &shares[..2]);
+        assert_eq!((w.state().settings.track_count, w.state().titles.len()), (3, 3));
+        w.state_mut().undo();
+        w.run_steps(3);
+        slide(&mut w, "Track count", &shares);
+        assert_eq!(w.state().settings.track_count, 5);
+        assert_eq!(w.state().titles, before, "names file: {names_file}");
+        if names_file {
+            assert_eq!(w.state().titles[0], "One");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn every_title_survives_the_names_file() {
+    use crate::export::{names_text, parse_track_names};
+    for title in [
+        "99 Luftballons", "1. FC", "A1", "A1 Intro", "-Dash", "- Dash", "Trailing,", "", "   ", " Lead", "Trail ",
+        "Tab\there", "Überall – 東京", "\u{feff}Mark", "# Vinyl Slicer: exact titles", "07",
+    ] {
+        for at in 0..3 {
+            let mut titles = vec!["First".to_string(), "Second".into(), "Third".into()];
+            titles[at] = title.into();
+            assert_eq!(parse_track_names(&names_text(&titles)), titles, "{title:?} at {at}");
+        }
+    }
+    // Plain titles are written as before.
+    assert_eq!(names_text(&["One".into(), "Two".into()]), "One\r\nTwo\r\n");
+    assert_eq!(names_text(&["99 Luftballons".into()]), "01 99 Luftballons\r\n");
+
+    // Saved, opened again: the same titles.
+    let dir = settings_folder("awkward");
+    let mut app = saving_app(&dir);
+    app.titles[0] = "99 Luftballons".into();
+    app.titles[1] = String::new();
+    app.titles[2] = " -x, ".into();
+    let want = app.titles.clone();
+    app.save(&egui::Context::default(), None);
+    assert!(app.unsaved().is_empty(), "{:?}", app.problem.as_ref().map(|p| &p.what));
+    let again = saving_app(&dir);
+    assert_eq!(again.titles, want);
+    assert!(again.unsaved().is_empty());
+
+    // A line break cannot be one line of a file: it stays unsaved, the others keep their place.
+    for f in files_in(&dir) {
+        std::fs::remove_file(dir.join(f)).unwrap();
+    }
+    let mut app = saving_app(&dir);
+    app.titles[1] = "Two\nLines".into();
+    app.save(&egui::Context::default(), Some(Leave::Close));
+    assert!(!app.closing);
+    assert_eq!(app.unsaved(), ["titles"]);
+    let p = app.problem.as_ref().expect("a problem");
+    assert_eq!((p.what.as_str(), p.fix.as_str()), ("Title of track 2 not saved", "Type it again without a line break."));
+    assert_eq!(parse_track_names(&read(&dir, "Side A-tracks.txt")).len(), app.titles.len());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_cue_sheet_alone_does_not_hold_the_last_end() {
+    let dir = settings_folder("last-end");
+    let ctx = egui::Context::default();
+    let cue_only = crate::export::SidecarChoice { cue: true, llc: false, markers: false };
+    let mut app = saving_app(&dir);
+    app.sidecar = cue_only;
+    app.add_cut(second_track_middle(&app));
+    app.save(&ctx, None);
+    assert!(app.unsaved().is_empty(), "every other end is the next INDEX 00");
+    assert!(app.problem.is_none());
+
+    for post_roll in [false, true] {
+        let mut app = saving_app(&dir);
+        app.sidecar = cue_only;
+        for f in files_in(&dir) {
+            std::fs::remove_file(dir.join(f)).unwrap();
+        }
+        if post_roll {
+            app.settings.post_roll += 0.5;
+            app.sync_detection();
+        } else {
+            let last = app.slices().len() - 1;
+            let end = app.slices()[last].1;
+            app.end_overrides.insert(last, end - 1.0);
+        }
+        app.save(&ctx, Some(Leave::Close));
+        assert!(!app.closing, "post-roll: {post_roll}");
+        assert_eq!(app.unsaved(), ["tracks"]);
+        let p = app.problem.as_ref().expect("a problem");
+        assert_eq!((p.what.as_str(), p.fix.as_str()), ("Last track's end not saved", "Also choose RX marker list in the Save menu."));
+        app.sidecar.markers = true;
+        app.save(&ctx, Some(Leave::Close));
+        assert!(app.closing && app.unsaved().is_empty() && app.problem.is_none());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn only_a_missing_file_needs_no_question() {
+    let dir = settings_folder("unseen");
+    assert!(!super::save::could_lose(&dir.join("new.txt"), b"x", None));
+    // A name the system cannot even look at.
+    #[cfg(windows)]
+    assert!(super::save::could_lose(&dir.join("a<b.txt"), b"x", None));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_link_stays_a_link() {
+    let dir = settings_folder("link");
+    let (target, link) = (dir.join("real.txt"), dir.join("link.txt"));
+    std::fs::write(&target, "old").unwrap();
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_file(&target, &link);
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(&target, &link);
+    match made {
+        Ok(()) => {
+            crate::export::replace_file(&link, b"new").unwrap();
+            assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+            assert_eq!(read(&dir, "real.txt"), "new");
+        }
+        Err(e) => eprintln!("SKIPPED a_link_stays_a_link: no right to make a link ({e})"),
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_load_that_finishes_waits_for_a_save_that_is_due() {
+    let dir = settings_folder("late-due");
+    let b = dir.join("Side B.wav");
+    let mut app = saving_app(&dir);
+    cut_and_mark(&mut app);
+    let slot = on_its_way(&mut app, &b);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    // As after Enter on a button: the save happens at the end of the next frame.
+    w.state_mut().pending = Some(super::save::Pending::Save(Some(Leave::Close)));
+    arrive(&mut w, &slot, &b);
+    assert_eq!(file_of(w.state()), "Side A.wav");
+    assert!(w.state().closing && dir.join("Side A.cue").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

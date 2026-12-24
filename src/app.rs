@@ -416,6 +416,8 @@ pub struct SlicerApp {
     pick_side: fn() -> Option<PathBuf>,
     /// Screenshot review only: the Save menu opens by itself.
     open_save_menu: bool,
+    /// The titles and track starts before the slider gesture under way.
+    split_gesture: Option<split::Gesture>,
     /// Why the fault list was not loaded or saved, shown in Repair too.
     fault_problem: Option<(String, String)>,
     meter: frame::Meter,
@@ -578,6 +580,7 @@ impl SlicerApp {
             closing: false,
             pick_side: if isolated { || None } else { save::pick_file },
             open_save_menu: false,
+            split_gesture: None,
             fault_problem: None,
             meter: Default::default(),
             scroll_table_to: None,
@@ -935,7 +938,10 @@ impl SlicerApp {
                 Err(e) => self.release_not_loaded(e),
             }
         }
-        let done = self.loading.as_ref().and_then(|(_, slot)| slot.lock().unwrap().take());
+        // A side that arrives would take the one a question is about: it waits.
+        let asked = self.pending.is_some()
+            || matches!(self.dialog, Some(Dialog::Unsaved(_) | Dialog::Replace { then: Then::Save(_), .. }));
+        let done = self.loading.as_ref().filter(|_| !asked).and_then(|(_, slot)| slot.lock().unwrap().take());
         if let Some(r) = done {
             let name = self.loading.take().map(|(name, _)| name).unwrap_or_default();
             match r {
@@ -998,7 +1004,13 @@ impl SlicerApp {
         let (Some(a), Some(an)) = (&self.audio, &self.analysis) else { return };
         let d = detect::detect(an, a.duration(), &self.settings);
         let (start, end, cuts) = detect::place(&d, a.duration(), &self.settings);
-        let (old_titles, old_starts) = (std::mem::take(&mut self.titles), self.track_starts());
+        // A slider passes other track counts on its way: each of its steps starts from
+        // what was there before it, unless something else has changed the side since.
+        let now = (std::mem::take(&mut self.titles), self.track_starts());
+        let (old_titles, old_starts) = match &self.split_gesture {
+            Some(g) if g.after == now => g.before.clone(),
+            _ => now,
+        };
         self.threshold_db = d.threshold_db;
         self.side_start = start;
         self.detected_start = start;
@@ -1012,6 +1024,10 @@ impl SlicerApp {
         self.selected = None;
         self.end_overrides.clear();
         self.retitle(&old_titles, &old_starts);
+        let after = (self.titles.clone(), self.track_starts());
+        if let Some(g) = &mut self.split_gesture {
+            g.after = after;
+        }
     }
 
     /// Where each track starts: the side start, then the cuts.
@@ -1772,6 +1788,8 @@ impl SlicerApp {
         }
         let tool = self.tool;
         self.guard_close(&ctx);
+        // Before what is due is taken: a side that arrives waits for it.
+        self.poll_jobs();
         // The focused field is left before it is drawn, so that it applies what was typed.
         let due = self.pending.take();
         if due.is_some() {
@@ -1784,7 +1802,6 @@ impl SlicerApp {
         if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true)))) {
             self.look_for_names_file();
         }
-        self.poll_jobs();
         self.poll_updates(&ctx);
         self.poll_faults();
         self.sync_detection();

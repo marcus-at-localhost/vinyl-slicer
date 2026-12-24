@@ -370,6 +370,10 @@ pub fn sidecar_texts(audio: &Path, name: &str, slices: &[Slice], c: SidecarChoic
 /// failure leaves neither half a file nor the old one destroyed.
 pub fn replace_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
+    // Into the file a link points to, so that the link stays.
+    let linked = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+    let target = if linked { std::fs::canonicalize(path)? } else { path.to_path_buf() };
+    let path = target.as_path();
     let dir = path.parent().unwrap_or(Path::new(""));
     let mut n = 0;
     let (temp, mut file) = loop {
@@ -409,11 +413,22 @@ pub fn sidecars(audio: &Path) -> Sidecars {
     }
 }
 
+/// First line of a names file whose numbered lines are to be taken as they are.
+const EXACT: &str = "# Vinyl Slicer: exact titles";
+
 /// Track names, one per line, from the list beside the side ("<name>-tracks.txt").
 /// Empty lines and a UTF-8 BOM are ignored, numbering like "01" or "1." is dropped,
-/// text after a tab counts as a comment (e.g. a time or the artist).
+/// text after a tab counts as a comment (e.g. a time or the artist). After the line
+/// `EXACT` nothing is dropped but each line's number: see `names_text`.
 pub fn parse_track_names(text: &str) -> Vec<String> {
     let text = text.trim_start_matches('\u{feff}');
+    if text.lines().next() == Some(EXACT) {
+        let unnumbered = |l: &str| match l.split_once(' ') {
+            Some((n, title)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => title.to_string(),
+            _ => l.to_string(),
+        };
+        return text.lines().skip(1).map(unnumbered).collect();
+    }
     text.lines()
         .map(|l| {
             let l = l.split('\t').next().unwrap_or("").trim();
@@ -429,9 +444,26 @@ pub fn parse_track_names(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The track names, one per line, as they are written beside the side.
+/// The track names, one per line, as they are written beside the side, so that reading
+/// gives them back: plain; numbered where a plain line would be read differently (a title
+/// that starts with a number or a dash); and where that is not enough either (an empty
+/// title, spaces at an end, a last comma) numbered below the line `EXACT`. A line break
+/// inside a title cannot be kept and becomes a space.
 pub fn names_text(titles: &[String]) -> String {
-    format!("{}\r\n", titles.join("\r\n"))
+    let lines = |numbered: bool| -> String {
+        titles
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let t = t.replace(['\r', '\n'], " ");
+                if numbered { format!("{:02} {t}\r\n", i + 1) } else { format!("{t}\r\n") }
+            })
+            .collect()
+    };
+    [lines(false), lines(true)]
+        .into_iter()
+        .find(|text| parse_track_names(text) == titles)
+        .unwrap_or_else(|| format!("{EXACT}\r\n{}", lines(true)))
 }
 
 /// Files written beside the side (cont'd): writes the track names beside it.
