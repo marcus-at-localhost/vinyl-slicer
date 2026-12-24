@@ -4315,11 +4315,12 @@ fn a_cue_sheet_alone_does_not_hold_the_last_end() {
     assert!(app.problem.is_none());
 
     for post_roll in [false, true] {
-        let mut app = saving_app(&dir);
-        app.sidecar = cue_only;
+        // Without lists, the side opens with detected cuts.
         for f in files_in(&dir) {
             std::fs::remove_file(dir.join(f)).unwrap();
         }
+        let mut app = saving_app(&dir);
+        app.sidecar = cue_only;
         if post_roll {
             app.settings.post_roll += 0.5;
             app.sync_detection();
@@ -8009,7 +8010,13 @@ fn a_side_with_corrected_cuts_on_disk_does_not_ask_to_be_saved_again() {
     let mut w = drawn(app, [1440.0, 900.0]);
     assert_eq!(save_look(&mut w), ("Saved".into(), false));
     let mut w = drawn(saving_app(&dir), [1440.0, 900.0]);
-    assert_eq!(save_look(&mut w), ("Saved files differ".into(), false), "the cuts are not read back");
+    assert_eq!(save_look(&mut w), ("Saved".into(), false), "the saved cuts load");
+
+    // Lists that cannot be loaded leave the detected cuts, so the files differ.
+    std::fs::write(dir.join("Side A.txt"), crate::export::rx_marker_text(&[(0.0, 9000.0)])).unwrap();
+    std::fs::write(dir.join("Side A.cue"), "not a CUE sheet").unwrap();
+    let mut w = drawn(saving_app(&dir), [1440.0, 900.0]);
+    assert_eq!(save_look(&mut w), ("Saved files differ".into(), false));
 
     // The same cut again, another file type and back, then Undo: the files still differ.
     let at = second_track_middle(w.state());
@@ -8079,5 +8086,302 @@ fn the_save_state_stays_off_the_view_controls_in_the_smallest_window() {
         let (state, wave) = (w.get_by_label(text).rect(), button(&w, "Wave").rect());
         assert!(state.right() <= wave.left() + 12.0, "{text}: {state:?} {wave:?}");
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// ------------------------------------------------------------------ saved cuts
+
+use super::cutbar::CutBar;
+use crate::export::{SidecarChoice, Slice};
+
+const ALBUM: &str = "The Testers - Saved";
+
+/// Cuts that differ from the detected ones by about 2 s. Tracks 01 and 02 have a pause
+/// between them, 02 and 03 touch, and the last end is moved.
+fn saved_regions() -> Vec<(f64, f64)> {
+    let d = demo_app().slices();
+    assert!(d.len() >= 4, "{d:?}");
+    let last = d[d.len() - 1];
+    let touch = d[2].0 + 2.0123456789;
+    vec![(d[0].0 + 2.0, d[0].1 - 2.0), (d[1].0 + 2.0, touch), (touch, d[2].1 - 2.0), (d[3].0 + 2.0, last.1 - 2.0123456789)]
+}
+
+fn slices_of(regions: &[(f64, f64)], titles: &[&str]) -> Vec<Slice> {
+    let title = |i: usize| titles.get(i).map_or_else(|| super::save::placeholder(i), |t| t.to_string());
+    regions.iter().enumerate().map(|(i, &(start, end))| Slice { start, end, title: title(i) }).collect()
+}
+
+/// A list file: its name in the folder of the side, and its text.
+fn lists(regions: &[(f64, f64)], titles: &[&str], choice: SidecarChoice) -> Vec<(String, String)> {
+    crate::export::sidecar_texts(std::path::Path::new("Side.wav"), ALBUM, &slices_of(regions, titles), choice)
+        .into_iter()
+        .map(|(path, text)| (path.file_name().unwrap().to_string_lossy().into_owned(), text))
+        .collect()
+}
+
+const CUE_AND_MARKERS: SidecarChoice = SidecarChoice { cue: true, llc: false, markers: true };
+
+/// What Save writes for these tracks.
+fn all_lists(regions: &[(f64, f64)], titles: &[&str]) -> Vec<(String, String)> {
+    let mut files = lists(regions, titles, CUE_AND_MARKERS);
+    let names: Vec<String> = slices_of(regions, titles).into_iter().map(|s| s.title).collect();
+    files.push(("Side-tracks.txt".into(), crate::export::names_text(&names)));
+    files
+}
+
+/// The demo side opened as `Side.wav` in a folder of its own that holds `files`.
+fn opened_with(name: &str, files: &[(String, String)]) -> (SlicerApp, PathBuf) {
+    let dir = settings_folder(&format!("saved-cuts-{name}"));
+    for (file, text) in files {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    let mut app = demo_app();
+    open_side(&mut app, &dir.join("Side.wav"));
+    app.tool = Some(Tool::Split);
+    (app, dir)
+}
+
+#[track_caller]
+fn assert_times(got: &[(f64, f64)], want: &[(f64, f64)]) {
+    assert_eq!(got.len(), want.len(), "{got:?} / {want:?}");
+    for (g, w) in got.iter().zip(want) {
+        assert!((g.0 - w.0).abs() < 1e-6 && (g.1 - w.1).abs() < 1e-6, "{got:?} / {want:?}");
+    }
+}
+
+#[test]
+fn saved_cuts_load_exactly_as_saved() {
+    let want = saved_regions();
+    let files = all_lists(&want, &[]);
+    let (mut app, dir) = opened_with("exact", &files);
+    assert_times(&app.slices(), &want);
+    assert!(app.from_saved && app.edited);
+    assert!(matches!(app.cut_bar, Some(CutBar::Swap(_))));
+    assert!(app.unsaved().is_empty(), "{:?}", app.unsaved());
+    assert_eq!(app.on_disk, super::save::OnDisk::Same);
+    assert!(app.history.undo().is_none(), "loading is no step");
+    // Saving at once changes no file and asks nothing.
+    app.save(&egui::Context::default(), None);
+    assert!(app.dialog.is_none());
+    for (file, text) in &files {
+        assert_eq!(&read(&dir, file), text, "{file}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn opening_saved_cuts_changes_no_file() {
+    let files = lists(&saved_regions(), &[], SidecarChoice { cue: false, llc: false, markers: true });
+    let (_, dir) = opened_with("untouched", &files);
+    assert_eq!(files_in(&dir), ["Side.txt"]);
+    assert_eq!(read(&dir, "Side.txt"), files[0].1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_typed_album_comes_back() {
+    let (app, dir) = opened_with("album", &all_lists(&saved_regions(), &[]));
+    assert_eq!(app.album, ALBUM);
+    assert_eq!(app.on_disk, super::save::OnDisk::Same);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn titles_beside_the_side_go_to_the_saved_tracks() {
+    let regions = &saved_regions()[..3];
+    let mut files = lists(regions, &["Cue 1", "Cue 2", "Cue 3"], CUE_AND_MARKERS);
+    files.push(("Side-tracks.txt".into(), "One\r\nTwo\r\nThree\r\n".into()));
+    let (app, dir) = opened_with("names", &files);
+    assert_eq!(app.titles, ["One", "Two", "Three"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn without_a_titles_file_the_cue_sheet_names_the_tracks() {
+    let regions = saved_regions();
+    let (app, dir) = opened_with("cue-titles", &lists(&regions, &["A", "", "C"], CUE_AND_MARKERS));
+    // An empty title does not replace a placeholder.
+    assert_eq!(app.titles, ["A", "Track 02", "C", "Track 04"]);
+    assert!(app.unsaved().is_empty(), "{:?}", app.unsaved());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn finding_again_and_undo_swap_the_cuts() {
+    let want = saved_regions();
+    let detected = demo_app().slices();
+    let (mut app, dir) = opened_with("swap", &all_lists(&want, &["A", "B", "C", "D"]));
+    app.find_cuts_again();
+    assert_times(&app.slices(), &detected);
+    assert!(!app.from_saved && !app.edited);
+    app.undo();
+    assert_times(&app.slices(), &want);
+    assert!(app.from_saved && app.edited);
+    assert_eq!(app.titles, ["A", "B", "C", "D"]);
+    app.redo();
+    assert_times(&app.slices(), &detected);
+    assert!(!app.from_saved);
+    let Some(CutBar::Swap(c)) = &app.cut_bar else { panic!("no swap bar") };
+    app.use_saved_cuts(c.clone());
+    assert_times(&app.slices(), &want);
+    assert!(app.from_saved && app.edited && app.selected.is_none());
+    assert_eq!(app.titles, ["A", "B", "C", "D"]);
+    assert!(matches!(app.cut_bar, Some(CutBar::Swap(_))));
+    app.undo();
+    assert_times(&app.slices(), &detected);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_slider_leaves_saved_cuts_alone() {
+    let want = saved_regions();
+    let (mut app, dir) = opened_with("slider", &all_lists(&want, &[]));
+    app.settings.sensitivity = 0.6;
+    app.settings.post_roll = 2.0;
+    app.sync_detection();
+    assert_times(&app.slices(), &want);
+    assert!(app.from_saved);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn keeping_pauses_and_back_returns_the_saved_ends() {
+    let want = saved_regions();
+    let (app, dir) = opened_with("pauses", &all_lists(&want, &[]));
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(!w.state().settings.gapless);
+    button(&w, "Keep").click();
+    w.run_steps(3);
+    let kept = w.state().slices();
+    for pair in kept.windows(2) {
+        assert!((pair[0].1 - pair[1].0).abs() < 1e-6, "{kept:?}");
+    }
+    assert_times(&kept[3..], &want[3..]);
+    button(&w, "Leave out").click();
+    w.run_steps(3);
+    assert_times(&w.state().slices(), &want);
+    // Reset puts Pauses back to "Leave out". The saved ends stay then, too.
+    button(&w, "Keep").click();
+    w.run_steps(3);
+    button(&w, "Reset").click();
+    w.run_steps(3);
+    assert!(!w.state().settings.gapless);
+    assert_times(&w.state().slices(), &want);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_end_moved_by_hand_stays_when_pauses_are_kept() {
+    let want = saved_regions();
+    let (mut app, dir) = opened_with("hand-end", &all_lists(&want, &[]));
+    app.type_end(0, &super::fmt_time(want[0].1 - 3.0));
+    let moved = app.slices()[0];
+    assert!(app.from_saved);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    button(&w, "Keep").click();
+    w.run_steps(3);
+    assert_eq!(w.state().slices()[0], moved);
+    button(&w, "Leave out").click();
+    w.run_steps(3);
+    assert_eq!(w.state().slices()[0], moved);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn saved_tracks_that_touch_move_together() {
+    let d = demo_app().slices();
+    let (a, b) = (d[1].0 + 2.0, d[2].0 + 2.0);
+    let want = [(d[0].0 + 2.0, a), (a, b), (b, d[2].1 - 2.0)];
+    let (mut app, dir) = opened_with("touching", &all_lists(&want, &[]));
+    assert!(app.settings.gapless && app.applied.gapless);
+    assert_times(&app.slices(), &want);
+    app.set_start(1, Some(a + 1.0));
+    assert_times(&app.slices()[..2], &[(want[0].0, a + 1.0), (a + 1.0, b)]);
+    // A join and a split work as with cuts set by hand.
+    app.join_with_previous(2);
+    assert_times(&app.slices(), &[(want[0].0, a + 1.0), (a + 1.0, want[2].1)]);
+    app.add_cut(b);
+    assert_times(&app.slices(), &[(want[0].0, a + 1.0), (a + 1.0, b), (b, want[2].1)]);
+    assert!(app.from_saved);
+    // Finding again puts the person's choice about pauses back.
+    app.find_cuts_again();
+    assert!(!app.settings.gapless);
+    assert_times(&app.slices(), &d);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_join_and_a_split_keep_the_saved_ends() {
+    let want = saved_regions();
+    let (mut app, dir) = opened_with("join", &all_lists(&want, &[]));
+    app.join_with_previous(1);
+    assert_times(&app.slices(), &[(want[0].0, want[1].1), want[2], want[3]]);
+    let at = (want[3].0 + want[3].1) / 2.0;
+    app.add_cut(at);
+    assert_times(&app.slices(), &[(want[0].0, want[1].1), want[2], (want[3].0, at), (at, want[3].1)]);
+    // A start that goes into the pause and back leaves the end before it.
+    app.set_start(1, Some(want[0].1));
+    app.set_start(1, Some(want[2].0));
+    assert_times(&app.slices()[..1], &[(want[0].0, want[1].1)]);
+    assert!(app.from_saved);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn cuts_that_do_not_fit_are_not_loaded() {
+    let detected = demo_app().slices();
+    let (app, dir) = opened_with("misfit", &lists(&[(1.0, 9000.0)], &[], SidecarChoice { cue: false, llc: false, markers: true }));
+    assert_times(&app.slices(), &detected);
+    assert!(matches!(app.cut_bar, Some(CutBar::Misfit)));
+    assert!(!app.from_saved && !app.edited);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn lists_that_cannot_be_read_say_so() {
+    let (app, dir) = opened_with("unreadable", &[("Side.cue".into(), "bought in Leipzig".into())]);
+    assert!(matches!(app.cut_bar, Some(CutBar::Unreadable)));
+    assert!(!app.from_saved);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_next_side_has_its_own_bar() {
+    let d = demo_app().slices();
+    let touching = [(d[0].0, d[1].0), (d[1].0, d[1].1)];
+    let (mut app, dir) = opened_with("next", &all_lists(&touching, &[]));
+    assert!(app.cut_bar.is_some() && app.settings.gapless);
+    open_side(&mut app, &dir.join("Other.wav"));
+    assert!(app.cut_bar.is_none() && !app.from_saved);
+    // The saved cuts of one side do not choose the pauses of the next.
+    assert!(!app.settings.gapless);
+    assert_times(&app.slices(), &d);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_note_names_the_saved_cuts() {
+    let (app, dir) = opened_with("note", &all_lists(&saved_regions(), &[]));
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(w.query_by_label("Replaces your saved cuts.").is_some());
+    assert!(w.query_by_label("Replaces your hand-set cuts.").is_none());
+    button(&w, "Split again").click();
+    w.run_steps(3);
+    assert!(!w.state().from_saved);
+    assert!(w.query_by_label("Replaces your saved cuts.").is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_release_carried_on_names_the_saved_tracks_before_the_cue_sheet_does() {
+    let dir = settings_folder("saved-cuts-release");
+    let mut app = side_a_of_a_release(&dir);
+    for (file, text) in lists(&saved_regions(), &["Cue 1", "Cue 2", "Cue 3", "Cue 4"], CUE_AND_MARKERS) {
+        std::fs::write(dir.join(file.replace("Side", "Album Side B")), text).unwrap();
+    }
+    open_side(&mut app, &dir.join("Album Side B.wav"));
+    assert_times(&app.slices(), &saved_regions());
+    assert_eq!(chosen(&app).as_deref(), Some("B"));
+    assert_eq!(app.titles, app.release_titles()[..4]);
     std::fs::remove_dir_all(&dir).unwrap();
 }

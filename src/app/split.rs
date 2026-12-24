@@ -140,6 +140,7 @@ impl SlicerApp {
         if w::icon_button(ui, icons::RESET, "Reset", "Reset the split settings", None).clicked() {
             const STEP: &str = "Split settings reset";
             self.settings = Settings::default();
+            self.saved_pauses();
             self.settle_detection(STEP);
             self.record(STEP);
         }
@@ -162,6 +163,7 @@ impl SlicerApp {
         w::section(ui, false, None, |ui| {
             let options = [(false, "Leave out", "Pauses belong to no track"), (true, "Keep", "Each pause stays on the track before it")];
             if w::segmented(ui, "Pauses", &mut self.settings.gapless, &options) {
+                self.saved_pauses();
                 self.record(if self.settings.gapless { "Pauses kept" } else { "Pauses left out" });
             }
             for setting in &ROLLS {
@@ -177,7 +179,9 @@ impl SlicerApp {
     fn split_action(&mut self, ui: &mut Ui) {
         // Without hand-set cuts every changed setting has split at once. With them it
         // waits, and splitting replaces them.
-        if self.edited {
+        if self.from_saved {
+            w::note(ui, "Replaces your saved cuts.");
+        } else if self.edited {
             w::note(ui, "Replaces your hand-set cuts.");
         }
         let why = (!self.edited).then_some("Already split with these settings");

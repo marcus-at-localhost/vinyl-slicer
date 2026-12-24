@@ -3,6 +3,7 @@
 //! `table` (track table) and `wave` (waveform workspace), with the
 //! shared components of `crate::ui`.
 
+mod cutbar;
 mod dialogs;
 mod frame;
 mod info;
@@ -31,6 +32,8 @@ use crate::faults::{self, Fault};
 use crate::history::History;
 use crate::player::Player;
 use crate::prefs;
+use crate::saved::{self, SavedCuts};
+use cutbar::CutBar;
 use dialogs::{Dialog, SettingsDraft, System};
 use frame::About;
 use save::{Leave, Pending, Saved, Then};
@@ -284,6 +287,7 @@ struct Doc {
     titles: Vec<String>,
     album: String,
     edited: bool,
+    from_saved: bool,
     settings: Settings,
     applied: Settings,
     threshold_db: f32,
@@ -423,6 +427,10 @@ pub struct SlicerApp {
     titles: Vec<String>,
     album: String,
     edited: bool,
+    /// The cuts are the saved ones, also after edits by hand.
+    from_saved: bool,
+    /// What the window says about the saved cuts of the side.
+    cut_bar: Option<CutBar>,
     selected: Option<usize>,
     view_start: f64,
     view_len: f64,
@@ -638,6 +646,8 @@ impl SlicerApp {
             titles: Vec::new(),
             album: String::new(),
             edited: false,
+            from_saved: false,
+            cut_bar: None,
             selected: None,
             view_start: 0.0,
             view_len: 1.0,
@@ -1029,6 +1039,11 @@ impl SlicerApp {
         self.scroll_fault_to = None;
         // How many tracks there are is true of one side only.
         self.settings.track_count = 0;
+        // The saved cuts of the side before chose its pauses, not the person.
+        if self.from_saved {
+            self.settings.gapless = self.opened_settings.gapless;
+        }
+        self.cut_bar = None;
         self.opened_settings = self.settings.clone();
         // The release is not used for the new side until `follow_release` or the person
         // chooses a side of it.
@@ -1072,6 +1087,7 @@ impl SlicerApp {
         self.analysis = Some(l.analysis);
         self.spectro = Some(Arc::new(l.spectro));
         self.redetect("Detected");
+        self.load_saved_cuts();
         // The file's facts stand in the footer; this says what was found.
         let tracks = self.cuts.len() + 1;
         let (_, unsure, _) = self.track_counts();
@@ -1100,6 +1116,25 @@ impl SlicerApp {
             self.follow_release(before.as_deref());
         }
         self.mark_saved();
+    }
+
+    /// Reads the cut lists beside the side just opened. Saved cuts that fit take the
+    /// place of the detected ones. No file changes.
+    fn load_saved_cuts(&mut self) {
+        let Some(a) = &self.audio else { return };
+        let Some(path) = &a.path else { return };
+        self.cut_bar = match saved::read(path, a.duration(), self.side_end) {
+            saved::Found::None => None,
+            saved::Found::Misfit => Some(CutBar::Misfit),
+            saved::Found::Unreadable => Some(CutBar::Unreadable),
+            saved::Found::Cuts(c) => {
+                self.place_saved(&c);
+                if let Some(album) = &c.album {
+                    self.album.clone_from(album);
+                }
+                Some(CutBar::Swap(c))
+            }
+        };
     }
 
     /// Takes the release on to the side just opened, if its file is named like the one
@@ -1275,9 +1310,82 @@ impl SlicerApp {
             .collect();
         self.applied = self.settings.clone();
         self.edited = false;
+        self.from_saved = false;
         self.selected = None;
         self.end_overrides.clear();
         self.retitle(&old_titles, &old_starts);
+    }
+
+    // ------------------------------------------------------------------ saved cuts
+
+    /// Puts the saved cuts in the place of those there are, without a history step.
+    ///
+    /// Where a track ends exactly at the next start, there is no pause. Such a cut is
+    /// like one set by hand: the end before it follows it.
+    fn place_saved(&mut self, c: &SavedCuts) {
+        /// An end this close to the next start touches it.
+        const TOUCH_S: f64 = 0.02;
+        /// Times this close are one time.
+        const EXACT_S: f64 = 1e-6;
+        let (Some(first), Some(last)) = (c.regions.first(), c.regions.last()) else { return };
+        let old_starts = self.track_starts();
+        let old_titles = std::mem::take(&mut self.titles);
+        self.side_start = first.0;
+        self.side_end = last.1;
+        self.cuts.clear();
+        self.end_overrides.clear();
+        for (i, pair) in c.regions.windows(2).enumerate() {
+            let (end, start) = (pair[0].1, pair[1].0);
+            let paused = (end - start).abs() > EXACT_S;
+            self.cuts.push(Cut { pos: start, pause: paused.then_some(end), confidence: 1.0, manual: true });
+            if paused {
+                self.end_overrides.insert(i, end);
+            }
+        }
+        if c.regions.len() > 1 {
+            self.settings.gapless = c.regions.windows(2).all(|pair| (pair[0].1 - pair[1].0).abs() <= TOUCH_S);
+        }
+        self.applied = self.settings.clone();
+        self.edited = true;
+        self.from_saved = true;
+        self.selected = None;
+        self.retitle(&old_titles, &old_starts);
+        // The titles of the CUE sheet name the tracks that nothing else names.
+        for (i, (title, saved)) in self.titles.iter_mut().zip(&c.titles).enumerate() {
+            if !saved.is_empty() && *title == save::placeholder(i) {
+                title.clone_from(saved);
+            }
+        }
+    }
+
+    /// "Use saved cuts": one step.
+    fn use_saved_cuts(&mut self, c: SavedCuts) {
+        self.keep_typed();
+        self.place_saved(&c);
+        self.record("Saved cuts used");
+        self.cut_bar = Some(CutBar::Swap(c));
+    }
+
+    /// "Find cuts again": one step, with the person's choice about pauses.
+    fn find_cuts_again(&mut self) {
+        self.keep_typed();
+        self.settings.gapless = self.opened_settings.gapless;
+        self.redetect("Cuts found again");
+    }
+
+    /// After a change of "Pauses", the saved ends follow it. Ends moved by hand stay.
+    fn saved_pauses(&mut self) {
+        if !self.from_saved {
+            return;
+        }
+        for (i, cut) in self.cuts.iter().enumerate() {
+            let Some(pause) = cut.pause else { continue };
+            if !self.settings.gapless {
+                self.end_overrides.entry(i).or_insert(pause);
+            } else if self.end_overrides.get(&i).is_some_and(|end| (end - pause).abs() < 1e-6) {
+                self.end_overrides.remove(&i);
+            }
+        }
     }
 
     /// Where each track starts: the side start, then the cuts.
@@ -1533,6 +1641,7 @@ impl SlicerApp {
             titles: self.titles.clone(),
             album: self.album.clone(),
             edited: self.edited,
+            from_saved: self.from_saved,
             settings: self.settings.clone(),
             applied: self.applied.clone(),
             threshold_db: self.threshold_db,
@@ -1550,6 +1659,7 @@ impl SlicerApp {
         self.titles = d.titles.clone();
         self.album = d.album.clone();
         self.edited = d.edited;
+        self.from_saved = d.from_saved;
         self.settings = d.settings.clone();
         self.applied = d.applied.clone();
         self.threshold_db = d.threshold_db;
