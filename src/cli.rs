@@ -12,38 +12,38 @@ use crate::export::{self, Format, SidecarChoice, Slice};
 use crate::saved::{self, Found};
 
 pub const HELP: &str = "\
-Vinyl Slicer - finds the pauses of a vinyl side and writes a cut list.
+Vinyl Slicer - finds the pauses in a vinyl recording and writes a cut list.
 
 Usage:
   vinyl-slicer                         open the window
-  vinyl-slicer --gui SIDE.wav          open the side in the window
-  vinyl-slicer SIDE.wav [...] [options]
+  vinyl-slicer --gui FILE.wav          open the recording in the window
+  vinyl-slicer FILE.wav [...] [options]
   vinyl-slicer FOLDER [...] [options]  all audio files in the folder (not recursive)
 
 Without an output option, the CUE file and the RX marker list are written beside
-the side. Dropping a file onto the .exe does the same.
+the recording. Dropping a file onto the .exe does the same.
 
 Output:
   --cue                CUE file <name>.cue (foobar2000, LosslessCut import)
   --llc                LosslessCut project <name>-proj.llc (LosslessCut loads it by itself)
   --markers            RX marker list <name>.txt (like the iZotope RX export)
   --split DIR          also write the tracks as files into DIR
-                       (a relative DIR lies beside the side)
+                       (a relative DIR lies beside the recording)
   --format F          format for --split: flac (default), wav, or copy = the
                        source format cut without re-encoding (needs ffmpeg)
   --names FILE         track names, one line per track (e.g. copied from Discogs);
-                       without it, <name>-tracks.txt beside the side is read if it
-                       exists; the names go into the CUE file, the project and the file names
+                       without it, <name>-tracks.txt beside the recording is read if
+                       it exists; the names go into the CUE file, the project and the file names
   --discogs REF        Discogs release (ID, [r123] or URL): titles from Discogs, and the
                        --split FLAC files get the full Discogs tag set and are named
                        \"NN - Artist - Title\"; token from DISCOGS_TOKEN
-  --side X             vinyl side of the release in this file (A, B, ...); default: from
-                       the file name (\"... Side B\", \"... - B\"), else all tracks
+  --side X             vinyl sides of the release in this file (A, B, A+B, ...); default:
+                       from the file name (\"... Side B\", \"... Side A+B\"), else all tracks
   --print              only show the result, write nothing
   --force              overwrite existing files (otherwise they are skipped)
 
 Detection:
-  --use-saved          use the cuts saved beside the side instead of finding them
+  --use-saved          use the cuts saved beside the recording instead of finding them
   --tracks N           expected track count (e.g. from Discogs); 0 = automatic
   --sensitivity P      threshold between groove noise (0) and music (100), default 30
   --min-gap S          shortest pause in seconds (default 0.8)
@@ -57,11 +57,11 @@ Skips:
   --skips              also look for skips (the needle jumped back and a piece
                        plays again) and thumps (the needle knocked, e.g. jumping
                        forward) and list them as warnings; nothing is changed
-                       or written for them - open the side in the window to mark
-                       and remove them
+                       or written for them - open the recording in the window to
+                       mark and remove them
 
-If an RX marker list (<name>.txt) lies beside the side, every detected track start and
-end is compared with it (columns \"Start/End vs RX\").
+If an RX marker list (<name>.txt) lies beside the recording, every detected track start
+and end is compared with it (columns \"Start/End vs RX\").
 ";
 
 const AUDIO_EXT: &[&str] = &["wav", "flac", "aif", "aiff", "mp3", "ogg", "m4a", "caf", "mka"];
@@ -78,7 +78,7 @@ pub struct Options {
     pub names: Option<PathBuf>,
     /// Discogs release to take titles and tags from.
     pub discogs: Option<u64>,
-    /// Vinyl side of that release ("A", "B", ...); None = guess.
+    /// Vinyl sides of that release in the file ("A", "A+B"); None = guess.
     pub side: Option<String>,
     /// Undocumented: print the analysis level curve between two times (seconds).
     pub debug_levels: Option<(f64, f64)>,
@@ -142,7 +142,10 @@ pub fn parse(args: Vec<String>) -> Result<Mode, String> {
                 let v = it.next().ok_or("--discogs needs a release ID or URL")?;
                 o.discogs = Some(crate::discogs::parse_release_ref(&v).ok_or(format!("--discogs: {v:?} is not a Discogs release"))?);
             }
-            "--side" => o.side = Some(it.next().ok_or("--side needs a letter")?.trim().to_ascii_uppercase()),
+            "--side" => {
+                let v = it.next().ok_or("--side needs a letter")?;
+                o.side = Some(crate::discogs::parse_side(&v).ok_or(format!("--side: {v:?} is not a side, use A or A+B"))?);
+            },
             "--tracks" => o.settings.track_count = num(&mut it, "--tracks")?.max(0.0) as u32,
             "--sensitivity" => {
                 let v = num(&mut it, "--sensitivity")?;
@@ -235,7 +238,7 @@ pub fn run(o: Options) -> i32 {
     }
     if score.sides > 0 {
         println!(
-            "\nComparison with existing RX marker lists: {} sides, track count right on {}\n  Track starts: {} of {} found (±1.5 s), mean deviation {:.2} s\n  Track ends:   {} of {} found (±1.5 s), mean deviation {:.2} s",
+            "\nComparison with existing RX marker lists: {} recordings, track count right on {}\n  Track starts: {} of {} found (±1.5 s), mean deviation {:.2} s\n  Track ends:   {} of {} found (±1.5 s), mean deviation {:.2} s",
             score.sides,
             score.count_ok,
             score.hits,
@@ -269,8 +272,8 @@ fn saved_choice(
             Ok((None, Some(format!("Saved cuts not used: {} (--use-saved takes them)", saved::summary(c, now)))))
         }
         _ if !use_saved => Ok((None, None)),
-        Found::None => Err("No saved cuts beside the side".into()),
-        Found::Misfit => Err("Saved cuts don't fit this side".into()),
+        Found::None => Err("No saved cuts beside the recording".into()),
+        Found::Misfit => Err("Saved cuts don't fit this recording".into()),
         _ => Err("Can't read saved cuts".into()),
     }
 }
@@ -411,9 +414,15 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let mut slice_tags: Vec<Option<discogs::Tags>> = vec![None; slices.len()];
     if let Some(r) = release {
-        let side = o.side.clone().unwrap_or_else(|| discogs::guess_side(&r.sides, &stem));
+        let side = match &o.side {
+            None => discogs::guess_side(&r.sides, &stem),
+            Some(s) => discogs::known_side(&r.sides, s).unwrap_or_else(|| {
+                eprintln!("  Warning: the release does not have {}, all its tracks are used", discogs::side_words(s));
+                discogs::ALL_SIDES.into()
+            }),
+        };
         let titles = discogs::side_titles(&r.tags, &r.sides, &side);
-        let label = if side.is_empty() || side == discogs::ALL_SIDES { "all tracks".to_string() } else { format!("side {side}") };
+        let label = if side.is_empty() || side == discogs::ALL_SIDES { "all tracks".to_string() } else { discogs::side_words(&side) };
         for line in discogs_lines(&label, titles.len(), slices.len(), used.is_some()) {
             println!("  {line}");
         }
@@ -570,7 +579,7 @@ fn skip_warnings(a: &audio::AudioData) {
         println!("  Skips: none found");
         return;
     }
-    println!("  WARNING: {} possible skip{} - check by ear (open the side in the window):", found.len(), if found.len() == 1 { "" } else { "s" });
+    println!("  WARNING: {} possible skip{} - check by ear (open the recording in the window):", found.len(), if found.len() == 1 { "" } else { "s" });
     for f in &found {
         match f.kind {
             crate::faults::Kind::Repeat { lag } => {
@@ -723,8 +732,8 @@ mod tests {
     #[test]
     fn use_saved_says_why_it_cannot() {
         let why = |found| saved_choice(&found, &HAND, true, christmas()).unwrap_err();
-        assert_eq!(why(Found::None), "No saved cuts beside the side");
-        assert_eq!(why(Found::Misfit), "Saved cuts don't fit this side");
+        assert_eq!(why(Found::None), "No saved cuts beside the recording");
+        assert_eq!(why(Found::Misfit), "Saved cuts don't fit this recording");
         assert_eq!(why(Found::Unreadable), "Can't read saved cuts");
     }
 

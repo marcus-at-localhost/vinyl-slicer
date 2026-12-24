@@ -2,7 +2,7 @@
 
 Read `E:\WEB\AGENTS\AGENTS-GLOBAL.md` when available.
 
-User-facing text is US English: the window, command line, README, and changelog.
+User-facing text is US English: the window, command line, README, user docs, and changelog.
 
 ## Documentation and comments
 
@@ -20,8 +20,24 @@ Technical English (STE), with US spelling.
 - Keep technical names exact: code, file names, labels, options, messages.
 
 This rule applies to new text and to text that you change. It does not apply
-to the text in the window, which follows DESIGN.md. Do not rewrite the
+to the text in the window, which follows DESIGN.md, or to README.md. Do not rewrite the
 changelog of a published version, a license or a quotation.
+
+README.md is for a person who sees the project for the first time. Write it in
+natural, plain English. Keep it short: what the program does, its features,
+installation, quick start and links. Put all details in the user docs, and
+state each detail in one file only:
+
+- `docs/guide.md`: the window, export, cut lists, detection, limitations
+- `docs/titles-and-tags.md`: Discogs and track list files
+- `docs/command-line.md`: options and exit codes
+- `docs/installation.md`: ffmpeg, updates, stored settings
+- `docs/development.md`: build, tests, detection check, releases
+
+Keep the README heading "Optional: ffmpeg". The program links to it.
+
+In all user-facing text, the opened file is a "recording". It can hold one side
+or the full record. Use "side" only for a side of the record.
 
 Required before any UI change: read [docs/DESIGN.md](docs/DESIGN.md) and follow
 it. It covers text, layout, controls, colors and keyboard use.
@@ -33,11 +49,11 @@ Do not change audio or command-line behavior during presentation
 work. Look at each important UI change on the screen. Report the checks that
 you did not run.
 
-If the UI changed, refresh the README screenshots from the demo side before
-publishing. When a release adds a new feature, add more README pictures only
+If the UI changed, refresh the screenshots in `docs/` from the demo side before
+publishing. When a release adds a new feature, add more pictures only
 if the text alone does not make the feature clear.
 
-Use the detection regression procedure in README.md before and after detection
+Use the detection regression procedure in docs/development.md before and after detection
 changes. Never terminate the user's running app to replace a locked executable.
 
 Never commit credentials, tokens, local toolchain paths, build output, or

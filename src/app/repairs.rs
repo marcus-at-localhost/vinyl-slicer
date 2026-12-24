@@ -323,7 +323,7 @@ impl SlicerApp {
     fn faults_missing(&mut self, n: usize) {
         if n > 0 {
             let what = format!("{n} fault{} not loaded", if n == 1 { "" } else { "s" });
-            let fix = if n == 1 { "It is outside the side or inside another fault." } else { "They are outside the side or inside another fault." };
+            let fix = if n == 1 { "It is outside the recording or inside another fault." } else { "They are outside the recording or inside another fault." };
             self.report(About::Faults, what, fix);
         }
     }
@@ -348,7 +348,7 @@ impl SlicerApp {
 
     /// The icons of the panel's header.
     pub(super) fn repair_icons(&mut self, ui: &mut Ui) {
-        let why = self.audio.is_none().then_some("Open a side first");
+        let why = self.audio.is_none().then_some("Open a recording first");
         w::icons_in_order(ui, 2, |ui| {
             w::icon_toggle(ui, &mut self.bypass, icons::POWER, "Bypass", "Bypass: for listening only, export is not affected", why);
             if w::icon_button(ui, icons::OPEN, "Load fault list…", "Load fault list… or a marker list", why).clicked() {
@@ -507,7 +507,7 @@ impl SlicerApp {
     }
 
     fn repair_action(&mut self, ui: &mut Ui) {
-        let why = self.audio.is_none().then_some("Open a side first");
+        let why = self.audio.is_none().then_some("Open a recording first");
         let tip = "Mark half a second here, or Shift+drag the waveform";
         if w::button_wide(ui, ButtonKind::Secondary, "Mark at playhead", tip, why).clicked() {
             let t = self.player.position();

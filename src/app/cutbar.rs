@@ -43,7 +43,7 @@ impl SlicerApp {
                 let n = self.cuts.len() + 1;
                 ("New cuts found", format!("{n} track{}", if n == 1 { "" } else { "s" }), Some(USE))
             }
-            Some(CutBar::Misfit) => ("Saved cuts don't fit this side", String::new(), None),
+            Some(CutBar::Misfit) => ("Saved cuts don't fit this recording", String::new(), None),
             Some(CutBar::Unreadable) => ("Can't read saved cuts", String::new(), None),
         };
         let actions: Vec<(&str, &str)> = action.iter().map(|a| (a.0, a.1)).collect();

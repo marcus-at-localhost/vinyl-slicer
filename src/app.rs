@@ -362,7 +362,7 @@ impl Drop for ExportEnd {
     }
 }
 
-/// A loaded Discogs release and the side of it that this file holds.
+/// A loaded Discogs release and the sides of it that this file holds.
 struct DiscogsState {
     release: discogs::Release,
     /// "Artist – Title", and the year and labels under it.
@@ -370,7 +370,8 @@ struct DiscogsState {
     details: String,
     album: String,
     sides: Vec<(String, Vec<usize>)>,
-    /// The side in the file; `None` while the release is not used for this side.
+    /// The sides in the file: "A", "A+B" or `discogs::ALL_SIDES`. `None` while the release
+    /// is not used for this file.
     side: Option<String>,
 }
 
@@ -1174,9 +1175,10 @@ impl SlicerApp {
         let (Some(before), Some(after), Some(d)) = (before, after, &mut self.discogs) else { return };
         let split = |p: &Path| p.file_stem().and_then(|s| discogs::split_side(&s.to_string_lossy()));
         let (Some((_, was)), Some((side, name))) = (split(before), split(&after)) else { return };
-        if before.parent() != after.parent() || was != name || !d.sides.iter().any(|(k, _)| *k == side) {
+        if before.parent() != after.parent() || was != name {
             return;
         }
+        let Some(side) = discogs::known_side(&d.sides, &side) else { return };
         d.side = Some(side.clone());
         self.apply_discogs_titles();
         // The CUE sheet was saved for this side, so its "Artist - Album" stays. An album
@@ -1189,7 +1191,7 @@ impl SlicerApp {
         // The names file beside the side still wins.
         let n = self.names_read.len().min(self.titles.len());
         self.titles[..n].clone_from_slice(&self.names_read[..n]);
-        let step = format!("Titles from side {side}");
+        let step = format!("Titles from {}", discogs::side_words(&side));
         self.record(step.clone());
         self.toast(step);
     }
@@ -1694,7 +1696,7 @@ impl SlicerApp {
         let Some(d) = &mut self.discogs else { return };
         d.side = Some(side);
         self.apply_discogs_titles();
-        self.record("Discogs side changed");
+        self.record("Discogs sides changed");
     }
 
     /// Splits into the track count of the release.
@@ -1708,7 +1710,7 @@ impl SlicerApp {
     fn discogs_side_count(&self) -> Option<usize> {
         let d = self.discogs.as_ref()?;
         let side = d.side.as_ref()?;
-        Some(d.sides.iter().find(|(k, _)| k == side).map(|(_, v)| v.len()).unwrap_or_else(|| d.sides.iter().map(|(_, v)| v.len()).sum()))
+        Some(discogs::side_tracks(&d.sides, side).map_or_else(|| d.sides.iter().map(|(_, v)| v.len()).sum(), |t| t.len()))
     }
 
     /// Discogs tags per slice (None for slices beyond the side's tracklist).
@@ -2028,7 +2030,7 @@ impl SlicerApp {
         let names: Vec<String> = slices.iter().enumerate().map(|(i, s)| export::named_slice(i, s, tags[i].as_ref(), &ext)).collect();
         // The side itself stays as it is.
         if a.path.as_deref().is_some_and(|side| names.iter().any(|n| export::same_file(side, &folder.join(n)))) {
-            return self.export_refused("A track would replace the side", NO_FOLDER.1);
+            return self.export_refused("A track would replace the recording", NO_FOLDER.1);
         }
         let existing: Vec<String> = names.iter().filter(|n| folder.join(n).exists()).cloned().collect();
         if existing.iter().any(|f| !replace.contains(f)) {

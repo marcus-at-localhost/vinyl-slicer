@@ -1,8 +1,8 @@
 [package]
 name = "vinyl-slicer"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
-description = "Finds the pauses between the tracks of a vinyl side, writes cut lists and tagged slices"
+description = "Finds the pauses between the tracks of a vinyl recording, writes cut lists and tagged slices"
 license = "MIT"
 repository = "https://github.com/marcus-at-localhost/vinyl-slicer"
 

@@ -167,13 +167,13 @@ impl SlicerApp {
 
     /// Why Export is off.
     fn export_why(&self) -> Option<&'static str> {
-        let Some(a) = &self.audio else { return Some("Open a side first") };
+        let Some(a) = &self.audio else { return Some("Open a recording first") };
         if self.export_job.is_some() {
             return Some("One export at a time");
         }
         match self.format {
             Format::Copy if self.ffmpeg.is_none() => Some("Choose ffmpeg in Settings first"),
-            Format::Copy if a.path.is_none() => Some("The demo side has no file to cut"),
+            Format::Copy if a.path.is_none() => Some("The demo recording has no file to cut"),
             _ => None,
         }
     }
@@ -205,7 +205,7 @@ impl SlicerApp {
         let original_off = if self.ffmpeg.is_none() {
             Some("Choose ffmpeg in Settings first")
         } else {
-            path.is_none().then_some("The demo side has no file to cut")
+            path.is_none().then_some("The demo recording has no file to cut")
         };
         let formats = [
             (Format::Flac, "FLAC", "Lossless, compressed"),
@@ -231,7 +231,7 @@ impl SlicerApp {
         let why = original.then_some("Original cuts without fades");
         w::checkbox(ui, &mut self.fades, "Fade cuts, 10 ms", "Prevents audible clicks right at the cut", why);
         let why = if original { Some("Original keeps the marked faults") } else { (out == 0).then_some("Mark a fault first") };
-        w::checkbox(ui, &mut self.export_without_faults, "Leave out faults", "Cut marked faults from the tracks; the side is kept", why);
+        w::checkbox(ui, &mut self.export_without_faults, "Leave out faults", "Cut marked faults from the tracks; the recording is kept", why);
         let why = (!self.discogs.as_ref().is_some_and(|d| d.side.is_some())).then_some("Load a release first");
         w::checkbox(ui, &mut self.discogs_tag, "Discogs tags and names", "Tag the track files and name them from Discogs", why);
         let why = why.or((!self.discogs_tag).then_some("Turn on Discogs tags and names"));
@@ -442,7 +442,7 @@ impl SlicerApp {
         let why = self.no_kind();
         let (answer, left) = w::modal(
             ctx,
-            "Save changes to this side?",
+            "Save changes to this recording?",
             |_| {},
             |ui| {
                 let r = w::button_row(ui, &[
@@ -494,7 +494,7 @@ impl SlicerApp {
     /// An outline over the whole window while files are dragged over it.
     pub(super) fn drop_overlay(&self, ctx: &egui::Context) {
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
-            w::drop_outline(ctx, &icons::label(icons::OPEN, "Drop to open the side"));
+            w::drop_outline(ctx, &icons::label(icons::OPEN, "Drop to open the recording"));
         }
     }
 

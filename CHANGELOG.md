@@ -10,6 +10,26 @@ person using the program, not for developers.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-24
+
+### Added
+
+- More than one side in a file: a name such as `Side A+B`, `Side C & D` or `Side AB` now
+  gives the titles and tags of these sides. Before, `Side A+B` gave only side A.
+- For albums with more than one record, **Sides in file** in **Titles** also offers `A+B`,
+  `C+D` and so on. The release goes on to the next file from `Side A+B` to `Side C+D`.
+- Command line: `--side A+B` takes more than one side.
+
+### Changed
+
+- The window and the command line say "recording" for the file you open, because it can
+  hold one side or the full record. **Open side…** is now **Open recording…**.
+- Command line: a message tells you if the release does not have the side of `--side`.
+
+### Fixed
+
+- A word such as "Inside" or "Besides" in a file name no longer counts as a side.
+
 ## [0.10.0] - 2026-12-24
 
 ### Added
@@ -302,7 +322,8 @@ person using the program, not for developers.
   (with ffmpeg), tagged with titles from Discogs.
 - Command line for the same steps without the window.
 
-[Unreleased]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.8.0...v0.9.0

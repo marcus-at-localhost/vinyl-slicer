@@ -164,7 +164,7 @@ impl SlicerApp {
             if e == NO_OUTPUT {
                 self.report(About::Output, e, "Connect a device, then press Play.");
             } else {
-                self.report(About::Playback, "Can't play the side", "Check the sound device, then press Play.").cause = e;
+                self.report(About::Playback, "Can't play the recording", "Check the sound device, then press Play.").cause = e;
             }
         } else if self.player.is_playing() {
             self.solved(About::Output);
@@ -180,7 +180,7 @@ impl SlicerApp {
         }
         let Some(p) = &self.problem else { return };
         let actions: &[(&str, &str)] =
-            if p.needs_ffmpeg.is_some() { &[("Get ffmpeg", "Open the guide with the download"), ("Choose ffmpeg…", "Choose ffmpeg.exe and open the side again")] } else { &[] };
+            if p.needs_ffmpeg.is_some() { &[("Get ffmpeg", "Open the guide with the download"), ("Choose ffmpeg…", "Choose ffmpeg.exe and open the recording again")] } else { &[] };
         let (mut dismissed, mut clicked) = (false, None);
         egui::Panel::top("problem")
             .resizable(false)
@@ -255,9 +255,9 @@ impl SlicerApp {
         let bar = ui.available_rect_before_wrap();
         ui.allocate_rect(bar, egui::Sense::hover());
         let has = self.audio.is_some();
-        let closed = (!has).then_some("Open a side first");
+        let closed = (!has).then_some("Open a recording first");
         // What changes or saves the side rests while another one is opening.
-        let opening = self.loading.is_some().then_some("A side is opening");
+        let opening = self.loading.is_some().then_some("A recording is opening");
         let held = closed.or(opening);
 
         // The right group: its places are taken from the right edge, but the buttons are
@@ -312,7 +312,7 @@ impl SlicerApp {
         let room = Rect::from_min_max(bar.min, egui::pos2(x - space::M, bar.bottom()));
         // Drawn first: `Open…` leads the reading order.
         let mut left = ui.new_child(UiBuilder::new().id_salt("top_left").max_rect(room).layout(Layout::left_to_right(Align::Center)));
-        if w::button(&mut left, Kind::Secondary, "Open…", "Open a vinyl side", None).clicked() {
+        if w::button(&mut left, Kind::Secondary, "Open…", "Open a vinyl recording", None).clicked() {
             self.leave(left.ctx(), Leave::Pick);
         }
         let name_fits = room.width() - OPEN_W >= 16.0;
@@ -359,7 +359,7 @@ impl SlicerApp {
         if w::dot_button(&mut part(ui, "settings", settings_at), icons::SETTINGS, &name, dot, None).clicked() {
             self.dialog = Some(Dialog::Settings);
         }
-        let no_file = held.or((self.side_path().is_none()).then_some("The demo side can't be saved"));
+        let no_file = held.or((self.side_path().is_none()).then_some("The demo recording can't be saved"));
         let why = no_file.or(self.no_kind());
         let mut at = part(ui, "save", save_at);
         let (save, options) = w::save_button(&mut at, save_text, SAVE, self.save_is_due(), "Save cut list, titles and fault list, no audio", "Save options", why, no_file);
@@ -444,7 +444,7 @@ impl SlicerApp {
             Some(Dot::Changed) => format!("{}, changed", tool.name()),
             None => tool.name().to_string(),
         };
-        let why = self.audio.is_none().then_some("Open a side first");
+        let why = self.audio.is_none().then_some("Open a recording first");
         let on = self.audio.is_some() && self.tool == Some(tool);
         let r = w::strip_button(ui, tool.icon(), &name, on, dot, why);
         if r.clicked() {
@@ -639,8 +639,8 @@ impl SlicerApp {
         let has = self.audio.is_some();
         let dur = self.duration();
         let whole = has && self.view_len >= dur - 1e-6;
-        let closed = (!has).then_some("Open a side first");
-        let out = closed.or(whole.then_some("Whole side is showing"));
+        let closed = (!has).then_some("Open a recording first");
+        let out = closed.or(whole.then_some("The whole recording is showing"));
         let mid = self.view_start + self.view_len / 2.0;
         ui.add_enabled_ui(has, |ui| {
             if w::button(ui, Kind::Quiet, "Wave", "Waveform only", None).clicked() {
@@ -666,7 +666,7 @@ impl SlicerApp {
         if w::icon_button(ui, icons::ZOOM_IN, "Zoom in", "Zoom in, or use the mouse wheel", closed).clicked() {
             self.zoom_at(mid, 0.5);
         }
-        if w::icon_button(ui, icons::FIT, "Fit side", "Fit side to the window", out).clicked() {
+        if w::icon_button(ui, icons::FIT, "Show all", "Show all of the recording", out).clicked() {
             self.show_range(0.0, dur);
         }
     }
@@ -680,21 +680,21 @@ impl SlicerApp {
         let block = Rect::from_center_size(full.center(), size);
         ui.scope_builder(UiBuilder::new().max_rect(block).layout(Layout::top_down(Align::Center)), |ui| {
             if self.loading.is_some() {
-                ui.heading("Opening side");
+                ui.heading("Opening recording");
                 ui.add(egui::Spinner::new());
                 ui.add_space(space::S);
-                if w::button(ui, Kind::Secondary, "Cancel", "Stop opening the side", None).clicked() {
+                if w::button(ui, Kind::Secondary, "Cancel", "Stop opening the recording", None).clicked() {
                     // The decoder runs to its end unseen; its result is dropped.
                     self.loading = None;
                 }
                 return;
             }
-            ui.heading("Drop a vinyl side here");
+            ui.heading("Drop a vinyl recording here");
             ui.add_space(space::S);
-            if w::button(ui, Kind::Primary, "Open side…", "WAV, FLAC, AIFF, MP3, Opus and more", None).clicked() {
+            if w::button(ui, Kind::Primary, "Open recording…", "WAV, FLAC, AIFF, MP3, Opus and more", None).clicked() {
                 self.leave(ui.ctx(), Leave::Pick);
             }
-            if w::button(ui, Kind::Secondary, "Try demo side", "Artificial vinyl side with crackle", None).clicked() {
+            if w::button(ui, Kind::Secondary, "Try demo recording", "Artificial vinyl recording with crackle", None).clicked() {
                 self.leave(ui.ctx(), Leave::Demo);
             }
         });

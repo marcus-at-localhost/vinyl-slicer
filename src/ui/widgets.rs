@@ -366,7 +366,7 @@ pub fn time_display(ui: &mut Ui, position: &str, length: &str, width: f32) {
     let p = painter(ui);
     p.galley(at, a, color::TEXT);
     p.galley(second, b, color::DIM);
-    tooltip(r, "Playhead and length of the side", None);
+    tooltip(r, "Playhead and length of the recording", None);
 }
 
 /// How wide `footer_text` draws `text`.
@@ -1706,12 +1706,12 @@ mod tests {
     #[test]
     fn a_disabled_button_says_why() {
         let mut w = harness(0u32, |ui, clicks| {
-            *clicks += u32::from(button(ui, Kind::Secondary, "Split again", "Find the pauses again", Some("Open a side first")).clicked());
+            *clicks += u32::from(button(ui, Kind::Secondary, "Split again", "Find the pauses again", Some("Open a recording first")).clicked());
         });
         assert!(w.get_by_label("Split again").accesskit_node().is_disabled());
         w.get_by_label("Split again").hover();
         w.run_steps(30);
-        assert!(w.query_by_label("Open a side first").is_some());
+        assert!(w.query_by_label("Open a recording first").is_some());
         assert!(w.query_by_label("Find the pauses again").is_none());
         w.get_by_label("Split again").click();
         w.run_steps(3);
@@ -1872,12 +1872,12 @@ mod tests {
     #[test]
     fn a_disabled_slider_keeps_its_name_and_says_why() {
         let mut w = harness(0.8f64, |ui, v| {
-            slider(ui, &PAUSE, v, Some("Open a side first"));
+            slider(ui, &PAUSE, v, Some("Open a recording first"));
         });
         assert!(w.get_by_label("Shortest pause").accesskit_node().is_disabled());
         w.get_by_label("Shortest pause").hover();
         w.run_steps(30);
-        assert!(w.query_by_label("Open a side first").is_some());
+        assert!(w.query_by_label("Open a recording first").is_some());
         w.get_by_label("Shortest pause").click();
         w.run_steps(3);
         assert_eq!(*w.state(), 0.8);

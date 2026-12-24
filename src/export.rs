@@ -163,9 +163,9 @@ pub fn write_track(
     // The extension stays the last one: ffmpeg picks the container by it.
     let suffix = path.extension().map(|e| format!("tmp.{}", e.to_string_lossy())).unwrap_or_else(|| "tmp".into());
     if fmt == Format::Copy {
-        let src = a.path.as_deref().ok_or_else(|| failed("Cutting without re-encoding needs an audio file (not the demo side)"))?;
+        let src = a.path.as_deref().ok_or_else(|| failed("Cutting without re-encoding needs an audio file (not the demo recording)"))?;
         if same_file(src, path) {
-            return Err(failed("This file is the side itself"));
+            return Err(failed("This file is the recording itself"));
         }
         let exe = match ffmpeg {
             Some(exe) => exe.to_path_buf(),
@@ -865,7 +865,7 @@ mod tests {
         let slice = Slice { start: 1.0, end: 2.0, title: "T".into() };
         let none = dir.join("no-ffmpeg-here");
         let r = write_track(&a, &slice, 1, 1, Format::Copy, 0.0, None, &side, &[], Some(&none), &AtomicBool::new(false));
-        assert_eq!(r, Err(Stop::Failed("This file is the side itself".into())));
+        assert_eq!(r, Err(Stop::Failed("This file is the recording itself".into())));
         assert_eq!(std::fs::read(&side).unwrap(), b"the side");
         std::fs::remove_dir_all(&dir).unwrap();
     }

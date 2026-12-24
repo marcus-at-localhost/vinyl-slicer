@@ -271,7 +271,7 @@ fn make_demo() -> AudioData {
         channels: 2,
         bits: 16,
         samples: Arc::new(samples),
-        name: "Demo side".into(),
+        name: "Demo recording".into(),
         path: None,
     }
 }
@@ -282,7 +282,7 @@ mod tests {
 
     #[test]
     fn messages_are_english() {
-        assert_eq!(demo().name, "Demo side");
+        assert_eq!(demo().name, "Demo recording");
         // The built-in decoder only: `load` would go on to look for ffmpeg on this machine.
         let error = |path: &Path| load_native(path).err().unwrap();
         let e = error(Path::new("no-such-file.wav"));

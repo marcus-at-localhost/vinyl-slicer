@@ -396,38 +396,101 @@ pub fn sides(release: &Value) -> Vec<(String, Vec<usize>)> {
     out
 }
 
-/// Side letter named in a file name: "... Side B", "... Seite B", "... - B", "..._B", "(B)".
+/// Sides named in a file name: "... Side B", "... Seite B", "... - B", "..._B", "(B)",
+/// and more than one side as "A+B": "... Side A+B", "... Sides C & D", "... (A+B)".
 pub fn side_from_name(stem: &str) -> Option<String> {
     split_side(stem).map(|(side, _)| side)
 }
 
-/// The side letter named in a file name, and the name without it (in lower case), by
+/// The sides named in a file name, and the name without them (in lower case), by
 /// which the files of one release can be told from others.
 pub fn split_side(stem: &str) -> Option<(String, String)> {
     let low = stem.trim().to_ascii_lowercase();
-    let at = side_letter(&low)?;
-    let side = low[at..=at].to_ascii_uppercase();
-    Some((side, format!("{}{}", &low[..at], &low[at + 1..])))
+    let (sides, at) = named_sides(&low)?;
+    Some((sides, format!("{}{}", &low[..at.start], &low[at.end..])))
 }
 
-/// Where in `low` the letter of the side stands.
-fn side_letter(low: &str) -> Option<usize> {
-    for key in ["side ", "seite ", "side", "seite"] {
-        if let Some(p) = low.rfind(key) {
-            let rest = low[p + key.len()..].trim_start_matches([' ', '-', '_']);
-            let mut ch = rest.chars();
-            if let Some(c) = ch.next() {
-                if c.is_ascii_alphabetic() && ch.next().is_none_or(|n| !n.is_ascii_alphanumeric()) {
-                    return Some(low.len() - rest.len());
-                }
-            }
+/// The sides named in `low`, and where they stand.
+fn named_sides(low: &str) -> Option<(String, std::ops::Range<usize>)> {
+    // After the word "side" or "seite". The last such place counts.
+    let mut found: Option<(String, std::ops::Range<usize>)> = None;
+    for (at, _) in low.char_indices() {
+        // "Side A + Side B" is one place.
+        if found.as_ref().is_some_and(|(_, r)| at < r.end) {
+            continue;
+        }
+        let Some(rest) = after_side_word(&low[at..]) else { continue };
+        // "Inside A Dream" and "Besides" name no side, but "AlbumSideA" does.
+        let in_word = low[..at].ends_with(char::is_alphabetic);
+        if in_word && !(low[..low.len() - rest.len()].ends_with('e') && rest.starts_with(|c| ('a'..='h').contains(&c))) {
+            continue;
+        }
+        if let Some((letters, len)) = side_group(rest) {
+            let start = low.len() - rest.len();
+            found = Some((letters, start..start + len));
         }
     }
+    if found.is_some() {
+        return found;
+    }
+    // At the end of the name. Two letters without a sign between them are no sides here:
+    // "(CD)" is a format.
     let trimmed = low.trim_end_matches([')', ']']);
-    let mut rev = trimmed.chars().rev();
-    let last = rev.next()?;
-    let before = rev.next()?;
-    (last.is_ascii_alphabetic() && matches!(before, ' ' | '-' | '_' | '(' | '[')).then(|| trimmed.len() - 1)
+    let begins = |i: usize| low[..i].ends_with([' ', '-', '_', '(', '[']);
+    trimmed.char_indices().filter(|&(i, c)| c.is_ascii_alphabetic() && begins(i)).find_map(|(i, _)| {
+        let end = &trimmed[i..];
+        let (letters, len) = side_group(end)?;
+        let signs = letters.len() == 1 || !(end.starts_with(&letters.replace('+', "").to_ascii_lowercase()) || end.contains(" - "));
+        (len == end.len() && signs).then(|| (letters, i..trimmed.len()))
+    })
+}
+
+/// What follows the word "side", "sides", "seite" or "seiten" at the start of `text`.
+fn after_side_word(text: &str) -> Option<&str> {
+    let (rest, plural) = match text.strip_prefix("side") {
+        Some(rest) => (rest, 's'),
+        None => (text.strip_prefix("seite")?, 'n'),
+    };
+    let gap = [' ', '-', '_'];
+    let rest = rest.strip_prefix(plural).filter(|r| r.starts_with(gap)).unwrap_or(rest);
+    Some(rest.trim_start_matches(gap))
+}
+
+/// The side letters at the start of `text` (in lower case) as "A" or "A+B", and their
+/// length in it. More than one side must follow each other in the alphabet, so that the
+/// "I" of "Side A, I Want You" is no side.
+fn side_group(text: &str) -> Option<(String, usize)> {
+    let ends = |i: usize| text[i..].chars().next().is_none_or(|c| !c.is_alphanumeric());
+    let bytes = text.as_bytes();
+    let mut last = *bytes.first().filter(|b| b.is_ascii_lowercase())?;
+    let mut sides = String::from(last.to_ascii_uppercase() as char);
+    let mut len = 1;
+    // "AB"
+    while !ends(len) {
+        if bytes[len] != last + 1 || !bytes[len].is_ascii_lowercase() {
+            return None;
+        }
+        last = bytes[len];
+        sides.push('+');
+        sides.push(last.to_ascii_uppercase() as char);
+        len += 1;
+    }
+    // "A+B", "A & B", "A - B", "A und B", "A + Side B"
+    loop {
+        let rest = text[len..].trim_start();
+        let sign = ["+", "&", ",", "-", "_", "and ", "und "].into_iter().find_map(|s| rest.strip_prefix(s));
+        let Some(next) = sign.map(str::trim_start) else { break };
+        let next = after_side_word(next).unwrap_or(next);
+        let at = text.len() - next.len();
+        if bytes.get(at) != Some(&(last + 1)) || !next.starts_with(|c: char| c.is_ascii_lowercase()) || !ends(at + 1) {
+            break;
+        }
+        last += 1;
+        sides.push('+');
+        sides.push(last.to_ascii_uppercase() as char);
+        len = at + 1;
+    }
+    Some((sides, len))
 }
 
 pub fn summary(release: &Value) -> String {
@@ -734,14 +797,10 @@ pub fn album_dir(tags: &Tags) -> PathBuf {
     PathBuf::from(safe_component(&artist)).join(safe_component(&name))
 }
 
-/// Discogs tags for each slice of one side: the tracks of `side` (all tracks when the
-/// side is empty or unknown), with the title from the track table (so hand edits win).
+/// Discogs tags for each slice: the tracks of `side` (see [`side_tracks`], all tracks when
+/// the release has no such side), with the title from the track table (so hand edits win).
 pub fn slice_tags(album: &[Tags], sides: &[(String, Vec<usize>)], side: &str, titles: &[String]) -> Vec<Option<Tags>> {
-    let idx: Vec<usize> = sides
-        .iter()
-        .find(|(k, _)| k == side)
-        .map(|(_, v)| v.clone())
-        .unwrap_or_else(|| (0..album.len()).collect());
+    let idx = side_tracks(sides, side).unwrap_or_else(|| (0..album.len()).collect());
     titles
         .iter()
         .enumerate()
@@ -757,23 +816,73 @@ pub fn slice_tags(album: &[Tags], sides: &[(String, Vec<usize>)], side: &str, ti
         .collect()
 }
 
-/// Track titles of one side (all tracks for an empty side).
+/// Track titles of `side` (all tracks when the release has no such side).
 pub fn side_titles(album: &[Tags], sides: &[(String, Vec<usize>)], side: &str) -> Vec<String> {
-    let idx: Vec<usize> = sides.iter().find(|(k, _)| k == side).map(|(_, v)| v.clone()).unwrap_or_else(|| (0..album.len()).collect());
+    let idx = side_tracks(sides, side).unwrap_or_else(|| (0..album.len()).collect());
     idx.iter().filter_map(|&j| album.get(j)).map(|t| first(t, &["TITLE"])).collect()
 }
 
-/// All tracks of the release ("*"), unless the file name names one of its sides.
+/// All tracks of the release ("*"), unless the file name names some of its sides.
 pub const ALL_SIDES: &str = "*";
+
+/// The tracks of one side ("A"), of more than one ("A+B") or of all ("*"), in the order
+/// of the release. `None` if the release does not have each of these sides.
+pub fn side_tracks(sides: &[(String, Vec<usize>)], side: &str) -> Option<Vec<usize>> {
+    let mut tracks: Vec<usize> = if side == ALL_SIDES {
+        sides.iter().flat_map(|(_, v)| v.clone()).collect()
+    } else {
+        let mut all = Vec::new();
+        for part in side.split('+') {
+            all.extend(&sides.iter().find(|(k, _)| k == part)?.1);
+        }
+        all
+    };
+    tracks.sort_unstable();
+    tracks.dedup();
+    Some(tracks)
+}
+
+/// `side` as the release and the window know it: more than one side in the order of the
+/// release, and "*" for all of them. `None` if the release does not have each of them.
+pub fn known_side(sides: &[(String, Vec<usize>)], side: &str) -> Option<String> {
+    side_tracks(sides, side)?;
+    if side == ALL_SIDES || !side.contains('+') {
+        return Some(side.into());
+    }
+    let named: Vec<&str> = sides.iter().map(|(k, _)| k.as_str()).filter(|k| side.split('+').any(|p| p == *k)).collect();
+    Some(if named.len() == sides.len() { ALL_SIDES.into() } else { named.join("+") })
+}
+
+/// The two sides of each record of a release with more than one: "A+B", "C+D".
+pub fn side_pairs(sides: &[(String, Vec<usize>)]) -> Vec<String> {
+    if sides.len() <= 2 {
+        return Vec::new();
+    }
+    let has = |c: u8| sides.iter().any(|(k, _)| k.as_bytes() == [c]);
+    (b'A'..b'Z').step_by(2).filter(|&c| has(c) && has(c + 1)).map(|c| format!("{}+{}", c as char, (c + 1) as char)).collect()
+}
+
+/// The sides as text in a sentence: "side A", "sides A+B", "all sides".
+pub fn side_words(side: &str) -> String {
+    match side {
+        ALL_SIDES => "all sides".into(),
+        s if s.contains('+') => format!("sides {s}"),
+        s => format!("side {s}"),
+    }
+}
+
+/// The value of `--side`: "a" -> "A", "a+b", "A&B" or "ab" -> "A+B".
+pub fn parse_side(text: &str) -> Option<String> {
+    let up = text.trim().to_ascii_uppercase();
+    let letters: Vec<String> = up.chars().filter(|c| !matches!(c, '+' | '&' | ',' | ' ')).map(String::from).collect();
+    (!letters.is_empty() && letters.iter().all(|l| l.as_bytes()[0].is_ascii_uppercase())).then(|| letters.join("+"))
+}
 
 pub fn guess_side(sides: &[(String, Vec<usize>)], file_stem: &str) -> String {
     if sides.len() <= 1 {
         return sides.first().map(|s| s.0.clone()).unwrap_or_default();
     }
-    match side_from_name(file_stem) {
-        Some(s) if sides.iter().any(|(k, _)| *k == s) => s,
-        _ => ALL_SIDES.into(),
-    }
+    side_from_name(file_stem).and_then(|s| known_side(sides, &s)).unwrap_or_else(|| ALL_SIDES.into())
 }
 
 pub fn now_added() -> String {
@@ -902,6 +1011,54 @@ mod tests {
         }
         assert_ne!(split_side("Album Side A").unwrap().1, split_side("Other Side A").unwrap().1);
         assert_eq!(split_side("Album"), None);
+    }
+
+    #[test]
+    fn more_than_one_side_in_a_file_name() {
+        for name in [
+            "Album - Side A+B", "Album Side A + B", "Album Side A & B", "Album Side A-B", "Album - Side A - B", "Album Side AB",
+            "Album Sides A and B", "Album Seite A und B", "Album Seiten A+B", "Album Side A + Side B", "Album Side A - Side B",
+            "Album Side_A_B", "Album (Side A+B)", "Album Side A+B (1974)", "Album A+B", "Album - A&B", "Album (A+B)", "Album_A-B",
+        ] {
+            assert_eq!(side_from_name(name).as_deref(), Some("A+B"), "{name}");
+        }
+        assert_eq!(side_from_name("Album Side C+D").as_deref(), Some("C+D"));
+        assert_eq!(side_from_name("Album Side ABCD").as_deref(), Some("A+B+C+D"));
+        // One side, as before.
+        for name in ["Album Side A", "Album - Side A - Live", "Album Side A + Bonus", "Album Side A, I Want You", "Album - A", "Artist - Q & A", "Side A - Inside", "AlbumSideA"] {
+            assert_eq!(side_from_name(name).as_deref(), Some("A"), "{name}");
+        }
+        assert_eq!(side_from_name("Plan A - B").as_deref(), Some("B"));
+        // No side.
+        for name in ["Album (CD)", "Album - AB", "Best of R&B", "Album", "Été", "Besides", "Side Effects", "Side ä", "Inside A Dream"] {
+            assert_eq!(side_from_name(name), None, "{name}");
+        }
+        assert_eq!(split_side("X Side A+B").unwrap().1, split_side("X Side C+D").unwrap().1);
+    }
+
+    #[test]
+    fn sides_together() {
+        let sides: Vec<(String, Vec<usize>)> =
+            [("A", vec![0, 1]), ("B", vec![2]), ("C", vec![3, 4]), ("D", vec![5])].map(|(k, v)| (k.to_string(), v)).into();
+        assert_eq!(side_tracks(&sides, "C"), Some(vec![3, 4]));
+        assert_eq!(side_tracks(&sides, "C+D"), Some(vec![3, 4, 5]));
+        assert_eq!(side_tracks(&sides, ALL_SIDES), Some(vec![0, 1, 2, 3, 4, 5]));
+        assert_eq!(side_tracks(&sides, "D+E"), None);
+        assert_eq!(known_side(&sides, "D+C").as_deref(), Some("C+D"));
+        assert_eq!(known_side(&sides, "A+B+C+D").as_deref(), Some(ALL_SIDES));
+        assert_eq!(known_side(&sides[..2], "A+B").as_deref(), Some(ALL_SIDES));
+        assert_eq!(side_pairs(&sides), ["A+B", "C+D"]);
+        assert_eq!(side_pairs(&sides[..3]), ["A+B"]);
+        assert!(side_pairs(&sides[..2]).is_empty(), "All is the same");
+        assert_eq!(guess_side(&sides, "x - Side C+D"), "C+D");
+        assert_eq!(guess_side(&sides[..2], "x - Side A+B"), ALL_SIDES);
+        assert_eq!(guess_side(&sides[..2], "x - Side C+D"), ALL_SIDES);
+        for text in ["A+B", "a+b", "AB", "a & b", "A,B"] {
+            assert_eq!(parse_side(text).as_deref(), Some("A+B"), "{text}");
+        }
+        assert_eq!(parse_side("b").as_deref(), Some("B"));
+        assert_eq!(parse_side("1"), None);
+        assert_eq!(parse_side(""), None);
     }
 
     #[test]

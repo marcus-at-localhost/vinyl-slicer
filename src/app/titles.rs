@@ -72,13 +72,13 @@ impl SlicerApp {
     fn read_from_file(&mut self, ui: &mut Ui) {
         let path = self.audio.as_ref().and_then(|a| a.path.as_deref()).map(export::sidecars).map(|s| s.names);
         let (tip, why) = match &path {
-            None => (String::new(), Some("The demo side has no file".to_string())),
+            None => (String::new(), Some("The demo recording has no file".to_string())),
             Some(p) => {
                 let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 if self.names_file_there {
                     (about_file("Read ", &name, ""), None)
                 } else {
-                    (String::new(), Some(about_file("No ", &name, " beside the side")))
+                    (String::new(), Some(about_file("No ", &name, " beside the recording")))
                 }
             }
         };
@@ -95,7 +95,7 @@ impl SlicerApp {
             w::line(ui, &d.details, true);
         }
         if d.side.is_none() {
-            w::problem(ui, "Release not used yet", "Choose the side in this file.");
+            w::problem(ui, "Release not used yet", "Choose the sides in this file.");
         }
         if let Some(side) = side_choice(ui, d) {
             self.choose_release_side(side);
@@ -123,7 +123,7 @@ impl SlicerApp {
         // Without these they would be written nowhere.
         let why = match &self.discogs {
             None => Some("Load a release first"),
-            Some(d) if d.side.is_none() => Some("Choose the side in this file first"),
+            Some(d) if d.side.is_none() => Some("Choose the sides in this file first"),
             Some(_) => (!self.discogs_tag).then_some("Turn on Discogs tags in Export"),
         };
         let tags = &mut self.tag_opts;
@@ -158,7 +158,7 @@ impl SlicerApp {
     }
 }
 
-/// Which side of the release the file holds, or all of it. Returns a new choice.
+/// Which sides of the release the file holds: one, the two of a record, or all. Returns a new choice.
 fn side_choice(ui: &mut Ui, d: &super::DiscogsState) -> Option<String> {
     let unlettered = d.sides.len() <= 1 && d.sides.first().is_none_or(|s| s.0.is_empty());
     // A release without sides has nothing to choose, once it is used.
@@ -171,6 +171,13 @@ fn side_choice(ui: &mut Ui, d: &super::DiscogsState) -> Option<String> {
         k => k.to_string(),
     };
     let mut choices: Vec<(String, String, usize)> = d.sides.iter().map(|(k, v)| (k.clone(), name(k), v.len())).collect();
+    // The two sides of a record, and what the file name says if that is something else.
+    let mut together = discogs::side_pairs(&d.sides);
+    together.extend(d.side.iter().filter(|s| s.contains('+') && !together.contains(s)).cloned().collect::<Vec<_>>());
+    for side in together {
+        let count = discogs::side_tracks(&d.sides, &side).map_or(0, |t| t.len());
+        choices.push((side.clone(), side, count));
+    }
     if d.sides.len() > 1 {
         choices.push((discogs::ALL_SIDES.into(), "All".into(), d.sides.iter().map(|(_, v)| v.len()).sum()));
     }
@@ -180,11 +187,11 @@ fn side_choice(ui: &mut Ui, d: &super::DiscogsState) -> Option<String> {
         let tips: Vec<String> = choices.iter().map(|c| tracks(c.2)).collect();
         let options: Vec<(Option<String>, &str, &str)> =
             choices.iter().zip(&tips).map(|((k, n, _), tip)| (Some(k.clone()), n.as_str(), tip.as_str())).collect();
-        w::segmented(ui, "Side in file", &mut side, &options);
+        w::segmented(ui, "Sides in file", &mut side, &options);
     } else {
         let names: Vec<String> = choices.iter().map(|(_, n, count)| format!("{n}, {}", tracks(*count))).collect();
         let chosen = choices.iter().position(|c| Some(&c.0) == side.as_ref());
-        if let Some(i) = w::drop_down(ui, "Side in file", chosen, &names) {
+        if let Some(i) = w::drop_down(ui, "Sides in file", chosen, &names) {
             side = Some(choices[i].0.clone());
         }
     }
@@ -221,9 +228,9 @@ mod tests {
     #[test]
     fn a_long_names_file_keeps_its_end_in_the_tooltip() {
         let name = format!("{}-tracks.txt", "a".repeat(120));
-        let tip = super::about_file("No ", &name, " beside the side");
+        let tip = super::about_file("No ", &name, " beside the recording");
         assert_eq!(tip.chars().count(), 60);
-        assert!(tip.starts_with("No aaa") && tip.ends_with("…-tracks.txt beside the side"), "{tip}");
+        assert!(tip.starts_with("No aaa") && tip.ends_with("…-tracks.txt beside the recording"), "{tip}");
         assert_eq!(super::about_file("Read ", "B-tracks.txt", ""), "Read B-tracks.txt");
     }
 }

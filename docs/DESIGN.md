@@ -10,7 +10,7 @@ Sizes are in egui points.
 
 The sound is the interface. The waveform or spectrum gets the space. Controls are gray and do not attract attention. Only one tool shows at a time. If a control needs a paragraph of explanation, give it a better label.
 
-The main task is always the same: open a side, check the cuts, repair skips, add titles, save cut lists or export tracks. The panels follow that order.
+The main task is always the same: open a recording, check the cuts, repair skips, add titles, save cut lists or export tracks. The panels follow that order.
 
 ## 1. Text
 
@@ -21,7 +21,7 @@ An explanation goes in the first place that works, and only there.
 | 1 | Nowhere | A label, icon or value already says it. Otherwise rename the control. |
 | 2 | Tooltip | What the control does, plus its shortcut |
 | 3 | Panel note | A consequence to know before acting, or an empty state with no obvious first step |
-| 4 | README | How it works, why, how long it takes, which method is better |
+| 4 | [User guide](guide.md) | How it works, why, how long it takes, which method is better |
 
 A problem the user must solve also shows in the panel, and does not count as the note.
 
@@ -55,8 +55,8 @@ A problem the user must solve also shows in the panel, and does not count as the
 | 1 skip marked for leaving out, 1 thump only marked … Listen to each before exporting. | `Found 1 skip, 1 thump` | Toast |
 | after pause (95 %) | Nothing. Unclear starts only: `Check start` | Track table, percentage in the tooltip |
 | Changes not saved yet. | `Unsaved: faults` | Footer |
-| No re-encoding: no quality loss and no fades. Cuts snap to the format's frame grid … | `Same format, not re-encoded` | Tooltip of Original. The frame grid is in the README |
-| Splits the side into tracks at the pauses. The pauses are found with a click-proof level curve … | Nothing | README |
+| No re-encoding: no quality loss and no fades. Cuts snap to the format's frame grid … | `Same format, not re-encoded` | Tooltip of Original. The frame grid is in the user guide |
+| Splits the recording into tracks at the pauses. The pauses are found with a click-proof level curve … | Nothing | User guide |
 
 ### Words
 
@@ -64,7 +64,8 @@ One word for one thing, everywhere.
 
 | Use | For | Not |
 | --- | --- | --- |
-| side | The opened recording of one record side | file, recording, album |
+| recording | The opened audio, with one or more sides of a record | file, side, album |
+| side | One side of a record, as in `Sides in file` | recording |
 | track | One piece between two cuts | song, segment, region |
 | pause | The quiet part between tracks | gap, silence |
 | cut | The boundary the app or the user sets | split point, marker |
@@ -96,23 +97,23 @@ One word for one thing, everywhere.
 - Nothing floats over the waveform except playhead, selection, flags, fault marks, the level curve, progress and toasts.
 - Actions on a track sit once above the table and act on the selected track. Never repeat them in rows.
 - The table edits title, start and end in place. There is no separate track panel.
-- The first start shows waveform and spectrum blended, with the slider in the middle. The spectrum keeps fade-outs visible even on a very noisy side. After that the app remembers the last `Wave` to `Spectrum` setting.
-- The demo side is offered on the empty start only.
-- File info has a `Side` row with the side's name, because the top bar may have no room for it.
+- The first start shows waveform and spectrum blended, with the slider in the middle. The spectrum keeps fade-outs visible even on a very noisy recording. After that the app remembers the last `Wave` to `Spectrum` setting.
+- The demo recording is offered on the empty start only.
+- File info has a `File` row with the name of the recording, because the top bar may have no room for it.
 - A panel header never has an `X` for another action, because users think that it closes the panel.
 
 ### Saved cuts
 
-A side opens with the saved cuts if a marker list or a CUE sheet beside it fits. A gray bar above the waveform says what happened:
+A recording opens with the saved cuts if a marker list or a CUE sheet beside it fits. A gray bar above the waveform says what happened:
 
 | State | Text | Buttons |
 | --- | --- | --- |
 | Saved cuts in use | `Saved cuts loaded`, `5 tracks, Dec 24` | `Find cuts again`, close |
 | New cuts in use | `New cuts found`, `6 tracks` | `Use saved cuts`, close |
-| No list fits the side | `Saved cuts don't fit this side` | close |
+| No list fits the recording | `Saved cuts don't fit this recording` | close |
 | No list can be read | `Can't read saved cuts` | close |
 
-- The bar stays until the user closes it, saves a cut list or opens another side.
+- The bar stays until the user closes it, saves a cut list or opens another recording.
 - A problem goes before the notice. The bar waits while the problem bar shows.
 - The bar has no status color. A date of another year shows the year.
 - Saved cuts count as hand-set. The note in Split and Titles is `Replaces your saved cuts.`
@@ -120,7 +121,7 @@ A side opens with the saved cuts if a marker list or a CUE sheet beside it fits.
 - Loading saved cuts alone gives the Split icon no "changed" dot.
 - A saved start that detection also finds can show `Check start`. A start that the user moved is `Set by hand`.
 - Each button of the bar is one undo step. The text follows the cuts, also after Undo and Redo.
-- Opening a side changes no file.
+- Opening a recording changes no file.
 
 ### Panels
 
@@ -129,12 +130,13 @@ A side opens with the saved cuts if a marker list or a CUE sheet beside it fits.
 | Split | Find the pauses, set pre-roll and post-roll | `Split again` |
 | Repair | Find, check and leave out faults, load a fault list | `Find skips` |
 | Titles | Artist, titles and tags, from Discogs or a file | `Load release` |
-| File info | Facts about the side | None |
+| File info | Facts about the recording | None |
 
 A release and the sides of a record:
 
-- A release automatically follows to the next side only if that file is in the same folder. The name of the file can differ only in the side. This is one step that Undo takes back.
-- If not, it stays loaded but unused. Titles shows the problem `Release not used yet` and a `BAD` dot. The app does not write or export any part of it until the user selects a side.
+- A release automatically follows to the next side only if that file is in the same folder. The name of the file can differ only in the sides, such as `Side A+B` and `Side C+D`. This is one step that Undo takes back.
+- If not, it stays loaded but unused. Titles shows the problem `Release not used yet` and a `BAD` dot. The app does not write or export any part of it until the user selects the sides.
+- `Sides in file` offers each side and `All`. If the release has more than two sides, it also offers the two sides of each record, such as `A+B`.
 
 In Repair, `Repaired` leaves out its fault also while Bypass is on, because the user asks for that one place.
 
@@ -151,7 +153,7 @@ Where a new feature goes:
 2. Sections in the order of the work, divided by a thin line. No boxes, no cards. The first has no heading. Others have one only if the content needs a name.
 3. Main action last.
 
-Sections that users do not need often can fold. They start closed and remember their state. Hide controls that can never apply to this side. Disable controls that work only after another step.
+Sections that users do not need often can fold. They start closed and remember their state. Hide controls that can never apply to this recording. Disable controls that work only after another step.
 
 The level curve and threshold show only while Split is open, because only that task uses them. A checkbox in Split turns them off.
 
@@ -194,10 +196,10 @@ One shared widget per job. Never style a control inside a panel. A test must fai
   - It is also gray with `Saved files differ`. Save would change a file. The files can come from another program, so Save does not invite a change.
   - If no chosen type holds cuts, the footer says `No cut list chosen`.
   - Data that the chosen types cannot hold stays unsaved, and a problem names the type to add. For example, a CUE sheet has no end for the last track. A last end that the user set by hand thus gives `Last track's end not saved`.
-  - A list that Save did not write can count when the side opens again. If it holds other cuts, a problem says so, such as `Older marker list has other cuts`.
+  - A list that Save did not write can count when the recording opens again. If it holds other cuts, a problem says so, such as `Older marker list has other cuts`.
   - Cut lists with a track under 0.2 s do not load. A problem says so: `Saved cuts won't load again`, `Make every track at least 0.2 s long.`
   - Only one of these problems shows. The order is: last end, title, lists that will not load, older list.
-- **Confirmation:** only before replacing files and before closing or leaving a side with unsaved changes. Never ask about a change that Undo can take back. If the user closes the window during an export, first ask `Cancel the export?` (`Cancel export`, `Keep exporting`). If an export fails, the window stays open, so that the user sees the problem.
+- **Confirmation:** only before replacing files and before closing or leaving a recording with unsaved changes. Never ask about a change that Undo can take back. If the user closes the window during an export, first ask `Cancel the export?` (`Cancel export`, `Keep exporting`). If an export fails, the window stays open, so that the user sees the problem.
 - **Status:** a dot on a strip icon is `BAD` when something is missing and `FOCUS` when the tool changed something. The accessible name says it in words: `Split, cuts missing`. No badges.
 - **A problem** the app can help with has the buttons for it beside the text, such as `Get ffmpeg` and `Choose ffmpeg…`.
 - **Progress** shows at the place where the action started. It has Cancel if the action takes more than two seconds. The user can continue to use the rest of the app.

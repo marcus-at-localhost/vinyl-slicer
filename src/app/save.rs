@@ -21,7 +21,7 @@ use crate::export;
 use crate::faults::{self, Fault};
 use crate::saved;
 
-const WRITE_FIX: &str = "Check that the folder of the side can be written to, then save again.";
+const WRITE_FIX: &str = "Check that the folder of the recording can be written to, then save again.";
 
 /// What the files of the side hold.
 #[derive(Clone, Default, PartialEq)]
@@ -89,7 +89,7 @@ struct SaveFile {
 /// The system's file picker for a side.
 pub(super) fn pick_file() -> Option<PathBuf> {
     rfd::FileDialog::new()
-        .set_title("Open vinyl side")
+        .set_title("Open vinyl recording")
         .add_filter("Audio", &["wav", "flac", "aif", "aiff", "mp3", "ogg", "opus", "m4a", "caf", "mka", "wma"])
         .pick_file()
 }

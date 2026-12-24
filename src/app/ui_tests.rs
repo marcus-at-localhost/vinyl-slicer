@@ -527,9 +527,9 @@ fn the_meter_falls_smoothly_and_then_rests() {
 fn the_empty_start_offers_a_side() {
     let mut w = window(SlicerApp::fresh(None), [960.0, 600.0]);
     w.run_steps(3);
-    assert!(w.query_by_label("Drop a vinyl side here").is_some());
-    button(&w, "Open side…");
-    button(&w, "Try demo side");
+    assert!(w.query_by_label("Drop a vinyl recording here").is_some());
+    button(&w, "Open recording…");
+    button(&w, "Try demo recording");
     for name in ["Play", "Export…", "Save cut list", "Split", "Repair", "Titles", "File info", "Zoom in", "Wave"] {
         assert!(disabled(&w, name), "{name}");
     }
@@ -543,11 +543,11 @@ fn opening_a_side_can_be_canceled() {
     let mut w = window(app, [1440.0, 900.0]);
     // A spinner repaints for as long as it shows.
     w.run_steps(3);
-    assert!(w.query_by_label("Opening side").is_some());
+    assert!(w.query_by_label("Opening recording").is_some());
     button(&w, "Cancel").click();
     w.run_steps(3);
     assert!(w.state().loading.is_none());
-    assert!(w.query_by_label("Drop a vinyl side here").is_some());
+    assert!(w.query_by_label("Drop a vinyl recording here").is_some());
 }
 
 /// The old rows in the panels must not push the panel wider than it is.
@@ -596,7 +596,7 @@ fn nothing_in_the_bars_overlaps_or_is_cut_off() {
         } else {
             top.extend([NAME, "Export…"]);
         }
-        let mut foot = vec!["Output level", "Clip", "No changes", "Wave", "Wave to Spectrum", "Spectrum", "Zoom out", "Zoom in", "Fit side"];
+        let mut foot = vec!["Output level", "Clip", "No changes", "Wave", "Wave to Spectrum", "Spectrum", "Zoom out", "Zoom in", "Show all"];
         if size[0] >= 1200.0 {
             foot.push("44.1 kHz, 16-bit, stereo");
         }
@@ -2995,7 +2995,7 @@ fn the_side_is_chosen_with_segments_or_a_list() {
     app.set_release(super::titles::demo_release(&[5, 4, 3, 2, 1]));
     let mut w = drawn(app, [1440.0, 900.0]);
     assert!(w.query_by_label("All").is_none());
-    w.get_by_label("Side in file: All, 15 tracks").click();
+    w.get_by_label("Sides in file: All, 15 tracks").click();
     w.run_steps(3);
     w.get_by_label("C, 3 tracks").click();
     w.run_steps(3);
@@ -3023,7 +3023,7 @@ fn names_are_read_from_the_file_beside() {
     assert!(disabled(&w, "Read from file"));
     button(&w, "Read from file").hover();
     w.run_steps(30);
-    assert!(w.query_by_label("No Side A-tracks.txt beside the side").is_some());
+    assert!(w.query_by_label("No Side A-tracks.txt beside the recording").is_some());
     std::fs::write(dir.join("Side A-tracks.txt"), "First\nSecond\n").unwrap();
     w.hover_at(egui::pos2(10.0, 300.0));
     w.run_steps(30);
@@ -3190,6 +3190,41 @@ fn the_next_side_of_the_same_name_takes_its_titles() {
 }
 
 #[test]
+fn a_release_follows_to_the_file_with_the_next_two_sides() {
+    let dir = settings_folder("next-pair");
+    let mut app = demo_app();
+    app.tool = Some(Tool::Titles);
+    open_side(&mut app, &dir.join("Album Side A+B.wav"));
+    app.set_release(super::titles::demo_release(&[2, 3, 2, 3]));
+    assert_eq!((chosen(&app).as_deref(), app.discogs_side_count()), (Some("A+B"), Some(5)));
+    open_side(&mut app, &dir.join("Album Side C+D.wav"));
+    assert_eq!((chosen(&app).as_deref(), app.discogs_side_count()), (Some("C+D"), Some(5)));
+    assert_eq!(toast_text(&app), "Titles from sides C+D");
+    assert_eq!(app.titles, app.release_titles());
+    let tags = app.slice_tags("now");
+    assert_eq!(crate::discogs::tag(tags[0].as_ref().unwrap(), "TRACKNUMBER").unwrap(), &["06"]);
+}
+
+#[test]
+fn the_two_sides_of_a_record_can_be_picked() {
+    let mut app = titles_app("");
+    app.set_release(super::titles::demo_release(&[2, 3, 2, 3]));
+    let mut w = drawn(app, [1440.0, 900.0]);
+    w.get_by_label("Sides in file: All, 10 tracks").click();
+    w.run_steps(3);
+    assert!(w.query_by_label("A+B, 5 tracks").is_some());
+    w.get_by_label("C+D, 5 tracks").click();
+    w.run_steps(3);
+    assert_eq!(chosen(w.state()).as_deref(), Some("C+D"));
+    assert_eq!(w.state().titles, w.state().release_titles());
+    // Both sides of a single record are all of it.
+    let mut app = titles_app("");
+    app.set_release(super::titles::demo_release(&[5, 5]));
+    let w = drawn(app, [1440.0, 900.0]);
+    assert!(w.query_by_label("All").is_some() && w.query_by_label("A+B").is_none());
+}
+
+#[test]
 fn a_release_is_not_used_for_an_unrelated_side() {
     let dir = settings_folder("unrelated");
     for name in ["Other Side B.wav", "Album Side C.wav", "Elsewhere/Album Side B.wav", "Album.wav"] {
@@ -3222,7 +3257,7 @@ fn a_side_is_picked_for_a_file_that_names_none() {
     open_side(&mut app, &dir.join("Album.wav"));
     let mut w = drawn(app, [1440.0, 900.0]);
     button(&w, "Titles, release not used");
-    assert!(w.query_by_label(NOT_USED).is_some() && w.query_by_label("Choose the side in this file.").is_some());
+    assert!(w.query_by_label(NOT_USED).is_some() && w.query_by_label("Choose the sides in this file.").is_some());
     assert!(w.query_by_label_contains("Release lists").is_none());
     button(&w, "B").click();
     w.run_steps(3);
@@ -3335,16 +3370,16 @@ fn own_tags_say_why_they_cannot_be_typed() {
     assert!(field(&w, "Rating").accesskit_node().is_disabled());
     field(&w, "Rating").hover();
     w.run_steps(30);
-    assert!(w.query_by_label("Choose the side in this file first").is_some());
+    assert!(w.query_by_label("Choose the sides in this file first").is_some());
 }
 
 #[test]
 fn more_than_four_choices_are_a_list() {
-    for (sides, list) in [(&[3, 3, 3][..], false), (&[3, 3, 3, 3][..], true)] {
+    for (sides, list) in [(&[3, 3][..], false), (&[3, 3, 3][..], true)] {
         let mut app = titles_app("");
         app.set_release(super::titles::demo_release(sides));
         let w = drawn(app, [1440.0, 900.0]);
-        assert_eq!(w.query_by_label_contains("Side in file: ").is_some(), list, "{sides:?}");
+        assert_eq!(w.query_by_label_contains("Sides in file: ").is_some(), list, "{sides:?}");
         assert_eq!(w.query_by_label("All").is_some(), !list, "{sides:?}");
     }
 }
@@ -3559,7 +3594,7 @@ fn opening_another_side_asks_first() {
         w.state_mut().leave(&ctx, Leave::Open(other.clone()));
         w.run_steps(3);
         assert_eq!(w.state().dialog, Some(Dialog::Unsaved(Leave::Open(other.clone()))));
-        assert!(w.query_by_label("Save changes to this side?").is_some());
+        assert!(w.query_by_label("Save changes to this recording?").is_some());
         assert_eq!(loading(w.state()), None, "nothing is loaded before the answer");
         answer(&mut w, choice);
         assert_eq!(w.state().dialog, None, "{choice}");
@@ -3642,7 +3677,7 @@ fn a_failed_save_keeps_the_side_open() {
     for name in ["Side A.cue", "Side A.txt", "Side A-tracks.txt", "Side A-faults.txt"] {
         assert!(p.cause.contains(name), "{}", p.cause);
     }
-    assert_eq!(p.fix, "Check that the folder of the side can be written to, then save again.");
+    assert_eq!(p.fix, "Check that the folder of the recording can be written to, then save again.");
     assert!(!p.what.contains(&missing.display().to_string()));
     assert!(app.toast.as_ref().is_none_or(|t| !t.text.starts_with("Saved")), "a failed save is never a toast");
     assert!(canceled(&request_close(&mut w)), "still asked");
@@ -3801,7 +3836,7 @@ fn the_demo_side_never_asks() {
     }
     button(&w, "Save cut list").hover();
     w.run_steps(30);
-    assert!(w.query_by_label("The demo side can't be saved").is_some());
+    assert!(w.query_by_label("The demo recording can't be saved").is_some());
     assert!(!canceled(&request_close(&mut w)));
     let ctx = w.ctx.clone();
     w.state_mut().leave(&ctx, Leave::Demo);
@@ -4141,7 +4176,7 @@ fn a_load_that_finishes_waits_for_the_answer() {
             assert!(read(&dir, "Side A.cue").contains("TRACK 01 AUDIO"));
             assert!(!canceled(&request_close(&mut w)));
         } else {
-            assert!(w.state().dialog.is_none() && w.state().loading.is_none(), "the side is kept");
+            assert!(w.state().dialog.is_none() && w.state().loading.is_none(), "the recording is kept");
             assert_eq!(w.state().unsaved(), ["tracks", "faults"]);
         }
         std::fs::remove_dir_all(&dir).unwrap();
@@ -5061,7 +5096,7 @@ fn a_track_never_replaces_the_side() {
     app.dialog = Some(Dialog::Export);
     let mut w = drawn(app, [1440.0, 900.0]);
     answer(&mut w, "Export");
-    assert_eq!(w.state().problem.as_ref().unwrap().what, "A track would replace the side");
+    assert_eq!(w.state().problem.as_ref().unwrap().what, "A track would replace the recording");
     assert!(w.state().export_job.is_none() && w.state().dialog.is_none());
     assert_eq!(read(&dir, "01 - Track 01.flac"), "the side");
     std::fs::remove_dir_all(&dir).unwrap();
@@ -5464,7 +5499,7 @@ fn a_drop_down_takes_no_shortcut() {
     app.add_fault(20.0, 21.0);
     app.tool = Some(Tool::Titles);
     let mut w = drawn(app, [1440.0, 900.0]);
-    let name = w.get_by_label_contains("Side in file: ").accesskit_node().label().unwrap();
+    let name = w.get_by_label_contains("Sides in file: ").accesskit_node().label().unwrap();
     focus(&mut w, &name);
     let (faults, cuts, pos) = (w.state().faults.len(), w.state().cuts.len(), w.state().player.position());
     for key in [egui::Key::Delete, egui::Key::M, egui::Key::Home] {
@@ -6302,7 +6337,7 @@ fn an_extra_modifier_is_no_plain_shortcut() {
 fn fit_side_ends_at_the_right_padding_of_the_footer() {
     for width in [960.0, 1440.0] {
         let w = drawn(demo_app(), [width, 900.0]);
-        let end = button(&w, "Fit side").rect().right();
+        let end = button(&w, "Show all").rect().right();
         assert_eq!(width - end, crate::ui::theme::space::L, "{width}");
     }
 }
@@ -6611,7 +6646,7 @@ fn everything_stays_inside_at_960_by_600() {
             let what = format!("{tool:?} at {size:?}");
             controls_are_inside(&w, size, &what);
             texts_are_whole(&w, &what);
-            let fixed = ["Open…", "Play", "Undo", "Redo", "Settings", "Save cut list", "Save options", "Export…", "Wave", "Spectrum", "Zoom in", "Fit side", "Output level", "Clip", "Play track", "Join with previous"];
+            let fixed = ["Open…", "Play", "Undo", "Redo", "Settings", "Save cut list", "Save options", "Export…", "Wave", "Spectrum", "Zoom in", "Show all", "Output level", "Clip", "Play track", "Join with previous"];
             let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
             let rects: Vec<_> = fixed.iter().copied().chain(action).map(|n| (n, w.get_by_role_and_label(if n == "Output level" { egui::accesskit::Role::ProgressIndicator } else { egui::accesskit::Role::Button }, n).rect())).collect();
             for (i, (name, r)) in rects.iter().enumerate() {
@@ -6702,7 +6737,7 @@ fn file_info_names_the_side() {
     as_file(&mut app, "Björn Öhlschläger - Überall - Side A");
     app.tool = Some(Tool::Info);
     let w = drawn(app, [1440.0, 900.0]);
-    assert!(w.query_by_label("Side").is_some());
+    assert!(w.query_by_label("File").is_some());
     assert!(texts(&w).iter().any(|(g, at, _)| g.text() == "Björn Öhlschläger - Überall - Side A.flac" && at.center().y > 80.0));
 }
 
@@ -7085,11 +7120,11 @@ fn the_empty_start_stays_inside_at_640_by_400() {
     let w = drawn(SlicerApp::fresh(None), size);
     texts_are_whole(&w, "no file");
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
-    for name in ["Open…", "Open side…", "Try demo side", "Play", "Settings", "Save cut list", "Export…", "Wave", "Zoom in"] {
+    for name in ["Open…", "Open recording…", "Try demo recording", "Play", "Settings", "Save cut list", "Export…", "Wave", "Zoom in"] {
         let r = w.get_by_role_and_label(egui::accesskit::Role::Button, name).rect();
         assert!(window.contains_rect(r), "{name}: {r:?}");
     }
-    assert!(w.query_by_label("Drop a vinyl side here").is_some());
+    assert!(w.query_by_label("Drop a vinyl recording here").is_some());
 }
 
 #[test]
@@ -7553,7 +7588,7 @@ fn a_loaded_fault_list_fits_the_side() {
         }
         assert_eq!(app.faults.iter().map(|f| f.remove).collect::<Vec<_>>(), [true, true, true, false, true, true]);
         let p = app.problem.as_ref().expect("says that some are missing");
-        assert_eq!((p.what.as_str(), p.fix.as_str()), ("2 faults not loaded", "They are outside the side or inside another fault."));
+        assert_eq!((p.what.as_str(), p.fix.as_str()), ("2 faults not loaded", "They are outside the recording or inside another fault."));
     };
     // By hand, and beside the side when it opens.
     let mut app = saving_app(&dir);
@@ -8946,7 +8981,7 @@ fn a_problem_goes_before_the_bar() {
 fn a_bar_for_unusable_lists_has_no_swap_button() {
     let markers = SidecarChoice { cue: false, llc: false, markers: true };
     for (name, files, text) in [
-        ("bar-misfit", lists(&[(1.0, 9000.0)], &[], markers), "Saved cuts don't fit this side"),
+        ("bar-misfit", lists(&[(1.0, 9000.0)], &[], markers), "Saved cuts don't fit this recording"),
         ("bar-unreadable", vec![("Side.cue".into(), "bought in Leipzig".into())], "Can't read saved cuts"),
     ] {
         let (app, dir) = opened_with(name, &files);
