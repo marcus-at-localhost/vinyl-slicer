@@ -43,14 +43,14 @@ impl SlicerApp {
         // number: the source may list fewer tracks than there are.
         let from = |source: &[String], rest: &[String]| {
             !source.is_empty()
-                && self.titles.iter().enumerate().all(|(i, t)| match source.get(i).filter(|name| !self.names_nothing(i, name)).or(rest.get(i)) {
+                && self.titles.iter().enumerate().all(|(i, t)| match source.get(i).or(rest.get(i)) {
                     Some(name) => t == name,
                     None => *t == number(i),
                 })
         };
         if from(&release, &[]) {
             ("Discogs", String::new())
-        } else if from(&self.names_read, &release) {
+        } else if !self.names_all_from_cue && from(&self.names_read, &release) {
             let path = self.audio.as_ref().and_then(|a| a.path.as_deref()).map(export::sidecars).map(|s| s.names);
             let name = path.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
             ("Names file", name.unwrap_or_default())

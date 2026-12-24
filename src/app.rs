@@ -480,6 +480,8 @@ pub struct SlicerApp {
     names_read: Vec<String>,
     /// The titles of the CUE sheet for the saved cuts of this side. Can be empty.
     cue_titles: Vec<String>,
+    /// No line of the titles file gave a name: `names_read` has its names from the CUE sheet.
+    names_all_from_cue: bool,
     /// Whether that file is there: looked up when the side opens and when the window
     /// comes back, not while drawing.
     names_file_there: bool,
@@ -686,6 +688,7 @@ impl SlicerApp {
             release_jobs: Vec::new(),
             names_read: Vec::new(),
             cue_titles: Vec::new(),
+            names_all_from_cue: false,
             names_file_there: false,
             tool_clicked: None,
             token,
@@ -1048,6 +1051,7 @@ impl SlicerApp {
         self.discogs_job = None;
         self.names_read.clear();
         self.cue_titles.clear();
+        self.names_all_from_cue = false;
         self.fault_job = None;
         self.scroll_fault_to = None;
         // How many tracks there are is true of one side only.
@@ -1109,8 +1113,7 @@ impl SlicerApp {
             if let Ok(text) = std::fs::read_to_string(&p) {
                 let names = export::parse_track_names(&text);
                 if !names.is_empty() {
-                    names_read = self.put_names(&names);
-                    self.names_read = names;
+                    names_read = self.take_names(&names);
                     self.remember_names_file(&p, &text);
                 }
             }
@@ -1169,34 +1172,38 @@ impl SlicerApp {
         d.side = Some(side.clone());
         self.apply_discogs_titles();
         // The names file beside the side still wins.
-        for i in 0..self.names_read.len().min(self.titles.len()) {
-            // A placeholder of the file leaves the title of the release.
-            if !self.names_nothing(i, &self.names_read[i]) {
-                self.titles[i].clone_from(&self.names_read[i]);
-            }
-        }
+        let n = self.names_read.len().min(self.titles.len());
+        self.titles[..n].clone_from_slice(&self.names_read[..n]);
         let step = format!("Titles from side {side}");
         self.record(step.clone());
         self.toast(step);
     }
 
-    /// Puts the lines of the titles file over the titles. Returns how many tracks have
-    /// the title of their line.
-    fn put_names(&mut self, names: &[String]) -> usize {
-        let mut count = 0;
-        for (i, name) in names.iter().enumerate().take(self.titles.len()) {
-            if !self.names_nothing(i, name) {
-                self.titles[i].clone_from(name);
-            }
-            count += usize::from(self.titles[i] == *name);
-        }
-        count
-    }
-
-    /// Whether the line `name` of the titles file leaves track `i` without a name. It is
-    /// only the placeholder of the track, and the side has titles of a CUE sheet.
-    pub(super) fn names_nothing(&self, i: usize, name: &str) -> bool {
-        !self.cue_titles.is_empty() && name == save::placeholder(i)
+    /// Puts the lines of the titles file over the titles and keeps them as `names_read`.
+    /// Returns how many lines name their track.
+    ///
+    /// The titles of the CUE sheet go into the list first:
+    /// - A line that is only the placeholder of its own track takes the CUE title.
+    /// - Below the last line of a short file, the CUE titles go on.
+    fn take_names(&mut self, lines: &[String]) -> usize {
+        let cue = &self.cue_titles;
+        let count = lines.len().max(cue.iter().rposition(|t| !t.is_empty()).map_or(0, |last| last + 1));
+        let names: Vec<String> = (0..count)
+            .map(|i| {
+                let title = cue.get(i).filter(|t| !t.is_empty());
+                match lines.get(i) {
+                    Some(line) if *line != save::placeholder(i) => line.clone(),
+                    line => title.or(line).cloned().unwrap_or_else(|| save::placeholder(i)),
+                }
+            })
+            .collect();
+        let placeholders = lines.iter().enumerate().all(|(i, line)| *line == save::placeholder(i));
+        self.names_all_from_cue = placeholders && names != lines;
+        let n = names.len().min(self.titles.len());
+        self.titles[..n].clone_from_slice(&names[..n]);
+        let named = lines.iter().zip(&self.titles).filter(|(line, title)| line == title).count();
+        self.names_read = names;
+        named
     }
 
     fn look_for_names_file(&mut self) {
@@ -1489,13 +1496,12 @@ impl SlicerApp {
         const SAME_PLACE_S: f64 = 1.0;
         let release = self.release_titles();
         let file = &self.names_read;
-        let named = |i: usize| file.get(i).filter(|f| !self.names_nothing(i, f));
-        let in_use = old.iter().enumerate().any(|(i, t)| named(i) == Some(t));
-        let replaced = old.iter().zip(&release).enumerate().any(|(i, (t, r))| t == r && named(i).is_some_and(|f| r != f));
+        let in_use = old.iter().zip(file).any(|(t, f)| t == f);
+        let replaced = old.iter().zip(&release).zip(file).any(|((t, r), f)| t == r && r != f);
         let file_wins = in_use && !replaced;
         let new_starts = self.track_starts();
         let mut titles: Vec<String> = (0..new_starts.len())
-            .map(|i| named(i).filter(|_| file_wins).or(release.get(i)).cloned().unwrap_or_else(|| save::placeholder(i)))
+            .map(|i| file.get(i).filter(|_| file_wins).or(release.get(i)).cloned().unwrap_or_else(|| save::placeholder(i)))
             .collect();
         let typed = old.iter().enumerate().filter(|&(i, t)| *t != save::placeholder(i) && release.get(i) != Some(t) && file.get(i) != Some(t));
         let mut taken = vec![false; titles.len()];
@@ -1884,8 +1890,7 @@ impl SlicerApp {
             Ok((names, text)) => {
                 self.remember_names_file(&p, &text);
                 let n = names.len().min(self.titles.len());
-                self.put_names(&names);
-                self.names_read = names;
+                self.take_names(&names);
                 self.solved(About::Names);
                 self.toast(format!("{n} track names read"));
                 self.record("Track names from file");

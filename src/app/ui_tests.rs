@@ -8267,7 +8267,7 @@ fn placeholders_do_not_come_back_over_the_cue_titles() {
 }
 
 #[test]
-fn a_release_carried_on_is_not_hidden_by_placeholders() {
+fn beside_a_titles_file_the_cue_titles_outrank_a_carried_release() {
     let dir = settings_folder("saved-cuts-release-placeholders");
     for (file, text) in lists_and_names(&PLACEHOLDERS) {
         std::fs::write(dir.join(file.replace("Side", "Album Side B")), text).unwrap();
@@ -8275,106 +8275,140 @@ fn a_release_carried_on_is_not_hidden_by_placeholders() {
     let mut app = side_a_of_a_release(&dir);
     open_side(&mut app, &dir.join("Album Side B.wav"));
     assert_eq!(chosen(&app).as_deref(), Some("B"));
-    assert_eq!(app.titles, app.release_titles()[..4]);
+    assert_eq!(app.titles, ["A", "B", "C", "D"]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A real name for track 1 and placeholders for the others.
-const MIXED: [&str; 4] = ["Real", "Track 02", "Track 03", "Track 04"];
+/// Titles files for four saved tracks: a real name on the first, a middle and the last
+/// track, and a short file.
+const REAL_NAMES: [&[&str]; 4] = [
+    &["Real", "Track 02", "Track 03", "Track 04"],
+    &["Track 01", "Track 02", "Real", "Track 04"],
+    &["Track 01", "Track 02", "Track 03", "Real"],
+    &["Real"],
+];
 
-/// `Real` is on track 1. Each title of `kept` is there. With `release`, its titles name
-/// all other tracks.
-#[track_caller]
-fn assert_real_and_no_placeholders(app: &SlicerApp, kept: &[String], release: bool) {
-    assert_eq!(app.titles[0], "Real", "{:?}", app.titles);
-    for title in kept {
-        assert!(app.titles.contains(title), "{title}: {:?}", app.titles);
-    }
-    if release {
-        assert_eq!(app.titles[1..], app.release_titles()[1..app.titles.len()], "{:?}", app.titles);
-    }
-}
-
-/// Goes through every way to change the cuts, from the side as opened with `MIXED`.
-fn swap_and_split(mut app: SlicerApp, release: bool) {
-    let opened = app.titles.clone();
-    assert_real_and_no_placeholders(&app, &opened, release);
-    app.find_cuts_again();
-    assert_real_and_no_placeholders(&app, &opened, release);
-    let again = app.titles.clone();
-    let Some(CutBar::Swap(c)) = &app.cut_bar else { panic!("no swap bar") };
-    app.use_saved_cuts(c.clone());
-    assert_eq!(app.titles, opened);
-    app.find_cuts_again();
-    assert_real_and_no_placeholders(&app, &opened, release);
-    // "Split into 3", as the slider does it.
-    app.settings.track_count = 3;
-    app.sync_detection();
-    assert_eq!(app.titles.len(), 3);
-    assert_real_and_no_placeholders(&app, &[], release);
-    let three = app.titles.clone();
-    app.undo();
-    assert_eq!(app.titles, again);
-    app.undo();
-    assert_eq!(app.titles, opened);
-    app.redo();
-    app.redo();
-    assert_eq!(app.titles, three);
-    // And back to the count of pauses.
-    app.settings.track_count = 0;
-    app.sync_detection();
-    assert_eq!(app.titles.len(), again.len());
-    assert_real_and_no_placeholders(&app, &[], release);
-}
-
-#[test]
-fn a_real_name_stays_when_the_cuts_are_found_again() {
-    let (app, dir) = opened_with("mixed", &lists_and_names(&MIXED));
-    assert_eq!(app.titles, ["Real", "B", "C", "D"]);
-    swap_and_split(app, false);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn a_real_name_stays_with_a_release_carried_on() {
-    // With and without titles for tracks 2 to 4 in the CUE sheet.
-    for (name, cue) in [("full", &["A", "B", "C", "D"][..]), ("one", &["A"])] {
-        let dir = settings_folder(&format!("saved-cuts-mixed-release-{name}"));
-        let mut files = lists(&saved_regions(), cue, CUE_AND_MARKERS);
-        files.push(("Side-tracks.txt".into(), MIXED.iter().map(|n| format!("{n}\r\n")).collect()));
-        for (file, text) in files {
-            std::fs::write(dir.join(file.replace("Side", "Album Side B")), text).unwrap();
-        }
-        let mut app = side_a_of_a_release(&dir);
-        open_side(&mut app, &dir.join("Album Side B.wav"));
-        assert_eq!(chosen(&app).as_deref(), Some("B"));
-        assert_eq!(app.titles[0], "Real");
-        assert_eq!(app.titles[1..], app.release_titles()[1..4]);
-        swap_and_split(app, true);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-}
-
-#[test]
-fn reading_the_titles_file_puts_no_placeholder_over_a_title() {
-    let (mut app, dir) = opened_with("mixed-read", &lists_and_names(&MIXED));
-    app.find_cuts_again();
-    let before = app.titles.clone();
-    app.load_names_from_side();
-    assert_eq!(app.titles[0], "Real");
-    assert_eq!(app.titles[1..4], before[1..4]);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn placeholder_lines_do_not_change_where_the_titles_are_from() {
-    let dir = settings_folder("saved-cuts-mixed-from");
-    for (file, text) in lists_and_names(&MIXED) {
+/// The side "Album Side B" with saved cuts and a titles file with `lines`. With `sheet`,
+/// the CUE sheet has the titles A to D, else only the marker list is there. With
+/// `release`, it opens after side A of the same release.
+fn side_b(name: &str, lines: &[&str], sheet: bool, release: bool) -> (SlicerApp, PathBuf) {
+    let dir = settings_folder(&format!("saved-cuts-b-{name}"));
+    let choice = SidecarChoice { cue: sheet, llc: false, markers: true };
+    let mut files = lists(&saved_regions(), &["A", "B", "C", "D"], choice);
+    files.push(("Side-tracks.txt".into(), lines.iter().map(|n| format!("{n}\r\n")).collect()));
+    for (file, text) in files {
         std::fs::write(dir.join(file.replace("Side", "Album Side B")), text).unwrap();
     }
-    let mut app = side_a_of_a_release(&dir);
+    let mut app = if release { side_a_of_a_release(&dir) } else { demo_app() };
     open_side(&mut app, &dir.join("Album Side B.wav"));
-    assert_eq!(app.titles_from(), ("Names file", "Album Side B-tracks.txt".to_string()));
+    (app, dir)
+}
+
+/// Each track has its title of `list`. Below the list, the release names the tracks,
+/// else they have placeholders.
+#[track_caller]
+fn assert_titles_of(app: &SlicerApp, list: &[&str], count: usize) {
+    let release = app.release_titles();
+    let want: Vec<String> = (0..count)
+        .map(|i| list.get(i).map(|t| t.to_string()).or_else(|| release.get(i).cloned()).unwrap_or_else(|| super::save::placeholder(i)))
+        .collect();
+    assert_eq!(app.titles, want);
+}
+
+/// To other counts of tracks and back, from the side as opened with the titles `list`.
+#[track_caller]
+fn swap_and_split(mut app: SlicerApp, list: &[&str]) {
+    let file = app.side_path().map(|p| crate::export::sidecars(&p).names).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(app.unsaved().is_empty(), "{:?}", app.unsaved());
+    assert_titles_of(&app, list, 4);
+    let Some(CutBar::Swap(c)) = &app.cut_bar else { panic!("no swap bar") };
+    let c = c.clone();
+    let read = |app: &mut SlicerApp, count| {
+        app.load_names_from_side();
+        assert_titles_of(app, list, count);
+    };
+    read(&mut app, 4);
+    // Three tracks from the start.
+    app.settings.track_count = 3;
+    app.find_cuts_again();
+    assert_titles_of(&app, list, 3);
+    read(&mut app, 3);
+    app.use_saved_cuts(c.clone());
+    assert_titles_of(&app, list, 4);
+    read(&mut app, 4);
+    // All pauses, then "Split into 3", as the slider does it.
+    app.find_cuts_again();
+    let all = app.titles.len();
+    assert!(all > 4);
+    assert_titles_of(&app, list, all);
+    read(&mut app, all);
+    app.settings.track_count = 3;
+    app.sync_detection();
+    assert_titles_of(&app, list, 3);
+    read(&mut app, 3);
+    app.undo();
+    assert_titles_of(&app, list, app.titles.len());
+    app.redo();
+    assert_titles_of(&app, list, app.titles.len());
+    app.use_saved_cuts(c);
+    assert_titles_of(&app, list, 4);
+    app.undo();
+    assert_titles_of(&app, list, app.titles.len());
+    app.redo();
+    assert_titles_of(&app, list, 4);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+}
+
+#[test]
+fn a_real_name_beside_a_cue_sheet_survives_every_count_of_tracks() {
+    let merged: [[&str; 4]; 4] = [["Real", "B", "C", "D"], ["A", "B", "Real", "D"], ["A", "B", "C", "Real"], ["Real", "B", "C", "D"]];
+    for (i, (lines, want)) in REAL_NAMES.iter().zip(&merged).enumerate() {
+        for release in [false, true] {
+            let (app, dir) = side_b(&format!("sheet-{i}-{release}"), lines, true, release);
+            swap_and_split(app, want);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn without_a_cue_sheet_the_titles_file_counts_as_it_is() {
+    for (i, lines) in REAL_NAMES.iter().enumerate() {
+        for release in [false, true] {
+            let (app, dir) = side_b(&format!("no-sheet-{i}-{release}"), lines, false, release);
+            swap_and_split(app, lines);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn titles_from_names_the_file_only_when_it_gave_a_name() {
+    let file = ("Names file", "Album Side B-tracks.txt".to_string());
+    for release in [false, true] {
+        let (app, dir) = side_b(&format!("from-real-{release}"), REAL_NAMES[2], true, release);
+        assert_eq!(app.titles_from(), file);
+        std::fs::remove_dir_all(&dir).unwrap();
+        // All titles are those of the CUE sheet.
+        let (mut app, dir) = side_b(&format!("from-sheet-{release}"), &PLACEHOLDERS[..4], true, release);
+        assert_eq!(app.titles_from(), ("Typed by hand", String::new()));
+        app.load_names_from_side();
+        assert_eq!(app.titles_from(), ("Typed by hand", String::new()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    let (app, dir) = side_b("from-no-sheet", &PLACEHOLDERS[..4], false, false);
+    assert_eq!(app.titles_from(), file);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn save_asks_before_it_drops_a_line_of_the_titles_file() {
+    let (mut app, dir) = opened_with("long-file", &lists_and_names(&["Track 01", "Track 02", "Track 03", "Track 04", "Bonus"]));
+    assert!(app.unsaved().is_empty(), "{:?}", app.unsaved());
+    app.save(&egui::Context::default(), None);
+    assert!(app.dialog.is_some());
+    assert!(read(&dir, "Side-tracks.txt").contains("Bonus"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
