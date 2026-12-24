@@ -6115,3 +6115,197 @@ fn the_buttons_of_a_dialog_share_one_line() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// ------------------------------------------------------------------ what counts as typing
+
+#[test]
+fn enter_on_save_keeps_the_focus_there() {
+    let dir = settings_folder("focus-save");
+    let mut app = saving_app(&dir);
+    cut_and_mark(&mut app);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    focus(&mut w, "Save");
+    press(&mut w, egui::Key::Enter);
+    w.run_steps(3);
+    assert!(dir.join("Side A.cue").exists());
+    assert!(has_focus(&w, "Save"), "{:?}", focused(&w));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_canceled_picker_keeps_the_focus_on_open() {
+    let mut app = demo_app();
+    app.pick_side = || None;
+    let mut w = drawn(app, [1440.0, 900.0]);
+    focus(&mut w, "Open…");
+    press(&mut w, egui::Key::Enter);
+    w.run_steps(3);
+    assert!(has_focus(&w, "Open…"), "{:?}", focused(&w));
+}
+
+#[test]
+fn closing_with_a_button_focused_and_nothing_unsaved_closes_at_once() {
+    let dir = settings_folder("focus-close");
+    let mut w = drawn(saving_app(&dir), [1440.0, 900.0]);
+    focus(&mut w, "Export…");
+    assert!(!canceled(&request_close(&mut w)));
+    assert_eq!(w.state().dialog, None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn what_is_half_typed_is_applied_before_save_and_before_the_close_question() {
+    let dir = settings_folder("focus-typed");
+    let type_into = |w: &mut Side, name: &str, text: &str| {
+        typed_field(w, name).click();
+        w.run_steps(3);
+        typed_field(w, name).type_text(text);
+        w.run_steps(3);
+    };
+    let mut w = drawn(saving_app(&dir), [1440.0, 900.0]);
+    type_into(&mut w, "Title of track 2", "x");
+    assert!(canceled(&request_close(&mut w)), "a title");
+    assert_eq!(w.state().titles[1], "Track 02x");
+    assert_eq!(w.state().dialog, Some(Dialog::Unsaved(Leave::Close)));
+
+    let mut w = drawn(saving_app(&dir), [1440.0, 900.0]);
+    let end = w.state().slices()[1].1;
+    typed_field(&w, "End of track 2").click();
+    w.run_steps(3);
+    w.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    typed_field(&w, "End of track 2").type_text(&format!("{}", end - 1.0));
+    w.run_steps(3);
+    let ctx = w.ctx.clone();
+    w.state_mut().save(&ctx, None);
+    w.run_steps(3);
+    assert!((w.state().slices()[1].1 - (end - 1.0)).abs() < 0.01, "a time");
+    assert!(w.state().unsaved().is_empty(), "and it is saved");
+
+    // A slider's value field counts too.
+    button(&w, "Sensitivity, type a value").click();
+    w.run_steps(3);
+    w.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    w.event(egui::Event::Text("60".into()));
+    w.run_steps(3);
+    let ctx = w.ctx.clone();
+    w.state_mut().save(&ctx, None);
+    w.run_steps(3);
+    assert!((w.state().settings.sensitivity - 0.6).abs() < 0.001, "{}", w.state().settings.sensitivity);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn keys_do_not_edit_under_a_drag() {
+    let mut app = demo_app();
+    app.spectro_mix = 0.0;
+    app.add_cut(second_track_middle(&app));
+    app.selected = Some(3);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    let start = w.state().slices()[3].0;
+    let (from, to) = (at(&w, start, true) + egui::vec2(6.0, 0.0), at(&w, start + 2.0, true) + egui::vec2(6.0, 0.0));
+    drag(&mut w, from, to);
+    assert!(matches!(w.state().drag, Some(super::Drag::Handle(_))));
+    let held = (w.state().cuts.len(), w.state().faults.len(), w.state().history.can_redo());
+    for (modifiers, key) in [
+        (egui::Modifiers::COMMAND, egui::Key::Z),
+        (egui::Modifiers::COMMAND, egui::Key::Y),
+        (egui::Modifiers::NONE, egui::Key::Delete),
+        (egui::Modifiers::NONE, egui::Key::M),
+    ] {
+        w.key_press_modifiers(modifiers, key);
+        w.run_steps(3);
+        assert_eq!((w.state().cuts.len(), w.state().faults.len(), w.state().history.can_redo()), held, "{key:?}");
+        assert!(w.state().drag.is_some(), "{key:?}");
+    }
+    release(&mut w, to);
+}
+
+#[test]
+fn escape_leaves_a_button_and_the_waveform_focused() {
+    let mut app = demo_app();
+    app.add_fault(20.0, 21.0);
+    app.tool = Some(Tool::Repair);
+    app.selected_fault = Some(0);
+    let mut w = on_the_waveform(app);
+    press(&mut w, egui::Key::Escape);
+    assert_eq!(w.state().selected_fault, None);
+    assert!(has_focus(&w, "Waveform"), "{:?}", focused(&w));
+    press(&mut w, egui::Key::ArrowRight);
+    playhead_at(&w, 42.3);
+    focus(&mut w, "Zoom in");
+    press(&mut w, egui::Key::Escape);
+    assert!(has_focus(&w, "Zoom in"), "{:?}", focused(&w));
+}
+
+#[test]
+fn tab_after_enter_in_a_field_goes_on_from_there() {
+    for (field, next, back) in [("Title of track 2", "Start of track 2", "Track 2"), ("Start of track 2", "End of track 2", "Title of track 2")] {
+        let mut w = drawn(demo_app(), [1440.0, 900.0]);
+        focus(&mut w, field);
+        press(&mut w, egui::Key::Enter);
+        assert_eq!(focused(&w), Vec::<String>::new());
+        press(&mut w, egui::Key::Tab);
+        assert!(has_focus(&w, next), "{field}: {:?}", focused(&w));
+        focus(&mut w, field);
+        press(&mut w, egui::Key::Enter);
+        w.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+        w.run_steps(3);
+        assert!(has_focus(&w, back), "{field}: {:?}", focused(&w));
+    }
+}
+
+#[test]
+fn assistive_technology_can_step_the_playhead() {
+    let mut w = drawn(demo_app(), [1440.0, 900.0]);
+    w.state_mut().player.seek(41.3);
+    w.get_by_label("Waveform").increment_accesskit();
+    w.run_steps(3);
+    playhead_at(&w, 42.3);
+    w.get_by_label("Waveform").decrement_accesskit();
+    w.run_steps(3);
+    playhead_at(&w, 41.3);
+}
+
+#[test]
+fn an_extra_modifier_is_no_plain_shortcut() {
+    let mut app = demo_app();
+    app.add_cut(second_track_middle(&app));
+    let mut w = on_the_waveform(app);
+    let middle = second_track_middle(w.state());
+    w.state_mut().player.seek(middle + 0.5);
+    w.state_mut().selected = Some(2);
+    let state = |w: &Side| {
+        let app = w.state();
+        (app.cuts.len(), app.selected, app.player.position(), app.player.toggles, app.history.can_redo())
+    };
+    let before = state(&w);
+    use egui::{Key, Modifiers};
+    for (modifiers, key) in [
+        (Modifiers::ALT, Key::ArrowLeft),
+        (Modifiers::COMMAND, Key::ArrowRight),
+        (Modifiers::ALT | Modifiers::SHIFT, Key::ArrowRight),
+        (Modifiers::SHIFT, Key::ArrowDown),
+        (Modifiers::ALT, Key::ArrowUp),
+        (Modifiers::COMMAND, Key::M),
+        (Modifiers::SHIFT, Key::M),
+        (Modifiers::SHIFT, Key::Delete),
+        (Modifiers::ALT, Key::Home),
+        (Modifiers::SHIFT, Key::Space),
+        (Modifiers::COMMAND | Modifiers::ALT, Key::Z),
+        (Modifiers::ALT, Key::Escape),
+    ] {
+        w.key_press_modifiers(modifiers, key);
+        w.run_steps(3);
+        assert_eq!(state(&w), before, "{modifiers:?} {key:?}");
+        assert_eq!(w.state().tool, Some(Tool::Split), "{modifiers:?} {key:?}");
+    }
+}
+
+#[test]
+fn fit_side_ends_at_the_right_padding_of_the_footer() {
+    for width in [960.0, 1440.0] {
+        let w = drawn(demo_app(), [width, 900.0]);
+        let end = button(&w, "Fit side").rect().right();
+        assert_eq!(width - end, crate::ui::theme::space::L, "{width}");
+    }
+}

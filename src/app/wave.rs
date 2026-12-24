@@ -6,9 +6,9 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{Id, 
-    self, Align2, Color32, CornerRadius, CursorIcon, Galley, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
-    Vec2,
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, CursorIcon, Galley, Id, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind,
+    Ui, Vec2,
 };
 
 use super::frame::Tool;
@@ -149,6 +149,9 @@ impl SlicerApp {
             info
         });
         ui.ctx().accesskit_node_builder(resp.id, |node| {
+            // A screen reader steps a slider: here as Left and Right do.
+            node.add_action(egui::accesskit::Action::Increment);
+            node.add_action(egui::accesskit::Action::Decrement);
             node.set_numeric_value(at);
             node.set_min_numeric_value(0.0);
             node.set_max_numeric_value(end);
@@ -157,6 +160,14 @@ impl SlicerApp {
             // The arrows belong to the waveform and do not move the focus.
             let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
             ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, filter));
+        }
+        let steps = ui.input(|i| {
+            use egui::accesskit::Action;
+            i.num_accesskit_action_requests(resp.id, Action::Increment) as f64
+                - i.num_accesskit_action_requests(resp.id, Action::Decrement) as f64
+        });
+        if steps != 0.0 && self.dialog.is_none() {
+            self.seek_by(steps * super::SEEK_S);
         }
     }
 

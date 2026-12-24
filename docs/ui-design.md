@@ -261,6 +261,11 @@ changed titles or starts in between; nothing of a drag is used after it ends.
     between tracks only while no control has the focus.
   - Held down, only the arrows and Ctrl+Z / Ctrl+Y go on; Space, Enter, Home, M,
     Delete and Esc act once.
+  - A shortcut takes exactly its modifiers: with an extra Alt, Ctrl or Shift it is
+    another key. While something is dragged, Ctrl+Z, Ctrl+Y, Delete and M do nothing.
+  - Only text entry counts as a field being typed in (Save and the close question wait
+    for it). A button or the waveform keeps the focus through Esc, and after Enter in a
+    field the next Tab goes on from that field.
   - **Left / Right** seek only while the waveform has the focus: 1 s, with Shift 0.1 s,
     held keys repeating, kept within the side. A seek is a click on the free waveform
     (`seek_to`: track selected, fault selection cleared, playback goes on from there, no

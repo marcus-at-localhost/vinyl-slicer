@@ -177,7 +177,7 @@ impl SlicerApp {
 
     /// Whether `what` has to wait for the focused field to be left.
     fn wait_for_field(&mut self, ctx: &egui::Context, what: Pending) -> bool {
-        let typing = ctx.memory(|m| m.focused().is_some());
+        let typing = ctx.text_edit_focused();
         if typing {
             self.pending = Some(what);
             ctx.request_repaint();
@@ -244,7 +244,7 @@ impl SlicerApp {
         }
         let exporting = self.export_job.as_ref().map(|j| j.lock().unwrap().cancel.load(Ordering::Relaxed));
         // A time still being typed is not in the side yet.
-        let unsaved = self.side_path().is_some() && (!self.unsaved().is_empty() || ctx.memory(|m| m.focused().is_some()));
+        let unsaved = self.side_path().is_some() && (!self.unsaved().is_empty() || ctx.text_edit_focused());
         if exporting.is_none() && !unsaved {
             return;
         }

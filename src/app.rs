@@ -367,6 +367,10 @@ struct Focus {
     dialog: Option<std::mem::Discriminant<Dialog>>,
     /// That dialog has yet to take the focus.
     take: bool,
+    /// What had it when the frame before ended.
+    last: Option<egui::Id>,
+    /// The field that Enter has just ended: Tab goes on from there.
+    place: Option<egui::Id>,
 }
 
 pub struct SlicerApp {
@@ -1851,19 +1855,29 @@ impl SlicerApp {
         use egui::{Event, Key, Modifiers};
         let typing = ctx.text_edit_focused();
         let (mut space, mut esc, mut del, mut m, mut home) = (false, false, false, false, false);
+        let (mut cleared, mut entered, mut tabbed) = (false, false, false);
         ctx.input_mut(|i| {
             i.events.retain(|e| {
                 let Event::Key { key, pressed: true, repeat, modifiers, .. } = *e else { return true };
-                let plain = !modifiers.command && !modifiers.ctrl && !modifiers.alt;
+                // An extra Alt, Ctrl or Shift makes it another key.
+                let plain = modifiers.matches_exact(Modifiers::NONE);
                 // Held down, these act once. What a field needs stays with it; Space and,
                 // outside a field, the others never reach a control: Enter presses it.
                 let taken = match key {
                     Key::Escape => {
-                        esc |= !repeat;
+                        cleared = true;
+                        esc |= plain && !repeat;
                         return !repeat;
                     }
+                    Key::Enter => {
+                        entered |= typing;
+                        return !repeat;
+                    }
+                    Key::Tab => {
+                        tabbed = true;
+                        return true;
+                    }
                     _ if typing => return true,
-                    Key::Enter => return !repeat,
                     Key::Space => &mut space,
                     Key::Delete => &mut del,
                     Key::M => &mut m,
@@ -1877,6 +1891,22 @@ impl SlicerApp {
         // egui has already taken the focus away on Esc: whether a field was typed in is
         // what the frame before says.
         self.focus.ended_typing = esc && self.focus.typing;
+        // Outside a field Esc leaves the focus where it is (a menu or dialog that closes
+        // sends it back itself).
+        if cleared && !self.focus.typing && self.dialog.is_none() && !egui::Popup::is_any_open(ctx) {
+            if let Some(id) = self.focus.last {
+                ctx.memory_mut(|m| m.request_focus(id));
+            }
+        }
+        // Enter ends a field and takes the focus away; the next Tab moves it on from
+        // that field, as egui does from a focused one.
+        if entered {
+            self.focus.place = ctx.memory(|m| m.focused());
+        } else if tabbed && ctx.memory(|m| m.focused().is_none()) {
+            if let Some(id) = self.focus.place.take().filter(|id| ctx.read_response(*id).is_some()) {
+                ctx.memory_mut(|m| m.request_focus(id));
+            }
+        }
         if self.audio.is_none() {
             return;
         }
@@ -1898,26 +1928,26 @@ impl SlicerApp {
         let (undo, redo, up, down, seek) = ctx.input_mut(|i| {
             let mut seek = 0.0;
             if on_wave {
-                // Shift first: a key without it would take both.
                 for (modifiers, step) in [(Modifiers::SHIFT, SEEK_FINE_S), (Modifiers::NONE, SEEK_S)] {
-                    let right = i.count_and_consume_key(modifiers, Key::ArrowRight) as f64;
-                    let left = i.count_and_consume_key(modifiers, Key::ArrowLeft) as f64;
+                    let right = take_exact(i, modifiers, Key::ArrowRight) as f64;
+                    let left = take_exact(i, modifiers, Key::ArrowLeft) as f64;
                     seek += (right - left) * step;
                 }
             }
             // Ctrl+Z goes back, Ctrl+Y or Ctrl+Shift+Z forward (Cmd on a Mac). Held down,
             // they go on.
-            let redo = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) | i.consume_key(Modifiers::COMMAND, Key::Y);
-            let undo = i.consume_key(Modifiers::COMMAND, Key::Z);
-            let up = free && i.consume_key(Modifiers::NONE, Key::ArrowUp);
-            let down = free && i.consume_key(Modifiers::NONE, Key::ArrowDown);
+            let redo = (take_exact(i, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) + take_exact(i, Modifiers::COMMAND, Key::Y)) > 0;
+            let undo = take_exact(i, Modifiers::COMMAND, Key::Z) > 0;
+            let up = free && take_exact(i, Modifiers::NONE, Key::ArrowUp) > 0;
+            let down = free && take_exact(i, Modifiers::NONE, Key::ArrowDown) > 0;
             (undo, redo, up, down, seek)
         });
         if seek != 0.0 {
             self.seek_by(seek);
         }
-        // Nothing edits a side while another one is opening.
-        let open = self.loading.is_none();
+        // Nothing edits a side while another one is opening, or under a drag: it could
+        // then hold another cut.
+        let open = self.loading.is_none() && matches!(self.drag, None | Some(Drag::Pan { .. }));
         let (undo, redo, del, m) = (undo && open, redo && open, del && open, m && open);
         if undo {
             self.undo();
@@ -1978,6 +2008,10 @@ impl SlicerApp {
         let focused = ctx.memory(|m| m.focused());
         self.focus.typing = ctx.text_edit_focused();
         crate::ui::widgets::remember_focus(ctx);
+        self.focus.last = focused;
+        if focused.is_some() || ctx.input(|i| i.pointer.any_pressed()) {
+            self.focus.place = None;
+        }
         if self.dialog.is_some() || egui::Popup::is_any_open(ctx) {
             self.focus.covered = true;
             self.focus.restore = false;
@@ -2145,6 +2179,18 @@ impl SlicerApp {
         self.keep_focus(&ctx);
         self.screenshot_step(&ctx);
     }
+}
+
+/// Takes the presses of `key` with exactly these modifiers, and says how many: egui's
+/// `consume_key` also takes one with an extra Alt or Shift.
+fn take_exact(i: &mut egui::InputState, modifiers: egui::Modifiers, key: egui::Key) -> usize {
+    let mut taken = 0;
+    i.events.retain(|e| {
+        let hit = matches!(e, egui::Event::Key { key: k, pressed: true, modifiers: m, .. } if *k == key && m.matches_exact(modifiers));
+        taken += usize::from(hit);
+        !hit
+    });
+    taken
 }
 
 /// Takes `height` off the lower edge of `from`.
