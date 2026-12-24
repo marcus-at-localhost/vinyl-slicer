@@ -153,7 +153,7 @@ Working with them:
 1. **Find skips** searches the side (a few seconds). Every fault found becomes a region in the waveform: rose and hatched when it is left out, faint when it is only marked.
 2. Click a fault in the list or the waveform: the view shows it and the playhead waits 5 s before it. **Close-up** switches to the waveform and zooms in so you can check it (see below). **Recorded** plays it as recorded, from 5 s before; **Repaired** plays 4 s before to 4 s after again and again with the fault left out. Drag the `[` and `]` brackets while the loop plays; it follows.
 3. **Leave out** switches a fault on or off; **Remove mark** (or `Delete`) forgets the mark; the audio is not touched. **Crossfade** blends the audio before and after the left-out part (10 ms by default, 0 ms = a hard, sample-exact cut).
-4. **Save fault list** writes `<name>-faults.txt` beside the side. It is read again whenever the side is opened. **Load fault list…** (the folder icon of the panel) reads such a list, or any iZotope RX marker list (its regions become faults).
+4. **Save** writes `<name>-faults.txt` beside the side (turn off **Fault list** in the menu of its arrow to leave it out). It is read again whenever the side is opened. **Load fault list…** (the folder icon of the panel) reads such a list, or any iZotope RX marker list (its regions become faults).
 
 Faults never change the audio file, the tracks or the cut lists (CUE, RX markers, LosslessCut). Playback jumps over them unless **Bypass** (the power icon of the panel) is on; FLAC and WAV exports leave them out (**Leave out the marked faults** in **Save & export**), losslessly apart from the crossfade. `Original` export cannot cut them out and keeps them.
 

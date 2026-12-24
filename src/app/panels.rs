@@ -86,52 +86,13 @@ impl SlicerApp {
         }
     }
 
-    // ------------------------------------------------------------------ save & export
+    // ------------------------------------------------------------------ export
 
     pub(super) fn save_section(&mut self, ui: &mut Ui) {
         let has_audio = self.audio.is_some();
         let src = self.audio.as_ref().and_then(|a| a.path.clone());
         let has_file = src.is_some();
 
-        // Cut list: describes the cuts, the audio stays untouched.
-        w::subheading(ui, "Cut list");
-        w::note(ui, "Saved beside the side. The audio stays untouched.");
-        let mut album_edited = false;
-        w::property(ui, "Artist - Album", Some("Written into the cut list as performer and album title."), |ui| {
-            album_edited = ui.add(TextEdit::singleline(&mut self.album).desired_width(f32::INFINITY)).lost_focus();
-        });
-        if album_edited {
-            self.record("Artist - Album changed");
-        }
-        w::checkbox(ui, &mut self.sidecar.cue, "CUE file (.cue)", "", None);
-        w::checkbox(ui, &mut self.sidecar.llc, "LosslessCut project (-proj.llc)", "", None);
-        w::checkbox(ui, &mut self.sidecar.markers, "RX marker list (.txt)", "", None);
-        let any = self.sidecar.cue || self.sidecar.llc || self.sidecar.markers;
-        let why = if !has_audio {
-            "Open a side first"
-        } else if !has_file {
-            "The demo side has no file to save next to"
-        } else {
-            "Tick at least one cut list"
-        };
-        let tip = "Write lists and track names; asks before replacing";
-        if w::button_wide(ui, Kind::Secondary, "Save cut list", tip, (!(has_file && any)).then_some(why)).clicked() {
-            self.save_cut_list();
-        }
-        if has_audio && !has_file {
-            w::note(ui, "The demo side has no file to save next to.");
-        }
-        match &self.cutlist_result {
-            Some(Ok(m)) => {
-                w::message(ui, Tone::Success, m);
-            }
-            Some(Err(e)) => {
-                w::problem(ui, "Cut list not saved", e);
-            }
-            None => {}
-        }
-
-        ui.add_space(space::M);
         // Track files: one audio file per track.
         w::subheading(ui, "Track files");
         let src_ext = src.as_deref().and_then(|p| p.extension()).map(|e| e.to_string_lossy().to_ascii_uppercase());
@@ -213,7 +174,7 @@ impl SlicerApp {
         };
         let label = if has_audio { format!("Export {n} tracks as {ext}") } else { "Export tracks".into() };
         if w::button_wide(ui, Kind::Primary, &label, "One file per track; asks before replacing files", (!can).then_some(why)).clicked() {
-            self.start_export();
+            self.start_export(&[]);
         }
         if let Some(job) = &self.export_job {
             let (done, total) = {

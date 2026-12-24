@@ -20,10 +20,9 @@ Preserve the CLI as an independent, supported way to use the same engine.
   waveform and the track table; selecting in one shows the track in the other (the table
   scrolls, the waveform view follows).
 - The frame, the track table and the four panels are built (see DESIGN.md, "Layout").
-  The dialogs still hold the old sections until they are rebuilt.
+  The Export and Settings dialogs still hold the old sections until they are rebuilt.
 - Saving cut lists (CUE, RX and LosslessCut) and exporting audio files are different
-  operations and stay in separate parts of the old save section, which both **Export…**
-  and **Save** open in a dialog for now.
+  operations: **Save** writes beside the side, **Export…** opens its dialog.
 
 ## Layout
 
@@ -52,8 +51,8 @@ Preserve the CLI as an independent, supported way to use the same engine.
   (number, kind, start, scissors when left out, length; five rows, three under 900, then
   it scrolls and a selection scrolls its row into view); for the selected fault Start,
   End, Plays and Match or Above music, the off-turn problem with "Fit to N turns", the
-  tiles Recorded, Repaired and Close-up, Leave out, Crossfade, Remove mark and Save fault
-  list (with "Changes not saved yet." until Save and the footer take it over); last
+  tiles Recorded, Repaired and Close-up, Leave out, Crossfade and Remove mark; above the
+  list, the problem of a fault list that was not loaded or saved; last
   "Mark at playhead" and "Find skips", which shows its progress with Cancel in place.
 - **Titles** (`src/app/titles.rs`): header with "Remove release" (a trash can; also stops a load;
   titles and album stay); "Artist - Album" and "Read from file" (its tooltip names
@@ -86,15 +85,50 @@ Preserve the CLI as an independent, supported way to use the same engine.
   the transition); a start set by hand says `Set by hand` in its tooltip. In a waveform
   area under 800 the columns narrow and the mark is its icon.
 - **Footer** (36): format (not in a window under 1200), output meter and clip light;
-  "No changes" while there is nothing to undo; the Wave to Spectrum slider (clicking a
+  in the middle the save state (`No changes`, `Unsaved: tracks, faults`, `Saved`); the
+  Wave to Spectrum slider (clicking a
   word jumps to that end, double-click = middle), zoom out, the factor, zoom in and
   Fit side.
 - **Problem bar**: under the top bar, only while there is a problem.
 - **Empty start**: "Drop a vinyl side here", "Open side…", "Try demo side". While a
   side opens: "Opening side" and Cancel, which drops the result.
-- **Dialogs** (`widgets::dialog`): Export, Save and Settings (Discogs token, updates).
-  With a release, Export has "Discogs tags and names" and "Album folder".
-  Esc, a click outside or Close leaves; the editing keys do nothing meanwhile.
+- **Dialogs** (`app/dialogs.rs`, `widgets::modal`): Export and Settings (Discogs token,
+  updates), and the questions `Replace 2 files?` (Replace, Cancel) and `Save changes to
+  this side?` (Save, Don't save, Cancel). With a release, Export has "Discogs tags and
+  names" and "Album folder". Esc, a click outside, Close or Cancel leaves; Tab stays in
+  the dialog; the editing keys do nothing meanwhile.
+
+## Saving and leaving a side
+
+`app/save.rs`. **Save** writes the chosen cut lists, the titles file (always) and the
+fault list (when chosen, and there are marks or the list held some). The arrow opens the
+menu `CUE sheet`, `RX marker list`, `LosslessCut project`, `Fault list`; the choice lasts
+while the program runs. With nothing chosen Save is off. Each file is written to a
+temporary name and renamed over the old one.
+
+**Unsaved** is what differs from the side as it was opened (after a release followed to
+it and a names file was read), or as far as it was written since. Undo history plays no
+part; times are compared to half a sample. The tracks count as saved when every chosen
+list and the titles file were written and at least one list was chosen, "Artist - Album"
+only with a CUE sheet, faults only with the fault list.
+
+**Replacing** needs no question when the file holds exactly what is about to be written,
+or what this window wrote for this side, or the fault list read beside it, or a names file
+it read that is a plain list with no more names than there are tracks; each only while the
+file is unchanged on disk. Everything else is asked about, before anything is written.
+
+**Leaving** (another side by Open, drop or command line, the demo side, closing the
+window) asks while something is unsaved; the demo side never does. It cancels a search for
+skips and a loading release; a running export goes on (closing the window ends it). Save
+from that question goes on only if everything is saved afterwards, else the side stays
+with a problem that says which type to turn on. A file dropped while a question is open is
+ignored (toast). A field still being typed in applies first. A close request is also caught
+while the window is minimized (`eframe::App::logic`), and restores the window.
+
+**A new split** keeps a title typed by hand with the track that starts at the same place
+(within 1 s), else under its number if neither a release nor a names file names that
+track. A names file keeps winning over the release unless a release was loaded after it.
+"Artist - Album" stays as typed.
 
 ## Visual system
 
@@ -153,7 +187,7 @@ Preserve the CLI as an independent, supported way to use the same engine.
 - Values: `slider` (`SliderSpec`), `checkbox`, `field_row`, `value_row`, `progress`,
   `problem`.
 - Frame: `side_name`, `time_display`, `footer_text`, `footer_value`, `meter`,
-  `clip_light`, `mix_slider`, `dialog`.
+  `clip_light`, `mix_slider`, `modal`, `dialog`.
 - Structure: `panel_header`, `section`; `subheading` and `property` (label
   column + control) belong to the sections not rebuilt yet.
 - Table (the fault list uses `table_row` and `cell_text` too): `toolbar`, `table_head`, `table_row`, `cell_text`, `cell_field`, `cell_time`,
@@ -207,7 +241,7 @@ Preserve the CLI as an independent, supported way to use the same engine.
   start, stop or jump ends it (`Player::run`). Playback leaves the parts marked for
   removal out unless Bypass is on; Bypass is for listening only and no export reads it.
 - A search for skips can be canceled and another side cancels it; its late result is
-  never read. A fault list that cannot be loaded or saved is a problem.
+  never read. A fault list that cannot be loaded or saved is a problem, also in Repair.
 - Loading, Discogs and export show their progress next to the operation (the start
   screen, the Titles panel, the Export dialog; the tooltip of `Export…` says how far an
   export is). Unavailable actions are disabled with a reason in their tooltip.
@@ -215,7 +249,7 @@ Preserve the CLI as an independent, supported way to use the same engine.
   dismissed or replaced; what solves it is set by `frame::About`. Its fix line says
   what to do, the tooltip holds what the system said. Another side that opens ends the
   problems about opening, a typed time and a repeat that did not fit; the last one also
-  ends when that fault changes. Overwrites are confirmed.
+  ends when that fault changes. Replacing files is confirmed (see "Saving and leaving").
 - The output meter reads while playing and falls to rest; nothing is redrawn after
   that. The clip light stays until clicked or another side opens.
 - The Discogs token is masked and stored in the Windows user environment, never in a
@@ -239,7 +273,8 @@ Preserve the CLI as an independent, supported way to use the same engine.
 - `src/app.rs` holds the state and operations (loading, detection, boundaries, Discogs,
   export) and puts the frame together. `src/app/frame.rs` draws the top bar, strip,
   panel, footer, empty start, dialogs, toast and problem bar; `src/app/split.rs` the
-  Split panel; `src/app/panels.rs` the panel and dialog contents not rebuilt yet; `src/app/table.rs` the track table;
+  Split panel; `src/app/save.rs` Save, the unsaved state and leaving a side,
+  `src/app/dialogs.rs` the dialogs; `src/app/panels.rs` the panel and dialog contents not rebuilt yet; `src/app/table.rs` the track table;
   `src/app/wave.rs` the waveform workspace; `src/app/updates.rs` the update check and the link routing;
   `src/app/repairs.rs` the Repair panel, listening and the fault list file.
 - `src/faults.rs` holds the fault regions, the skip search, the list format and the
@@ -267,8 +302,9 @@ these environment variables select other states, without which nothing changes:
   (no selection), `gap` (timeline zoomed onto the longest pause, playhead in the
   gap, the track after it selected), `detection` (Split panel; level curve and
   blended spectrogram, which is the standard view), `export` (Export dialog,
-  export running), `results` (Export dialog with a cut list error and a finished
-  export), `history` (a start flag moved and undone again: Undo and Redo enabled; the
+  export running), `results` (Export dialog with a finished export), `changed` (the demo
+  side as if it had a file, with a cut and a fault not saved), `unsaved` and `replace` (the
+  same with one of the two questions), `menu` (the Save menu), `history` (a start flag moved and undone again: Undo and Redo enabled; the
   "Undone: …" toast is in the picture only if it is taken within its 3.5 s),
   `focus` (title field of the selected row focused; egui paints keyboard focus only in a window that has
   the system focus, which a check window never has, so this state pretends it has),

@@ -1,6 +1,6 @@
 //! Faults (skips) in the window: "Find skips", the Repair panel with the list and the
 //! selected fault, listening (as recorded from 5 s before, or looped with the fault left
-//! out) and the fault list beside the side. The regions
+//! out) and reading the fault list beside the side (`save` writes it). The regions
 //! themselves, the search and the file format are in `crate::faults`; the brackets in
 //! the waveform are drawn and dragged in `wave`.
 
@@ -265,7 +265,7 @@ impl SlicerApp {
         self.faults.clear();
         self.selected_fault = None;
         self.audition = None;
-        self.faults_saved.clear();
+        self.fault_problem = None;
         let Some(p) = self.audio.as_ref().and_then(|a| a.path.as_deref()).map(faults::list_path) else { return };
         if !p.exists() {
             return;
@@ -273,7 +273,7 @@ impl SlicerApp {
         match read_list(&p) {
             Ok(list) => {
                 self.faults = list;
-                self.faults_saved = self.faults.clone();
+                self.remember_file(&p);
             }
             Err(e) => self.list_not_loaded(&p, e),
         }
@@ -297,7 +297,12 @@ impl SlicerApp {
                 self.faults = list;
                 self.selected_fault = None;
                 self.audition = None;
-                self.faults_saved = self.faults.clone();
+                // Another list's marks are not yet in the one beside the side.
+                if self.side_path().is_some_and(|side| faults::list_path(&side) == p) {
+                    self.remember_file(p);
+                    self.saved_faults_read();
+                }
+                self.fault_problem = None;
                 self.solved(About::Faults);
                 self.toast(format!("{n} fault{} loaded", if n == 1 { "" } else { "s" }));
                 self.record(format!("Fault list {} loaded", file_name(p)));
@@ -307,27 +312,10 @@ impl SlicerApp {
     }
 
     fn list_not_loaded(&mut self, p: &std::path::Path, cause: String) {
+        const WHAT: &str = "Can't load the fault list";
         let fix = format!("Check {}, then load it again.", file_name(p));
-        self.report(About::Faults, "Can't load the fault list", fix).cause = cause;
-    }
-
-    pub(super) fn save_faults(&mut self) {
-        let Some(p) = self.audio.as_ref().and_then(|a| a.path.as_deref()).map(faults::list_path) else { return };
-        // A list this window did not read or write is only replaced after asking.
-        if p.exists() && self.faults_saved.is_empty() && !Self::confirm_overwrite(&[file_name(&p)]) {
-            return;
-        }
-        match std::fs::write(&p, faults::list_text(&self.faults)) {
-            Ok(()) => {
-                self.faults_saved = self.faults.clone();
-                self.solved(About::Faults);
-                self.toast("Fault list saved");
-            }
-            Err(e) => {
-                let fix = "Check that the folder of the side can be written to, then save again.";
-                self.report(About::Faults, "Fault list not saved", fix).cause = format!("{}: {e}", file_name(&p));
-            }
-        }
+        self.fault_problem = Some((WHAT.into(), fix.clone()));
+        self.report(About::Faults, WHAT, fix).cause = cause;
     }
 
     // ------------------------------------------------------------------ panel
@@ -345,22 +333,25 @@ impl SlicerApp {
         self.panel_with_action(ui, Tool::Repair, Self::fault_sections, Self::repair_action);
     }
 
-    /// The list and the selected fault; false while there is nothing to show.
+    /// What went wrong with the list file, the list and the selected fault; false while
+    /// there is nothing to show.
     fn fault_sections(&mut self, ui: &mut Ui) -> bool {
-        let unsaved = self.faults != self.faults_saved;
-        if self.faults.is_empty() && !unsaved {
-            return false;
+        let problem = self.fault_problem.clone();
+        if let Some((what, fix)) = &problem {
+            w::section(ui, true, None, |ui| w::problem(ui, what, fix));
         }
-        if !self.faults.is_empty() {
-            w::section(ui, true, None, |ui| self.fault_list(ui));
+        if self.faults.is_empty() {
+            return problem.is_some();
         }
-        let selected = self.selected_fault.filter(|i| *i < self.faults.len());
-        w::section(ui, self.faults.is_empty(), None, |ui| {
-            if let Some(i) = selected {
+        w::section(ui, problem.is_none(), None, |ui| self.fault_list(ui));
+        if let Some(i) = self.selected_fault.filter(|i| *i < self.faults.len()) {
+            w::section(ui, false, None, |ui| {
                 ui.push_id(("fault", i), |ui| self.fault_editor(ui, i));
-            }
-            self.fault_buttons(ui, selected);
-        });
+                if w::button(ui, ButtonKind::Secondary, "Remove mark", "Remove mark (Delete); the audio stays", None).clicked() {
+                    self.delete_fault(i);
+                }
+            });
+        }
         true
     }
 
@@ -484,26 +475,6 @@ impl SlicerApp {
                 let about = About::Repeat { start: self.faults[i].start, end: self.faults[i].end };
                 self.report(about, "No clear repeat here", "Listen to the join: the end follows the turn time only.");
             }
-        }
-    }
-
-    /// Removing the selected mark, and saving the list beside the side.
-    fn fault_buttons(&mut self, ui: &mut Ui, selected: Option<usize>) {
-        let has_file = self.audio.as_ref().is_some_and(|a| a.path.is_some());
-        ui.horizontal(|ui| {
-            if let Some(i) = selected {
-                if w::button(ui, ButtonKind::Secondary, "Remove mark", "Remove mark (Delete); the audio stays", None).clicked() {
-                    self.delete_fault(i);
-                }
-            }
-            let why = (!has_file).then_some("The demo side has no file to save next to");
-            if w::button(ui, ButtonKind::Quiet, "Save fault list", "Writes <name>-faults.txt beside the side", why).clicked() {
-                self.save_faults();
-            }
-        });
-        // Until the footer says what is unsaved.
-        if has_file && self.faults != self.faults_saved {
-            w::note(ui, "Changes not saved yet.");
         }
     }
 

@@ -217,39 +217,41 @@ pub fn strip_button(ui: &mut Ui, icon: &str, name: &str, on: bool, dot: Option<D
     tooltip(r, name, why)
 }
 
-/// Save and, beside it, the arrow that picks what it writes. Returns both.
-pub fn save_button(ui: &mut Ui, text: &str, tip: &str, arrow: &str, why: Option<&str>) -> (Response, Response) {
+/// Save and, beside it, the arrow that picks what it writes, each with its own reason
+/// to be off. Returns both.
+pub fn save_button(ui: &mut Ui, text: &str, tip: &str, arrow: &str, why: Option<&str>, arrow_why: Option<&str>) -> (Response, Response) {
     const ARROW_W: f32 = 24.0;
     let galley = ui.painter().layout_no_wrap(text.to_owned(), theme::heading(), Color32::PLACEHOLDER);
     let main_w = galley.size().x + 2.0 * space::M;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(main_w + 1.0 + ARROW_W, metric::BUTTON_L), Sense::hover());
     let main = Rect::from_min_size(rect.min, Vec2::new(main_w, rect.height()));
     let side = Rect::from_min_max(egui::pos2(main.right() + 1.0, rect.top()), rect.max);
-    let enabled = ui.is_enabled() && why.is_none();
-    let part = |ui: &mut Ui, at: Rect, name: &str, radius: CornerRadius| {
+    let part = |ui: &mut Ui, at: Rect, name: &str, radius: CornerRadius, why: Option<&str>| {
+        let enabled = ui.is_enabled() && why.is_none();
         let sense = if enabled { Sense::click() } else { Sense::hover() };
-        let r = ui.interact(at, ui.scope_id().with(("save", name)), sense);
+        let mut r = ui.interact(at, ui.scope_id().with(("save", name)), sense);
+        // Without this a disabled part shows no reason.
+        r.flags.set(egui::response::Flags::ENABLED, enabled);
         r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, enabled, name));
         let (hovered, focused) = look(&r);
-        let fill = match (enabled, hovered) {
-            (false, _) => color::BUTTON,
-            (true, false) => color::ACCENT,
-            (true, true) => color::ACCENT_HOVER,
+        let (fill, ink) = match (enabled, hovered) {
+            (false, _) => (color::BUTTON, color::OFF),
+            (true, false) => (color::ACCENT, color::CANVAS),
+            (true, true) => (color::ACCENT_HOVER, color::CANVAS),
         };
         painter(ui).rect_filled(at, radius, fill);
         if focused {
             ring(ui, at);
         }
-        r
+        (r, ink)
     };
     let n = metric::RADIUS;
-    let main_r = part(ui, main, text, CornerRadius { nw: n, sw: n, ne: 0, se: 0 });
-    let side_r = part(ui, side, arrow, CornerRadius { nw: 0, sw: 0, ne: n, se: n });
-    let ink = if enabled { color::CANVAS } else { color::OFF };
+    let (main_r, main_ink) = part(ui, main, text, CornerRadius { nw: n, sw: n, ne: 0, se: 0 }, why);
+    let (side_r, side_ink) = part(ui, side, arrow, CornerRadius { nw: 0, sw: 0, ne: n, se: n }, arrow_why);
     let p = painter(ui);
-    p.galley(main.center() - galley.size() / 2.0, galley, ink);
-    p.text(side.center(), egui::Align2::CENTER_CENTER, icons::CHEVRON_DOWN, theme::icon(metric::ICON), ink);
-    (tooltip(main_r, tip, why), tooltip(side_r, arrow, why))
+    p.galley(main.center() - galley.size() / 2.0, galley, main_ink);
+    p.text(side.center(), egui::Align2::CENTER_CENTER, icons::CHEVRON_DOWN, theme::icon(metric::ICON), side_ink);
+    (tooltip(main_r, tip, why), tooltip(side_r, arrow, arrow_why))
 }
 
 /// The name of the opened side in the room that is left, the full one as tooltip.
@@ -272,6 +274,11 @@ pub fn time_display(ui: &mut Ui, position: &str, length: &str, width: f32) {
     p.galley(at, a, color::TEXT);
     p.galley(second, b, color::DIM);
     tooltip(r, "Playhead and length of the side", None);
+}
+
+/// How wide `footer_text` draws `text`.
+pub fn footer_width(ui: &Ui, text: &str) -> f32 {
+    ui.painter().layout_no_wrap(text.to_owned(), theme::small(), Color32::PLACEHOLDER).size().x
 }
 
 /// A state shown in the footer.
@@ -366,19 +373,27 @@ pub fn mix_slider(ui: &mut Ui, mix: &mut f32, width: f32) -> Response {
     r
 }
 
-/// A dialog with a title, its content and Close. True when it is to be closed.
-pub fn dialog(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui)) -> bool {
+/// A dialog with a title, its content and a row of buttons, which `buttons` adds from the
+/// right. True beside what they return when Esc or a click outside asks to leave it.
+pub fn modal<R>(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui), buttons: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let screen = ctx.content_rect().size();
-    let modal = egui::Modal::new(Id::unique("dialog")).frame(theme::dialog()).show(ctx, |ui| {
+    let modal = egui::Modal::new(Id::unique(("dialog", title))).frame(theme::dialog()).show(ctx, |ui| {
         ui.set_width(metric::DIALOG_W.min(screen.x - 4.0 * space::XL));
         ui.add(Label::new(RichText::new(title).font(theme::title()).color(color::TEXT)));
         let room = (screen.y - 160.0).max(120.0);
         // Up to `room` at once: an area only offers the height it had the frame before.
         egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, body);
         let row = Vec2::new(ui.available_width(), metric::BUTTON_H);
-        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| button(ui, Kind::Secondary, "Close", "", None).clicked()).inner
+        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), buttons).inner
     });
-    modal.inner || modal.should_close()
+    let left = modal.should_close();
+    (modal.inner, left)
+}
+
+/// A dialog with a title, its content and Close. True when it is to be closed.
+pub fn dialog(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui)) -> bool {
+    let (closed, left) = modal(ctx, title, body, |ui| button(ui, Kind::Secondary, "Close", "", None).clicked());
+    closed || left
 }
 
 /// An on/off icon of a bar or panel header; `name` is its accessible name, `tip` starts with it.

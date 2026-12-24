@@ -1,0 +1,344 @@
+//! Save, what is unsaved, and leaving a side (another side, the demo side, closing the
+//! window).
+//!
+//! What is unsaved is what differs from `saved`: the side as it was opened, or as far as it
+//! was written since. Undo history plays no part.
+//!
+//! A file is replaced without asking only when nothing of the person's can get lost: it
+//! holds exactly what is about to be written, or what this window wrote or read for this
+//! side and nobody changed since. Everything else is asked about (`Dialog::Replace`).
+
+use std::path::{Path, PathBuf};
+
+use eframe::egui;
+
+use super::dialogs::Dialog;
+use super::frame::About;
+use super::SlicerApp;
+use crate::export;
+use crate::faults::{self, Fault};
+
+const WRITE_FIX: &str = "Check that the folder of the side can be written to, then save again.";
+
+/// What the files of the side hold.
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct Saved {
+    slices: Vec<(f64, f64)>,
+    titles: Vec<String>,
+    album: String,
+    faults: Vec<Fault>,
+}
+
+/// Where the person wants to go.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Leave {
+    /// Close the window.
+    Close,
+    /// Pick a side to open.
+    Pick,
+    Open(PathBuf),
+    Demo,
+}
+
+/// What goes on once replacing files is confirmed.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Then {
+    /// Save, and then leave if it was on the way there.
+    Save(Option<Leave>),
+    Export,
+}
+
+/// A save or a leave that waits a frame, until the field being typed in has applied.
+#[derive(Debug)]
+pub(super) enum Pending {
+    Save(Option<Leave>),
+    Leave(Leave),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum What {
+    Cue,
+    Llc,
+    Markers,
+    Names,
+    Faults,
+}
+
+struct SaveFile {
+    path: PathBuf,
+    what: What,
+    text: String,
+}
+
+/// The system's file picker for a side.
+pub(super) fn pick_file() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Open vinyl side")
+        .add_filter("Audio", &["wav", "flac", "aif", "aiff", "mp3", "ogg", "opus", "m4a", "caf", "mka", "wma"])
+        .pick_file()
+}
+
+fn name_of(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn same_time(a: f64, b: f64, tolerance: f64) -> bool {
+    (a - b).abs() < tolerance
+}
+
+fn same_faults(a: &[Fault], b: &[Fault], tolerance: f64) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            same_time(a.start, b.start, tolerance)
+                && same_time(a.end, b.end, tolerance)
+                && (a.kind, a.remove, a.xfade_ms, a.score) == (b.kind, b.remove, b.xfade_ms, b.score)
+        })
+}
+
+/// With as many tracks as before every title counts, in its place. With another count the
+/// tracks are unsaved anyway, and what counts is that no name is gone or new.
+fn same_titles(a: &[String], b: &[String]) -> bool {
+    if a.len() == b.len() {
+        return a == b;
+    }
+    let named = |t: &[String]| -> Vec<String> {
+        t.iter().enumerate().filter(|(i, t)| **t != placeholder(*i)).map(|(_, t)| t.clone()).collect()
+    };
+    named(a) == named(b)
+}
+
+/// The title of track `i` (0-based) while it has no name.
+pub(super) fn placeholder(i: usize) -> String {
+    format!("Track {:02}", i + 1)
+}
+
+impl SlicerApp {
+    /// The file of the side; the demo side has none, so nothing of it can be saved.
+    pub(super) fn side_path(&self) -> Option<PathBuf> {
+        self.audio.as_ref().and_then(|a| a.path.clone())
+    }
+
+    /// The side as it is now, taken as what its files hold.
+    pub(super) fn mark_saved(&mut self) {
+        self.saved = Saved { slices: self.slices(), titles: self.titles.clone(), album: self.album.clone(), faults: self.faults.clone() };
+    }
+
+    /// The fault list beside the side was read: its marks are saved.
+    pub(super) fn saved_faults_read(&mut self) {
+        self.saved.faults = self.faults.clone();
+    }
+
+    /// What the files of the side do not hold: "tracks", "titles", "faults".
+    pub(super) fn unsaved(&self) -> Vec<&'static str> {
+        let Some(a) = self.audio.as_ref().filter(|a| a.path.is_some()) else { return Vec::new() };
+        // Below one sample.
+        let tolerance = 0.5 / f64::from(a.rate);
+        let slices = self.slices();
+        let same_slices = slices.len() == self.saved.slices.len()
+            && slices.iter().zip(&self.saved.slices).all(|(a, b)| same_time(a.0, b.0, tolerance) && same_time(a.1, b.1, tolerance));
+        [
+            (!same_slices, "tracks"),
+            (!same_titles(&self.titles, &self.saved.titles) || self.album != self.saved.album, "titles"),
+            (!same_faults(&self.faults, &self.saved.faults, tolerance), "faults"),
+        ]
+        .into_iter()
+        .filter_map(|(differs, what)| differs.then_some(what))
+        .collect()
+    }
+
+    /// Why Save is off for a side that has a file.
+    pub(super) fn no_kind(&self) -> Option<&'static str> {
+        let c = self.sidecar;
+        (!(c.cue || c.llc || c.markers || self.save_faults_too)).then_some("Choose a file type in Save options")
+    }
+
+    /// Whether `what` has to wait for the focused field to be left.
+    fn wait_for_field(&mut self, ctx: &egui::Context, what: Pending) -> bool {
+        let typing = ctx.memory(|m| m.focused().is_some());
+        if typing {
+            self.pending = Some(what);
+            ctx.request_repaint();
+        }
+        typing
+    }
+
+    /// Goes to `to`, after asking about what would be lost.
+    pub(super) fn leave(&mut self, ctx: &egui::Context, to: Leave) {
+        if self.wait_for_field(ctx, Pending::Leave(to.clone())) {
+            return;
+        }
+        if self.unsaved().is_empty() {
+            self.go(ctx, to);
+        } else {
+            self.dialog = Some(Dialog::Unsaved(to));
+        }
+    }
+
+    /// Leaves without a question.
+    pub(super) fn go(&mut self, ctx: &egui::Context, to: Leave) {
+        self.dialog = None;
+        match to {
+            Leave::Close => {
+                self.closing = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Leave::Pick => {
+                if let Some(p) = (self.pick_side)() {
+                    self.start_loading(p);
+                }
+            }
+            Leave::Open(p) => self.start_loading(p),
+            Leave::Demo => self.load_demo(),
+        }
+    }
+
+    /// Cancels a close request while something would be lost, and asks. Called also while
+    /// the window is minimized, when nothing is drawn.
+    pub(super) fn guard_close(&mut self, ctx: &egui::Context) {
+        // A review picture closes itself and has no side of the person.
+        if !ctx.input(|i| i.viewport().close_requested()) || self.closing || self.shot.is_some() || self.side_path().is_none() {
+            return;
+        }
+        // A time still being typed is not in the side yet.
+        if self.unsaved().is_empty() && ctx.memory(|m| m.focused().is_none()) {
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        let asking = matches!(self.dialog, Some(Dialog::Unsaved(_) | Dialog::Replace { then: Then::Save(Some(_)), .. }));
+        if !asking {
+            self.leave(ctx, Leave::Close);
+        }
+    }
+
+    /// Writes the chosen cut lists, the titles file and, when chosen and there are marks
+    /// (or there were), the fault list; then goes to `then`, if all is saved.
+    pub(super) fn save(&mut self, ctx: &egui::Context, then: Option<Leave>) {
+        if self.wait_for_field(ctx, Pending::Save(then.clone())) {
+            return;
+        }
+        self.dialog = None;
+        let Some(side) = self.side_path() else { return };
+        if self.no_kind().is_some() {
+            return;
+        }
+        let files = self.files_to_save(&side);
+        let foreign: Vec<String> = files.iter().filter(|f| self.is_foreign(f)).map(|f| name_of(&f.path)).collect();
+        if !foreign.is_empty() {
+            self.dialog = Some(Dialog::Replace { files: foreign, then: Then::Save(then) });
+            return;
+        }
+        let complete = self.write(&side, files);
+        let Some(to) = then.filter(|_| complete) else { return };
+        let left = self.unsaved();
+        let Some(&first) = left.first() else {
+            self.go(ctx, to);
+            return;
+        };
+        // What was chosen does not hold everything: the side stays.
+        let kind = match first {
+            "tracks" => "a cut list",
+            "titles" => "CUE sheet",
+            _ => "Fault list",
+        };
+        let fix = format!("Turn on {kind} in Save options, or don't save.");
+        self.report(About::Save, format!("Not saved: {}", left.join(", ")), fix);
+    }
+
+    fn files_to_save(&self, side: &Path) -> Vec<SaveFile> {
+        let names = export::sidecars(side).names;
+        let chosen = self.sidecar;
+        let kinds = [(chosen.cue, What::Cue), (chosen.llc, What::Llc), (chosen.markers, What::Markers)];
+        let mut files: Vec<SaveFile> = export::sidecar_texts(side, &self.album, &self.titled_slices(), chosen)
+            .into_iter()
+            .zip(kinds.into_iter().filter_map(|(on, what)| on.then_some(what)))
+            .map(|((path, text), what)| SaveFile { path, what, text })
+            .collect();
+        files.push(SaveFile { path: names, what: What::Names, text: export::names_text(&self.titles) });
+        // Without marks now and before there is nothing to say, and a list that could not
+        // be read stays as it is.
+        if self.save_faults_too && !(self.faults.is_empty() && self.saved.faults.is_empty()) {
+            files.push(SaveFile { path: faults::list_path(side), what: What::Faults, text: faults::list_text(&self.faults) });
+        }
+        files
+    }
+
+    /// Whether replacing this file could lose something.
+    fn is_foreign(&self, f: &SaveFile) -> bool {
+        if !f.path.is_file() {
+            return false;
+        }
+        match std::fs::read(&f.path) {
+            Ok(now) => now != f.text.as_bytes() && self.may_replace.get(&f.path) != Some(&now),
+            // It cannot be compared: asked once.
+            Err(_) => !self.may_replace.contains_key(&f.path),
+        }
+    }
+
+    /// Lets this content of the file at `path` be replaced without asking.
+    pub(super) fn remember_file(&mut self, path: &Path) {
+        self.may_replace.insert(path.to_path_buf(), std::fs::read(path).unwrap_or_default());
+    }
+
+    /// Remembers a names file that was read, if it is a plain list with no more names than
+    /// there are tracks: writing the titles then loses nothing of it.
+    pub(super) fn remember_names_file(&mut self, path: &Path, text: &str) {
+        let names = export::parse_track_names(text);
+        if names.len() <= self.titles.len() && export::names_text(&names) == text {
+            self.may_replace.insert(path.to_path_buf(), text.as_bytes().to_vec());
+        }
+    }
+
+    /// Writes the files, each whole or not at all, and says how it went. True when none
+    /// failed. What counts as saved is what was written.
+    fn write(&mut self, side: &Path, files: Vec<SaveFile>) -> bool {
+        let (mut written, mut failed, mut causes) = (Vec::new(), Vec::new(), Vec::new());
+        for f in files {
+            match export::replace_file(&f.path, f.text.as_bytes()) {
+                Ok(()) => {
+                    written.push(f.what);
+                    self.may_replace.insert(f.path, f.text.into_bytes());
+                }
+                Err(e) => {
+                    failed.push((f.what, name_of(&f.path)));
+                    causes.push(format!("{}: {e}", f.path.display()));
+                }
+            }
+        }
+        if failed.iter().all(|f| f.0 == What::Faults) {
+            let chosen = self.sidecar;
+            if chosen.cue || chosen.llc || chosen.markers {
+                self.saved.slices = self.slices();
+            }
+            self.saved.titles = self.titles.clone();
+            // Only a CUE sheet holds it.
+            if chosen.cue {
+                self.saved.album = self.album.clone();
+            }
+        }
+        if written.contains(&What::Faults) {
+            self.saved.faults = self.faults.clone();
+            self.fault_problem = None;
+            self.solved(About::Faults);
+        }
+        if written.contains(&What::Names) {
+            self.names_file_there = true;
+        }
+        self.was_saved |= !written.is_empty();
+        if failed.is_empty() {
+            self.solved(About::Save);
+            let s = if written.len() == 1 { "" } else { "s" };
+            self.toast(format!("Saved, {} file{s}", written.len()));
+            return true;
+        }
+        let list = faults::list_path(side);
+        if failed.iter().any(|f| f.0 == What::Faults) {
+            self.fault_problem = Some((format!("{} not saved", name_of(&list)), WRITE_FIX.into()));
+        }
+        let about = if failed.iter().all(|f| f.0 == What::Faults) { About::Faults } else { About::Save };
+        let names: Vec<&str> = failed.iter().map(|f| f.1.as_str()).collect();
+        self.report(about, format!("{} not saved", names.join(", ")), WRITE_FIX).cause = causes.join("\n");
+        false
+    }
+}

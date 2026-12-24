@@ -117,10 +117,10 @@ impl SlicerApp {
         let was = self.open_folds.contains(OWN_TAGS);
         let mut open = was;
         // Without these they would be written nowhere.
-        let why = if self.discogs.is_none() {
-            Some("Load a release first")
-        } else {
-            (!self.discogs_tag).then_some("Turn on Discogs tags in Export")
+        let why = match &self.discogs {
+            None => Some("Load a release first"),
+            Some(d) if d.side.is_none() => Some("Choose the side in this file first"),
+            Some(_) => (!self.discogs_tag).then_some("Turn on Discogs tags in Export"),
         };
         let tags = &mut self.tag_opts;
         w::fold(ui, &mut open, "Your own tags", |ui| {

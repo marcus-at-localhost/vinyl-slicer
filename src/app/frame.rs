@@ -5,6 +5,8 @@
 
 use eframe::egui::{self, Align, Layout, Margin, Rect, Ui, UiBuilder, Vec2};
 
+use super::dialogs::Dialog;
+use super::save::Leave;
 use super::{SlicerApp, fmt_time};
 use crate::ui::icons;
 use crate::ui::theme::{self, metric, space};
@@ -49,14 +51,6 @@ impl Tool {
             Tool::Info => icons::INFO,
         }
     }
-}
-
-/// The dialog on top of the window.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Dialog {
-    Export,
-    Save,
-    Settings,
 }
 
 /// The output level as the footer shows it.
@@ -104,7 +98,8 @@ pub(super) enum About {
     Playback,
     Browser,
     Export,
-    CutList,
+    /// Files of the side that were not saved.
+    Save,
     Faults,
     Names,
     Time,
@@ -214,10 +209,18 @@ impl SlicerApp {
 
         let mut right = ui.new_child(UiBuilder::new().id_salt("top_right").max_rect(bar).layout(Layout::right_to_left(Align::Center)));
         right.spacing_mut().item_spacing.x = space::XS;
-        let (save, options) = w::save_button(&mut right, "Save", "Save cut lists and titles", "Save options", held);
-        if save.clicked() || options.clicked() {
-            self.dialog = Some(Dialog::Save);
+        let no_file = held.or((self.side_path().is_none()).then_some("The demo side can't be saved"));
+        let why = no_file.or(self.no_kind());
+        let (save, options) = w::save_button(&mut right, "Save", "Save cut lists, titles and fault list", "Save options", why, no_file);
+        if save.clicked() {
+            self.save(right.ctx(), None);
         }
+        let open = std::mem::take(&mut self.open_save_menu).then_some(egui::SetOpenCommand::Bool(true));
+        let mut menu = egui::Popup::menu(&options).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        if open.is_some() {
+            menu = menu.open_memory(open);
+        }
+        menu.show(|ui| self.save_menu(ui));
         right.add_space(space::S);
         let (name, dot) = match self.updates.announced() {
             Some(r) => (format!("Settings, version {} available", r.version), Some(Dot::Changed)),
@@ -271,11 +274,20 @@ impl SlicerApp {
         let room = Rect::from_min_max(bar.min, egui::pos2(x - space::M, bar.bottom()));
         let mut left = ui.new_child(UiBuilder::new().id_salt("top_left").max_rect(room).layout(Layout::left_to_right(Align::Center)));
         if w::button(&mut left, Kind::Secondary, "Open…", "Open a vinyl side", None).clicked() {
-            self.open_dialog();
+            self.leave(left.ctx(), Leave::Pick);
         }
         if let Some(a) = &self.audio {
             w::side_name(&mut left, &a.name);
         }
+    }
+
+    /// The file types Save writes beside the titles file.
+    fn save_menu(&mut self, ui: &mut Ui) {
+        ui.set_width(180.0);
+        w::checkbox(ui, &mut self.sidecar.cue, "CUE sheet", "", None);
+        w::checkbox(ui, &mut self.sidecar.markers, "RX marker list", "", None);
+        w::checkbox(ui, &mut self.sidecar.llc, "LosslessCut project", "", None);
+        w::checkbox(ui, &mut self.save_faults_too, "Fault list", "", None);
     }
 
     // ------------------------------------------------------------------ strip and panel
@@ -414,8 +426,8 @@ impl SlicerApp {
     }
 
     fn footer_content(&mut self, ui: &mut Ui) {
-        /// The clip light, the save state and the gaps around them.
-        const BESIDE_METER: f32 = 34.0 + 80.0 + 48.0 + 3.0 * space::M;
+        /// The clip light, the meter's value and the gaps around them and the save state.
+        const BESIDE_METER: f32 = 34.0 + 48.0 + 3.0 * space::M;
         const FORMAT_W: f32 = 168.0;
         let bar = ui.available_rect_before_wrap();
         ui.allocate_rect(bar, egui::Sense::hover());
@@ -438,20 +450,38 @@ impl SlicerApp {
                 w::footer_text(ui, &text);
             });
         }
-        let width = (room.width() - format_w - BESIDE_METER).clamp(48.0, 192.0);
+        let state = self.save_state();
+        let state_w = w::footer_width(&left, &state).max(80.0);
+        let width = (room.width() - format_w - BESIDE_METER - state_w).clamp(48.0, 192.0);
         w::meter(&mut left, self.meter.db, METER_FLOOR_DB, width);
         if w::clip_light(&mut left, self.meter.clipped).clicked() {
             self.meter.clipped = false;
         }
 
-        // Until there is one Save, the state only knows whether anything was changed.
-        if self.audio.is_some() && !self.history.can_undo() {
+        if !state.is_empty() {
             let rest = Rect::from_min_max(egui::pos2(left.min_rect().right() + space::M, bar.top()), room.max);
-            let middle = Rect::from_center_size(bar.center(), Vec2::new(80.0, bar.height()));
+            let middle = Rect::from_center_size(bar.center(), Vec2::new(state_w, bar.height()));
             // In the middle of the window, or of what is left of it.
             let at = if rest.contains_rect(middle) { middle } else { rest };
-            let mut state = ui.new_child(UiBuilder::new().id_salt("foot_state").max_rect(at).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
-            w::footer_text(&mut state, "No changes");
+            let mut ui = ui.new_child(UiBuilder::new().id_salt("foot_state").max_rect(at).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+            w::footer_text(&mut ui, &state);
+        }
+    }
+
+    /// What the footer says about saving. The demo side only knows whether anything was
+    /// changed.
+    fn save_state(&self) -> String {
+        if self.audio.is_none() {
+            return String::new();
+        }
+        if self.side_path().is_none() {
+            return if self.history.can_undo() { String::new() } else { "No changes".into() };
+        }
+        let unsaved = self.unsaved();
+        match (unsaved.is_empty(), self.was_saved) {
+            (false, _) => format!("Unsaved: {}", unsaved.join(", ")),
+            (true, true) => "Saved".into(),
+            (true, false) => "No changes".into(),
         }
     }
 
@@ -513,35 +543,14 @@ impl SlicerApp {
             ui.heading("Drop a vinyl side here");
             ui.add_space(space::S);
             if w::button(ui, Kind::Primary, "Open side…", "WAV, FLAC, AIFF, MP3, Opus and more", None).clicked() {
-                self.open_dialog();
+                self.leave(ui.ctx(), Leave::Pick);
             }
             if w::button(ui, Kind::Secondary, "Try demo side", "Artificial vinyl side with crackle", None).clicked() {
-                self.load_demo();
+                self.leave(ui.ctx(), Leave::Demo);
             }
         });
     }
 
-    // ------------------------------------------------------------------ dialogs
-
-    pub(super) fn dialog_window(&mut self, ctx: &egui::Context) {
-        let Some(dialog) = self.dialog else { return };
-        let title = match dialog {
-            Dialog::Export => "Export",
-            Dialog::Save => "Save",
-            Dialog::Settings => "Settings",
-        };
-        let closed = w::dialog(ctx, title, |ui| match dialog {
-            // The old sections: one Save and the Export dialog replace them.
-            Dialog::Export | Dialog::Save => self.save_section(ui),
-            Dialog::Settings => {
-                self.token_ui(ui);
-                w::section(ui, false, Some("Updates"), |ui| self.updates_section(ui));
-            }
-        });
-        if closed {
-            self.dialog = None;
-        }
-    }
 }
 
 fn body_margin(top: i8) -> Margin {

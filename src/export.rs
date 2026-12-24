@@ -347,42 +347,54 @@ pub struct SidecarChoice {
     pub markers: bool,
 }
 
-impl Sidecars {
-    /// The chosen files, in the order they are written.
-    pub fn chosen(&self, c: SidecarChoice) -> Vec<&Path> {
-        let mut v: Vec<&Path> = Vec::new();
-        if c.cue {
-            v.push(&self.cue);
-        }
-        if c.llc {
-            v.push(&self.llc);
-        }
-        if c.markers {
-            v.push(&self.markers);
-        }
-        v
+/// The chosen cut lists beside the side and what goes into each: CUE, project, markers.
+/// `name` is "<Artist> - <Album>".
+pub fn sidecar_texts(audio: &Path, name: &str, slices: &[Slice], c: SidecarChoice) -> Vec<(std::path::PathBuf, String)> {
+    let paths = sidecars(audio);
+    let file = audio.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut texts = Vec::new();
+    if c.cue {
+        let (performer, album) = split_name(name);
+        texts.push((paths.cue, cue_text(&file, &performer, &album, slices)));
     }
+    if c.llc {
+        texts.push((paths.llc, llc_text(&file, slices)));
+    }
+    if c.markers {
+        texts.push((paths.markers, rx_marker_text(&slices.iter().map(|s| (s.start, s.end)).collect::<Vec<_>>())));
+    }
+    texts
+}
+
+/// Writes `data` to a file of its own beside `path` and renames that over `path`, so that a
+/// failure leaves neither half a file nor the old one destroyed.
+pub fn replace_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let mut n = 0;
+    let (temp, mut file) = loop {
+        let temp = dir.join(format!("vinyl-slicer-{}-{n}.tmp", std::process::id()));
+        match std::fs::File::create_new(&temp) {
+            Ok(file) => break (temp, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => n += 1,
+            Err(e) => return Err(e),
+        }
+    };
+    let written = file.write_all(data).and_then(|()| file.sync_all());
+    drop(file);
+    let done = written.and_then(|()| std::fs::rename(&temp, path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    done
 }
 
 /// Writes the chosen cut lists beside the side. `name` is "<Artist> - <Album>".
 pub fn write_sidecars(audio: &Path, name: &str, slices: &[Slice], c: SidecarChoice) -> Result<Vec<std::path::PathBuf>, String> {
-    let paths = sidecars(audio);
-    let file = audio.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut written = Vec::new();
-    let mut put = |p: &Path, text: String| -> Result<(), String> {
-        std::fs::write(p, text).map_err(|e| format!("{}: {e}", p.display()))?;
-        written.push(p.to_path_buf());
-        Ok(())
-    };
-    if c.cue {
-        let (performer, album) = split_name(name);
-        put(&paths.cue, cue_text(&file, &performer, &album, slices))?;
-    }
-    if c.llc {
-        put(&paths.llc, llc_text(&file, slices))?;
-    }
-    if c.markers {
-        put(&paths.markers, rx_marker_text(&slices.iter().map(|s| (s.start, s.end)).collect::<Vec<_>>()))?;
+    for (p, text) in sidecar_texts(audio, name, slices, c) {
+        std::fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))?;
+        written.push(p);
     }
     Ok(written)
 }
@@ -417,9 +429,14 @@ pub fn parse_track_names(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The track names, one per line, as they are written beside the side.
+pub fn names_text(titles: &[String]) -> String {
+    format!("{}\r\n", titles.join("\r\n"))
+}
+
 /// Files written beside the side (cont'd): writes the track names beside it.
 pub fn write_track_names(path: &Path, titles: &[String]) -> Result<(), String> {
-    std::fs::write(path, format!("{}\r\n", titles.join("\r\n"))).map_err(|e| format!("{}: {e}", path.display()))
+    std::fs::write(path, names_text(titles)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]

@@ -13,6 +13,10 @@ not for developers.
 
 ### Added
 
+- One **Save** for cut lists, track names and the fault list; the arrow beside it
+  picks the file types.
+- A question before unsaved changes are lost: when you open another side or the
+  demo side, drop a file or close the window. The footer says what is unsaved.
 - The Wave to Spectrum setting is remembered for the next start.
 - An output level meter with a clip light that stays until you click it.
 - Opening a side can be canceled.
@@ -26,8 +30,8 @@ not for developers.
 - A new window layout: open, play, undo, export and save are in one bar on top.
   A strip on the right opens one panel at a time (Split, Repair, Titles, File
   info); a dot on it shows missing cuts or a change. Format, level, the Wave to
-  Spectrum slider and zoom are in a footer. Export, Save and Settings (Discogs
-  token and updates) open as dialogs.
+  Spectrum slider and zoom are in a footer. Export and Settings (Discogs token
+  and updates) open as dialogs; "Artist - Album" is in the Titles panel only.
 - Results show as short messages over the waveform that go away by themselves.
   Problems say what to do and stay in a bar above it until solved or dismissed.
 - New Split and Repair panels: sliders with the value beside the name
@@ -75,6 +79,10 @@ not for developers.
 
 ### Fixed
 
+- Splitting again no longer loses titles you typed: they stay with the track that
+  starts at the same place, and names from the names file keep winning over a
+  release.
+- A file that cannot be written completely leaves the old one as it was.
 - A cut can be moved earlier into the track before, by dragging or typing, also a
   hand-added one and with Gapless pauses. Before, it could only be moved later
   there.

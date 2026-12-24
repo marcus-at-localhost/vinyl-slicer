@@ -3,10 +3,12 @@
 //! `panels` (panel contents), `table` (track table) and `wave` (waveform workspace), with the
 //! shared components of `crate::ui`.
 
+mod dialogs;
 mod frame;
 mod info;
 mod panels;
 mod repairs;
+mod save;
 mod split;
 mod table;
 mod titles;
@@ -29,7 +31,9 @@ use crate::faults::{self, Fault};
 use crate::history::History;
 use crate::player::Player;
 use crate::prefs;
+use dialogs::Dialog;
 use frame::About;
+use save::{Leave, Pending, Saved, Then};
 
 const PEAK_BLOCK: usize = 256;
 /// What to do about a typed time that cannot be read.
@@ -247,7 +251,6 @@ const AUTO_DETECT: &str = "Split settings changed";
 #[derive(Clone, PartialEq)]
 struct Doc {
     cuts: Vec<Cut>,
-    start_overrides: BTreeMap<usize, f64>,
     end_overrides: BTreeMap<usize, f64>,
     side_start: f64,
     side_end: f64,
@@ -331,8 +334,6 @@ pub struct SlicerApp {
     /// Where the detection put the start of the first track; elsewhere it was set by hand.
     detected_start: f64,
     cuts: Vec<Cut>,
-    /// Hand-moved start markers per track (track index -> time).
-    start_overrides: std::collections::BTreeMap<usize, f64>,
     /// Hand-moved end markers per track (track index -> time).
     end_overrides: std::collections::BTreeMap<usize, f64>,
     /// Every state of the cut list since the side was loaded (Undo / Redo).
@@ -397,11 +398,29 @@ pub struct SlicerApp {
     level_on: bool,
     /// The tool whose panel is open.
     tool: Option<frame::Tool>,
-    dialog: Option<frame::Dialog>,
+    dialog: Option<Dialog>,
+    /// A save or a leave that waits for the field being typed in.
+    pending: Option<Pending>,
+    /// What the files of the side hold.
+    saved: Saved,
+    /// Something was written since the side was opened.
+    was_saved: bool,
+    /// The files of this side that may be replaced without asking, each with the content
+    /// this window knows.
+    may_replace: BTreeMap<PathBuf, Vec<u8>>,
+    /// "Fault list" in the Save menu.
+    save_faults_too: bool,
+    /// The window closes: no more questions.
+    closing: bool,
+    /// The file picker of "Open…"; tests have one that opens none.
+    pick_side: fn() -> Option<PathBuf>,
+    /// Screenshot review only: the Save menu opens by itself.
+    open_save_menu: bool,
+    /// Why the fault list was not loaded or saved, shown in Repair too.
+    fault_problem: Option<(String, String)>,
     meter: frame::Meter,
     /// Scroll the track table to this row once (selection made in the waveform).
     scroll_table_to: Option<usize>,
-    cutlist_result: Option<Result<String, String>>,
     /// The last export: how many tracks went to which folder, or why it stopped.
     export_result: Option<Result<(usize, PathBuf), String>>,
     /// Give the title field of the selected row keyboard focus once (screenshot review).
@@ -423,8 +442,6 @@ pub struct SlicerApp {
     audition: Option<repairs::Audition>,
     /// Scroll the fault list to this row once.
     scroll_fault_to: Option<usize>,
-    /// The list as last loaded or saved (to show "not saved").
-    faults_saved: Vec<Fault>,
     /// Leave the marked faults out of FLAC / WAV exports.
     export_without_faults: bool,
     /// Check for updates: settings, the last answer and the running check.
@@ -475,7 +492,7 @@ impl SlicerApp {
             app.restore_window();
         }
         if let Some(p) = open {
-            app.start_loading(p);
+            app.leave(&cc.egui_ctx, Leave::Open(p));
         } else if app.shot.is_some() {
             app.screenshot_state(&cc.egui_ctx);
         }
@@ -505,7 +522,6 @@ impl SlicerApp {
             side_end: 0.0,
             detected_start: 0.0,
             cuts: Vec::new(),
-            start_overrides: Default::default(),
             end_overrides: Default::default(),
             history: History::new(),
             titles: Vec::new(),
@@ -554,9 +570,17 @@ impl SlicerApp {
             level_on: true,
             tool: Some(frame::Tool::Split),
             dialog: None,
+            pending: None,
+            saved: Default::default(),
+            was_saved: false,
+            may_replace: Default::default(),
+            save_faults_too: true,
+            closing: false,
+            pick_side: if isolated { || None } else { save::pick_file },
+            open_save_menu: false,
+            fault_problem: None,
             meter: Default::default(),
             scroll_table_to: None,
-            cutlist_result: None,
             export_result: None,
             focus_title_once: false,
             emulate_focus: false,
@@ -566,7 +590,6 @@ impl SlicerApp {
             bypass: false,
             audition: None,
             scroll_fault_to: None,
-            faults_saved: Vec::new(),
             export_without_faults: true,
             updates: updates::Updates::new(offline),
         }
@@ -590,7 +613,7 @@ impl SlicerApp {
     /// The demo state that `--screenshot` captures. For design review,
     /// VINYL_SLICER_SHOT_STATE picks other states (comma separated: empty, loading,
     /// error, none, gap, detection, export, results, focus, titles, release, count, tags,
-    /// info), VINYL_SLICER_SHOT_ZOOM an
+    /// info, changed, unsaved, replace, menu), VINYL_SLICER_SHOT_ZOOM an
     /// enlarged UI scale and VINYL_SLICER_SHOT_MIX the Wave to Spectrum slider (0 to 1); see docs/ui-design.md. Without them nothing changes.
     fn screenshot_state(&mut self, ctx: &egui::Context) {
         let states = std::env::var("VINYL_SLICER_SHOT_STATE").unwrap_or_default().to_ascii_lowercase();
@@ -657,12 +680,11 @@ impl SlicerApp {
             self.spectro_mix = 0.5;
         }
         if has("export") {
-            self.dialog = Some(frame::Dialog::Export);
+            self.dialog = Some(Dialog::Export);
             self.export_job = Some(Arc::new(Mutex::new(ExportStatus { done: 2, total: 5, ..Default::default() })));
         }
         if has("results") {
-            self.dialog = Some(frame::Dialog::Export);
-            self.cutlist_result = Some(Err("Demo.cue: access denied".into()));
+            self.dialog = Some(Dialog::Export);
             self.export_result = Some(Ok((5, PathBuf::from("Music").join("Demo"))));
         }
         if has("focus") {
@@ -715,9 +737,30 @@ impl SlicerApp {
         if has("update") {
             // A newer version was found by the background check: the dot on Settings and
             // the open dialog with its release notes (no network).
-            self.dialog = Some(frame::Dialog::Settings);
+            self.dialog = Some(Dialog::Settings);
             self.updates.prefs.last_check = 1_796_720_400; // 2026-12-08 09:00 UTC
             self.updates.found = Some(updates::demo_found());
+        }
+        if ["changed", "unsaved", "replace", "menu"].into_iter().any(has) {
+            // The demo side as if it had a file, which is never read or written.
+            if let Some(a) = self.audio.as_mut().and_then(Arc::get_mut) {
+                a.path = Some(std::env::temp_dir().join("vinyl-slicer-shot").join("Side A.flac"));
+            }
+            self.mark_saved();
+            if has("menu") {
+                self.open_save_menu = true;
+            } else {
+                self.add_cut(41.3);
+                self.faults = vec![Fault::manual(60.95, 61.32)];
+                self.record("Fault marked");
+            }
+            if has("unsaved") {
+                self.dialog = Some(Dialog::Unsaved(Leave::Close));
+            }
+            if has("replace") {
+                let files = vec!["Side A.cue".into(), "Side A.txt".into()];
+                self.dialog = Some(Dialog::Replace { files, then: Then::Save(None) });
+            }
         }
         // Last, so that it wins over what the states above set. Nothing saves it.
         if let Some(mix) = shot_mix(std::env::var("VINYL_SLICER_SHOT_MIX").ok().as_deref()) {
@@ -729,6 +772,7 @@ impl SlicerApp {
 
     fn start_loading(&mut self, path: PathBuf) {
         self.discogs_job = None;
+        self.fault_job = None;
         let slot: LoadSlot = Arc::new(Mutex::new(None));
         let out = slot.clone();
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -742,18 +786,9 @@ impl SlicerApp {
         self.loading = Some((name, slot));
     }
 
-    fn open_dialog(&mut self) {
-        if let Some(p) = rfd::FileDialog::new()
-            .set_title("Open vinyl side")
-            .add_filter("Audio", &["wav", "flac", "aif", "aiff", "mp3", "ogg", "opus", "m4a", "caf", "mka", "wma"])
-            .pick_file()
-        {
-            self.start_loading(p);
-        }
-    }
-
     fn load_demo(&mut self) {
         self.discogs_job = None;
+        self.fault_job = None;
         let slot: LoadSlot = Arc::new(Mutex::new(None));
         let out = slot.clone();
         std::thread::spawn(move || {
@@ -788,7 +823,7 @@ impl SlicerApp {
         // Another side ends what was about the one before: its dialogs and problems.
         self.dialog = None;
         self.problem.take_if(|p| {
-            matches!(p.about, About::Open | About::Time | About::Repeat { .. } | About::Export | About::CutList | About::Faults | About::Names | About::Release)
+            matches!(p.about, About::Open | About::Time | About::Repeat { .. } | About::Export | About::Save | About::Faults | About::Names | About::Release)
         });
         // A search or a release still loading for the side before is dropped with it.
         self.discogs_job = None;
@@ -808,7 +843,8 @@ impl SlicerApp {
         self.titles.clear();
         self.edited = false;
         self.selected = None;
-        self.cutlist_result = None;
+        self.may_replace.clear();
+        self.was_saved = false;
         self.export_result = None;
         self.album = a
             .path
@@ -842,6 +878,7 @@ impl SlicerApp {
                     self.titles[..n].clone_from_slice(&names[..n]);
                     names_read = n;
                     self.names_read = names;
+                    self.remember_names_file(&p, &text);
                 }
             }
         }
@@ -854,6 +891,7 @@ impl SlicerApp {
         if used {
             self.follow_release(before.as_deref());
         }
+        self.mark_saved();
     }
 
     /// Takes the release on to the side just opened, if its file is named like the one
@@ -960,6 +998,7 @@ impl SlicerApp {
         let (Some(a), Some(an)) = (&self.audio, &self.analysis) else { return };
         let d = detect::detect(an, a.duration(), &self.settings);
         let (start, end, cuts) = detect::place(&d, a.duration(), &self.settings);
+        let (old_titles, old_starts) = (std::mem::take(&mut self.titles), self.track_starts());
         self.threshold_db = d.threshold_db;
         self.side_start = start;
         self.detected_start = start;
@@ -971,10 +1010,55 @@ impl SlicerApp {
         self.applied = self.settings.clone();
         self.edited = false;
         self.selected = None;
-        self.start_overrides.clear();
         self.end_overrides.clear();
-        self.fit_titles();
-        self.apply_discogs_titles();
+        self.retitle(&old_titles, &old_starts);
+    }
+
+    /// Where each track starts: the side start, then the cuts.
+    fn track_starts(&self) -> Vec<f64> {
+        std::iter::once(self.side_start).chain(self.cuts.iter().map(|c| c.pos)).collect()
+    }
+
+    /// The titles of a side that was split again, from those it had (`old`, with where
+    /// their tracks started):
+    /// - A title typed by hand (one that is no placeholder, release or names file title
+    ///   in its place) goes to the track that starts at the same place. Where none does,
+    ///   it keeps its number, unless the release or the names file names that track.
+    /// - A names file that was read wins over the release, unless a release was loaded
+    ///   after it.
+    /// - Else the release names the tracks in their order, else they have placeholders.
+    fn retitle(&mut self, old: &[String], starts: &[f64]) {
+        /// Starts closer than this are the same place.
+        const SAME_PLACE_S: f64 = 1.0;
+        let release = self.release_titles();
+        let file = &self.names_read;
+        let in_use = old.iter().zip(file).any(|(t, f)| t == f);
+        let replaced = old.iter().zip(&release).zip(file).any(|((t, r), f)| t == r && r != f);
+        let file_wins = in_use && !replaced;
+        let new_starts = self.track_starts();
+        let mut titles: Vec<String> = (0..new_starts.len())
+            .map(|i| file.get(i).filter(|_| file_wins).or(release.get(i)).cloned().unwrap_or_else(|| save::placeholder(i)))
+            .collect();
+        let typed = old.iter().enumerate().filter(|&(i, t)| *t != save::placeholder(i) && release.get(i) != Some(t) && file.get(i) != Some(t));
+        let mut taken = vec![false; titles.len()];
+        let mut homeless = Vec::new();
+        for (i, title) in typed {
+            let away = |j: usize| (new_starts[j] - starts[i]).abs();
+            let nearest = (0..titles.len()).filter(|&j| !taken[j] && away(j) <= SAME_PLACE_S).min_by(|&a, &b| away(a).total_cmp(&away(b)));
+            match nearest {
+                Some(j) => {
+                    titles[j] = title.clone();
+                    taken[j] = true;
+                }
+                None => homeless.push((i, title)),
+            }
+        }
+        for (i, title) in homeless {
+            if titles.get(i) == Some(&save::placeholder(i)) && !taken[i] {
+                titles[i] = title.clone();
+            }
+        }
+        self.titles = titles;
     }
 
     // ------------------------------------------------------------------ Discogs
@@ -1122,14 +1206,6 @@ impl SlicerApp {
         self.token_in_user_env = discogs::user_token().is_some();
     }
 
-    fn fit_titles(&mut self) {
-        let n = self.cuts.len() + 1;
-        self.titles.truncate(n);
-        while self.titles.len() < n {
-            self.titles.push(format!("Track {:02}", self.titles.len() + 1));
-        }
-    }
-
     /// Track regions (start, end) as the marker list of iZotope RX or LosslessCut has them:
     /// every track has a start and an end marker of its own.
     fn slices(&self) -> Vec<(f64, f64)> {
@@ -1140,9 +1216,6 @@ impl SlicerApp {
         let mut out = r;
         for (i, e) in self.end_overrides.iter() {
             if let Some(x) = out.get_mut(*i) { x.1 = *e; }
-        }
-        for (i, s) in self.start_overrides.iter() {
-            if let Some(x) = out.get_mut(*i) { x.0 = *s; }
         }
         // A track never runs into the next one.
         for i in 1..out.len() {
@@ -1156,7 +1229,6 @@ impl SlicerApp {
     /// Moves the start of track `i`. A track starts at its cut (the numbered flag at the
     /// bottom), so the cut moves along; the first track starts at the side start.
     fn set_start(&mut self, i: usize, t: Option<f64>) {
-        self.start_overrides.remove(&i);
         let Some(t) = t else { return };
         if i == 0 {
             self.side_start = t;
@@ -1188,7 +1260,6 @@ impl SlicerApp {
     fn doc(&self) -> Doc {
         Doc {
             cuts: self.cuts.clone(),
-            start_overrides: self.start_overrides.clone(),
             end_overrides: self.end_overrides.clone(),
             side_start: self.side_start,
             side_end: self.side_end,
@@ -1206,7 +1277,6 @@ impl SlicerApp {
 
     fn restore(&mut self, d: &Doc) {
         self.cuts = d.cuts.clone();
-        self.start_overrides = d.start_overrides.clone();
         self.end_overrides = d.end_overrides.clone();
         self.side_start = d.side_start;
         self.side_end = d.side_end;
@@ -1296,27 +1366,24 @@ impl SlicerApp {
         self.record(format!("Split at {}", fmt_time(t)));
     }
 
-    /// Track indices >= `from` move up (insert) or down (remove) in both override maps.
+    /// Track indices >= `from` move up (insert) or down (remove) among the hand-set ends.
     fn shift_overrides(&mut self, from: usize, up: bool) {
-        let fix = |m: &mut std::collections::BTreeMap<usize, f64>| {
-            if up {
-                let keys: Vec<usize> = m.keys().copied().filter(|k| *k >= from).collect();
-                for k in keys.into_iter().rev() {
-                    let v = m.remove(&k).unwrap();
-                    m.insert(k + 1, v);
-                }
-            } else {
-                // The entry of the track that goes, before the next one takes its index.
-                m.remove(&from);
-                let keys: Vec<usize> = m.keys().copied().filter(|k| *k > from).collect();
-                for k in keys {
-                    let v = m.remove(&k).unwrap();
-                    m.insert(k - 1, v);
-                }
+        let m = &mut self.end_overrides;
+        if up {
+            let keys: Vec<usize> = m.keys().copied().filter(|k| *k >= from).collect();
+            for k in keys.into_iter().rev() {
+                let v = m.remove(&k).unwrap();
+                m.insert(k + 1, v);
             }
-        };
-        fix(&mut self.start_overrides);
-        fix(&mut self.end_overrides);
+        } else {
+            // The entry of the track that goes, before the next one takes its index.
+            m.remove(&from);
+            let keys: Vec<usize> = m.keys().copied().filter(|k| *k > from).collect();
+            for k in keys {
+                let v = m.remove(&k).unwrap();
+                m.insert(k - 1, v);
+            }
+        }
     }
 
     fn remove_cut(&mut self, i: usize) {
@@ -1352,9 +1419,10 @@ impl SlicerApp {
         self.look_for_names_file();
         match std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display())).and_then(|t| {
             let names = export::parse_track_names(&t);
-            if names.is_empty() { Err(format!("{} contains no track names", p.display())) } else { Ok(names) }
+            if names.is_empty() { Err(format!("{} contains no track names", p.display())) } else { Ok((names, t)) }
         }) {
-            Ok(names) => {
+            Ok((names, text)) => {
+                self.remember_names_file(&p, &text);
                 let n = names.len().min(self.titles.len());
                 self.titles[..n].clone_from_slice(&names[..n]);
                 self.names_read = names;
@@ -1380,66 +1448,8 @@ impl SlicerApp {
             .collect()
     }
 
-    fn confirm_overwrite(existing: &[String]) -> bool {
-        if existing.is_empty() {
-            return true;
-        }
-        let list = existing.iter().take(8).cloned().collect::<Vec<_>>().join("\n");
-        let more = if existing.len() > 8 { format!("\n… and {} more", existing.len() - 8) } else { String::new() };
-        rfd::MessageDialog::new()
-            .set_title("Overwrite files?")
-            .set_description(format!("These files exist and will be replaced:\n\n{list}{more}"))
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .show()
-            == rfd::MessageDialogResult::Yes
-    }
-
-    /// CUE / LosslessCut project / RX marker list beside the side; nothing is re-encoded.
-    fn save_cut_list(&mut self) {
-        let Some(path) = self.audio.as_ref().and_then(|a| a.path.clone()) else { return };
-        let paths = export::sidecars(&path);
-        let existing: Vec<String> = paths
-            .chosen(self.sidecar)
-            .into_iter()
-            .filter(|p| p.exists())
-            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
-            .collect();
-        if !Self::confirm_overwrite(&existing) {
-            return;
-        }
-        let result = match export::write_sidecars(&path, &self.album, &self.titled_slices(), self.sidecar) {
-            Ok(w) => {
-                let mut w = w;
-                // The names go beside the side, so the next start finds them again.
-                let names_path = export::sidecars(&path).names;
-                match export::write_track_names(&names_path, &self.titles) {
-                    Ok(()) => {
-                        self.names_file_there = true;
-                        w.push(names_path);
-                        Ok(format!(
-                            "Saved: {}",
-                            w.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>().join(", ")
-                        ))
-                    }
-                    Err(e) => Err(e.to_string()),
-                }
-            }
-            Err(e) => Err(e.to_string()),
-        };
-        match &result {
-            Ok(_) => {
-                self.solved(About::CutList);
-                self.toast("Cut list saved");
-            }
-            Err(e) => {
-                let fix = "Check that the folder of the side can be written to, then save again.";
-                self.report(About::CutList, "Cut list not saved", fix).cause = e.clone();
-            }
-        }
-        self.cutlist_result = Some(result.map_err(|e| without_folder(&e, &path)));
-    }
-
-    fn start_export(&mut self) {
+    /// Exports the tracks; files that exist are asked about, unless they are in `replace`.
+    fn start_export(&mut self, replace: &[String]) {
         let Some(a) = self.audio.clone() else { return };
         let folder = match &self.out_dir {
             Some(d) => d.clone(),
@@ -1469,7 +1479,8 @@ impl SlicerApp {
             .filter(|p| p.exists())
             .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
-        if !Self::confirm_overwrite(&existing) {
+        if existing.iter().any(|f| !replace.contains(f)) {
+            self.dialog = Some(Dialog::Replace { files: existing, then: Then::Export });
             return;
         }
 
@@ -1641,8 +1652,13 @@ impl SlicerApp {
 
     fn handle_input(&mut self, ctx: &egui::Context) {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
+        // The first of several. An open question is answered first.
         if let Some(p) = dropped.into_iter().next() {
-            self.start_loading(p);
+            if matches!(self.dialog, Some(Dialog::Unsaved(_) | Dialog::Replace { .. })) {
+                self.toast("Answer the question first");
+            } else {
+                self.leave(ctx, Leave::Open(p));
+            }
         }
         // Never take keys away from a dialog, a text field or another focused control.
         if self.audio.is_none() || self.dialog.is_some() || ctx.memory(|m| m.focused().is_some()) {
@@ -1736,6 +1752,11 @@ impl SlicerApp {
 }
 
 impl eframe::App for SlicerApp {
+    /// Also called while the window is minimized, when `ui` is not.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.guard_close(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.draw(ui);
     }
@@ -1750,6 +1771,16 @@ impl SlicerApp {
             ctx.input_mut(|i| i.focused = true);
         }
         let tool = self.tool;
+        self.guard_close(&ctx);
+        // The focused field is left before it is drawn, so that it applies what was typed.
+        let due = self.pending.take();
+        if due.is_some() {
+            ctx.memory_mut(|m| {
+                if let Some(field) = m.focused() {
+                    m.surrender_focus(field);
+                }
+            });
+        }
         if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(true)))) {
             self.look_for_names_file();
         }
@@ -1768,7 +1799,7 @@ impl SlicerApp {
         }
         self.meter.live = playing;
         // Nothing is saved from a side that is about to be replaced.
-        if self.loading.is_some() && matches!(self.dialog, Some(frame::Dialog::Export | frame::Dialog::Save)) {
+        if self.loading.is_some() && matches!(self.dialog, Some(Dialog::Export | Dialog::Replace { then: Then::Export, .. })) {
             self.dialog = None;
         }
 
@@ -1807,6 +1838,11 @@ impl SlicerApp {
             self.show_toast(&ctx, lane);
         });
         self.dialog_window(&ctx);
+        match due {
+            Some(Pending::Save(then)) => self.save(&ctx, then),
+            Some(Pending::Leave(to)) => self.leave(&ctx, to),
+            None => {}
+        }
         self.drop_overlay(&ctx);
         self.route_links(&ctx);
 
@@ -1887,14 +1923,6 @@ fn found_text(tracks: usize, unsure: usize, names: usize, faults: usize) -> Stri
         }
     }
     text
-}
-
-/// An error about a file beside `side`, without the folder of the side in it.
-fn without_folder(error: &str, side: &Path) -> String {
-    match side.parent().filter(|d| !d.as_os_str().is_empty()) {
-        Some(dir) => error.replace(&format!("{}{}", dir.display(), std::path::MAIN_SEPARATOR), ""),
-        None => error.to_string(),
-    }
 }
 
 /// Lossy formats by file extension.
