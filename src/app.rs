@@ -1460,7 +1460,7 @@ impl SlicerApp {
         }
     }
 
-    /// Track regions (start, end) as the marker list of iZotope RX or LosslessCut has them:
+    /// Track regions (start, end) as the RX marker list and the LosslessCut project have them:
     /// every track has a start and an end marker of its own.
     fn slices(&self) -> Vec<(f64, f64)> {
         let cuts: Vec<(f64, f64)> = self.cuts.iter().map(|c| (c.pos, c.gap_start())).collect();

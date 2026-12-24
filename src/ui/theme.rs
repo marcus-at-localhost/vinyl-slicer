@@ -67,8 +67,6 @@ pub mod space {
     pub const M: f32 = 12.0;
     pub const L: f32 = 16.0;
     pub const XL: f32 = 24.0;
-    #[allow(dead_code)] // Part of the documented scale; the next layout that needs it uses it.
-    pub const XXL: f32 = 32.0;
 }
 
 /// Control metrics.
@@ -303,7 +301,7 @@ pub fn image_tint(opacity: f32) -> Color32 {
 }
 
 /// The contrast ratio of two opaque colors (WCAG 2), from 1 to 21.
-#[allow(dead_code)] // The palette test checks with it; a later task of the redesign does too.
+#[cfg(test)]
 pub fn contrast(a: Color32, b: Color32) -> f32 {
     fn luminance(c: Color32) -> f32 {
         let linear = |v: u8| {
