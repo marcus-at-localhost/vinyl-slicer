@@ -491,7 +491,7 @@ mod tests {
 
     #[test]
     fn demo_side_end_to_end() {
-        let dir = std::env::temp_dir().join("vinyl-slicer-test");
+        let dir = std::env::temp_dir().join(format!("vinyl-slicer-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let wav = dir.join("The Testers - Demo.wav");
@@ -545,6 +545,7 @@ mod tests {
         std::fs::write(&paths_placeholder(&dir), "Only One\n").unwrap();
         let Mode::Cli(o) = parse(vec![wav.display().to_string(), "--print".into()]).unwrap() else { panic!() };
         assert_eq!(run(o), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn paths_placeholder(dir: &Path) -> PathBuf {

@@ -803,7 +803,7 @@ mod tests {
     #[test]
     fn a_track_file_leaves_out_the_marked_faults_and_nothing_else() {
         let a = crate::audio::demo();
-        let dir = std::env::temp_dir().join("vinyl-slicer-faults-export");
+        let dir = std::env::temp_dir().join(format!("vinyl-slicer-faults-export-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let slice = Slice { start: 10.0, end: 20.0, title: "T".into() };
         let r = a.rate as usize;
@@ -820,6 +820,7 @@ mod tests {
         let same = dir.join("same.wav");
         write_slice(&a, &slice, 1, 1, Format::Wav, 0.0, None, &same, &other).unwrap();
         assert_eq!(std::fs::read(&same).unwrap(), std::fs::read(&without).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
     fn track_names_from_text() {
