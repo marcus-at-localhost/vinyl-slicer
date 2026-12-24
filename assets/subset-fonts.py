@@ -8,8 +8,9 @@ Inter release (4.1), PHOSPHOR_TTF is the Regular TTF of @phosphor-icons/web (2.1
 The icon code points are read from src/ui/icons.rs; add the constant there first.
 The files are written next to this script.
 
-Inter is changed in two ways, because egui cannot switch on OpenType features:
-digits and the signs inside times and values use the glyphs of the `tnum` feature,
+Inter is changed in three ways. Its TrueType hinting is removed: at 13 pixels it makes
+the letters a pixel taller at the same width, so they look condensed. The other two
+are there because egui cannot switch on OpenType features: digits and the signs inside times and values use the glyphs of the `tnum` feature,
 and those glyphs are not kerned, so that values do not jump while they change.
 """
 
@@ -115,6 +116,7 @@ def inter(source, out):
     use_tabular_digits(font)
     opts = options()
     opts.layout_features = LAYOUT_FEATURES
+    opts.hinting = False
     write(font, INTER_UNICODES, opts, out)
     font = TTFont(out, recalcTimestamp=False)
     cmap = font.getBestCmap()

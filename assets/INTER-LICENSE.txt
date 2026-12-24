@@ -1,7 +1,7 @@
 Note for Vinyl Slicer: inter-regular.ttf and inter-semibold.ttf beside this file are
 modified versions of Inter 4.1: subsets in which the default digits (and colon, period,
-comma, plus and minus) are the tabular ones and are not kerned. They are built by
-subset-fonts.py. The license of Inter follows and applies to them.
+comma, plus and minus) are the tabular ones and are not kerned, without TrueType
+hinting. They are built by subset-fonts.py. The license of Inter follows and applies to them.
 
 Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
 

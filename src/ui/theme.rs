@@ -351,6 +351,17 @@ mod tests {
         ctx.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, Color32::WHITE).size().x)
     }
 
+    /// Inter's own hinting makes 13-pixel text taller at the same width: it looks condensed.
+    #[test]
+    fn inter_is_bundled_without_hinting() {
+        for font in [INTER_REGULAR, INTER_SEMIBOLD] {
+            let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+            for entry in font[12..12 + 16 * tables].chunks(16) {
+                assert!(![b"cvt ", b"fpgm", b"prep"].iter().any(|t| entry.starts_with(*t)), "{:?}", &entry[..4]);
+            }
+        }
+    }
+
     #[test]
     fn digits_have_one_width_in_both_inter_faces() {
         let ctx = context();

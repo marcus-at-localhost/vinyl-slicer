@@ -13,6 +13,7 @@ person using the program, not for developers.
 ### Changed
 
 - Blue buttons are a deeper blue with white text, which is easier on the eye.
+- Text has its natural proportions. Small text looked too narrow before.
 
 ## [0.9.0] - 2026-12-24
 
