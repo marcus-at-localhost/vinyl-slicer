@@ -7,8 +7,8 @@ program.
 
 Contents: [Code structure](#code-structure), [Shared controls](#shared-controls-srcuiwidgetsrs),
 [Drawing](#drawing), [Icons and fonts](#icons-and-fonts), [Mouse, keys and edits](#mouse-keys-and-edits),
-[Panels and dialogs](#panels-and-dialogs), [Export](#export), [Saving and leaving a side](#saving-and-leaving-a-side),
-[Check screenshots](#check-screenshots).
+[Panels and dialogs](#panels-and-dialogs), [Export](#export), [Saved cuts](#saved-cuts),
+[Saving and leaving a side](#saving-and-leaving-a-side), [Check screenshots](#check-screenshots).
 
 ## Code structure
 
@@ -24,6 +24,7 @@ export). It also puts the frame together. The other parts of the window are in `
 - `frame.rs`: top bar, strip, panel, footer, empty start, dialogs, toast and problem bar
 - `split.rs`: the Split panel
 - `save.rs`: Save, the unsaved state and leaving a side
+- `cutbar.rs`: the bar for saved cuts
 - `dialogs.rs`: the dialogs
 - `table.rs`: the track table
 - `wave.rs`: the waveform workspace
@@ -40,6 +41,8 @@ Other modules:
 - `src/player.rs` jumps over the same removals with the same crossfade. It can loop a range.
 - `src/update.rs` asks GitHub for the releases (ETag cache, settings, version comparison).
   It does not use the window.
+- `src/saved.rs` reads the cut lists beside a side and decides which list counts. It does not
+  use the window. The window and the command line share it.
 - `src/prefs.rs` knows the settings folder and remembers the view in `window.txt`.
 - `src/history.rs` keeps the states of the cut list for Undo and Redo. It is generic and has
   its own tests. `SlicerApp` saves a `Doc` (cut list, titles, detection settings) in it and
@@ -54,6 +57,7 @@ Other modules:
   choice from a small number).
 - Values: `slider` (`SliderSpec`), `checkbox`, `field_row`, `value_row`, `progress`,
   `problem`.
+- Bars: `problem_bar`, `notice_bar`.
 - Frame: `side_name`, `time_display`, `footer_text`, `footer_value`, `meter`,
   `clip_light`, `mix_slider`, `modal`.
 - Structure: `panel_header`, `section`, `fold`.
@@ -370,6 +374,25 @@ file must agree with all of these conditions:
 - It is not from this process.
 - Nothing wrote to it for a day.
 
+## Saved cuts
+
+`load_saved_cuts` (`app.rs`) calls `saved::read` when a side opens, after the detection.
+
+- `saved::read` takes the marker list if it fits the side, else the CUE sheet. It decodes
+  UTF-8, UTF-16 with a byte order mark, and Windows-1252.
+- `place_saved` puts the cuts in place of the found ones. They count as hand-set, so the
+  sliders do not replace them.
+- `from_saved` is true while the saved cuts are in use. It is part of the edit history. Thus
+  the bar and the panel notes follow Undo and Redo.
+- A list with touching tracks sets "Pauses" to "Keep" for this side. `own_gapless` keeps the
+  choice of the user for the next split.
+- `take_names` merges the titles file and the CUE titles. A placeholder line takes the CUE
+  title of its track.
+- `CutBar` (`app/cutbar.rs`) says which bar shows. A button of the bar waits for a field that
+  the user still types in.
+- After a save, `older_list` checks which cuts the next opening gives. If they differ and
+  their list was not written, a problem says so.
+
 ## Saving and leaving a side
 
 The code is in `app/save.rs`.
@@ -399,8 +422,8 @@ program reads them without changes. The file cannot keep a line break in a title
 stays unsaved, with a problem.
 
 **Unsaved** is each difference from the side as it opened, or from the last state that the program
-wrote. "As it opened" means after a release followed to it and after the program read a names
-file. The undo history has no effect. The code compares times to half a sample.
+wrote. "As it opened" means with its saved cuts, after a release followed to it and after the
+program read a names file. The undo history has no effect. The code compares times to half a sample.
 
 - The tracks count as saved when the program wrote each chosen list and the titles file, and at
   least one list was chosen.
@@ -488,6 +511,7 @@ For a design review, these environment variables select other states. Without th
 | `count` | The same with one more track |
 | `tags` | The open fold "Your own tags" |
 | `info` | The File info panel |
+| `saved-cuts` | The demo side as if its files held the cuts: the bar `Saved cuts loaded`, dated Dec 24 |
 | `update` | An artificial newer version: the dot on Settings and the Settings dialog, no network |
 
 After a UI change, look at the changed screen with the demo side. Use the normal size, 960 x 600,
@@ -508,3 +532,4 @@ Sizes are the window size. If there is no size, it is 1440 x 900.
 | `skip-check.png`, `thump-check.png` | `skip`, `thump` | 1113 x 524 + 0 + 96 |
 | `titles.png` | `titles`, at 960 x 900 | table (632 x 244 + 0 + 620) left of the panel (280 x 488 + 632 + 44), 16 apart on a 928 x 488 canvas |
 | `export.png` | `export-dialog` | 392 x 359 + 524 + 271 |
+| `saved-cuts.png` | `saved-cuts`, at 960 x 600 | whole window |

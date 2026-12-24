@@ -19,6 +19,7 @@ One side, open and split into five tracks. Flags mark where each track starts an
 - **Repairs skips.** Finds places where the needle jumped back. Playback leaves them out, and so do the FLAC or WAV files that you export in the window.
 - **Titles and tags** from Discogs or from a text file.
 - **Cut lists** that leave the audio alone: CUE sheet, iZotope RX marker list, LosslessCut project.
+- **Saved cuts come back** when you open a side again.
 - **Track files** as FLAC or WAV, or in the original format without re-encoding (with `ffmpeg`).
 - **Command line** for single files and whole folders.
 
@@ -133,7 +134,7 @@ vinyl-slicer "Artist - Album - Side B.flac" --discogs 25004809 --split tracks
   - **Export…** and Settings (the gear)
   - **Save cut list** (only **Save** in a very narrow window)
 
-  Save is blue while something is not saved. `Saved files differ` in the bottom line means that the files beside your recording do not hold the cuts that you see. The program does not read back the cuts that you set by hand when you open a side again. Be careful not to replace them when you save.
+  Save is blue while something is not saved. `Saved files differ` in the bottom line means that Save would change a file beside your recording. See [Open a side again](#open-a-side-again).
 - **Waveform:** at the top is a small picture of the whole side. Drag in it to move the view. Below it are the time and the flags. A flag that points right is the start of a track. A flag that points left is its end. The number is the track number.
 - **Track list:** title, start, end and length. Type into a title or a time to change it. The buttons above the list act on the selected track:
   - **Play track**
@@ -176,6 +177,8 @@ The **Split** panel changes how this works:
 Double-click a slider to reset it. Click its value to type a new one. Click the reset icon at the top of the panel to reset all sliders. **Level and threshold** shows or hides the two lines.
 
 The program splits the side again when you move a slider. This stops after you change a cut by hand, so that you do not lose your work. A change by hand is a track that you add or join, or a start or end that you move or type. Click **Split again** to replace your cuts. **Undo** brings them back. Only **Pauses** and **Post-roll** continue to act immediately.
+
+[Saved cuts](#open-a-side-again) count as cuts set by hand. For them, only **Pauses** acts immediately.
 
 If you ask for more tracks than there are pauses, the panel shows a message, for example `3 of 5 pauses found`. Double-click the waveform to add the missing cuts.
 
@@ -250,7 +253,7 @@ A jump forward repeats nothing. The program finds it only if the needle knocks w
 
 A loaded release fills in the titles.
 
-- The program writes **Artist - Album** into cut lists. The file name is the initial value.
+- The program writes **Artist - Album** into cut lists. The file name is the initial value. Saved cuts bring it back from the CUE sheet.
 - **Read from file** takes the titles from `<name>-tracks.txt` beside your recording (see [Track names](#track-names-and-discogs-tagging)). The program also reads such a file automatically when you open the side.
 - **Release link:** find your record on Discogs, copy the link of its page and paste it here. You can also type the release number. Use the page of one version. A link with `/master/` is for all versions together. Then press `Enter` or click **Load release**.
 - **Side in file:** which side of the record your file holds, or **All**.
@@ -273,6 +276,8 @@ The program uses a loaded release for the next file only in one case. That file 
 
 The program asks before it replaces a file with different content. It also asks when you have unsaved changes and open another side or close the window. You cannot save the demo side.
 
+Save can leave a list unchanged that counts when you [open the side again](#open-a-side-again). If that list holds other cuts, the program tells you: `Older marker list has other cuts` or `Older CUE sheet has other cuts`. Choose that list in the Save menu too, and save again.
+
 **Export…** writes one audio file per track:
 
 ![The Export dialog: format FLAC, WAV or Original, the folder, four checkboxes and the Export button](docs/export.png)
@@ -290,6 +295,29 @@ Export asks before it replaces files. The top bar shows the progress and a butto
 Original has no fades and keeps the faults. If the cuts must be exact, select **FLAC** or **WAV**. The files are larger, but the cuts are where you set them.
 
 **Lossy recordings** (MP3, AAC, Ogg, Opus): FLAC or WAV makes the files larger and the cuts exact. It does not make the sound better. If `ffmpeg` is available, the program selects **Original** for that side only. The next lossless side uses your own choice again.
+
+### Open a side again
+
+Open a side that has a marker list or a CUE sheet beside it. The program shows the saved cuts and does not use new ones. A bar above the waveform tells you this, with the number of tracks and the date of the list.
+
+![The window with a bar above the waveform: Saved cuts loaded, 5 tracks, Dec 24, and the button Find cuts again](docs/saved-cuts.png)
+
+The demo side as it looks with saved cuts.
+
+- **Find cuts again** finds the pauses with your split settings. The bar then offers **Use saved cuts**. Each button is one step that **Undo** takes back.
+- No file changes until you save.
+
+The files give these things:
+
+| What | Comes from |
+| --- | --- |
+| Cuts | The RX marker list `<name>.txt`, from this program or from iZotope RX. Without one that fits the side, the CUE sheet `<name>.cue` |
+| Titles | The titles file `<name>-tracks.txt`. A CUE sheet with the same number of tracks names the tracks that the file does not name. A line such as `Track 03` for track 3 is not a name |
+| Artist - Album | The CUE sheet |
+
+A CUE sheet has no end for the last track. The program finds that end in the audio. The program writes LosslessCut projects, but it does not read them.
+
+The bar can also show `Saved cuts don't fit this side` or `Can't read saved cuts`. You then see new cuts.
 
 ### Settings
 
@@ -348,6 +376,7 @@ Folder arguments scan `.wav`, `.flac`, `.aif`, `.aiff`, `.mp3`, `.ogg`, `.m4a`, 
 | `--split DIR` | Export one audio file per track into `DIR` (relative paths resolve next to the source file) |
 | `--format flac\|wav\|copy` | Export format for `--split`: `flac` (default), `wav`, or `copy` (stream copy via `ffmpeg`) |
 | `--names FILE` | Read track titles (one per line) from `FILE`. The default is `<name>-tracks.txt`, if it exists |
+| `--use-saved` | Use the [saved cuts](#saved-cuts-on-the-command-line) beside the side, not new ones |
 | `--discogs REF` | Fetch titles and tags from a Discogs release ID (`25004809`, `[r25004809]`) or URL |
 | `--side X` | Select vinyl side (`A`, `B`, ...) for `--discogs`. Without this option, the program reads the side from the file name |
 | `--print`, `--dry-run` | Print analysis and detected tracks without writing files |
@@ -369,12 +398,36 @@ Folder arguments scan `.wav`, `.flac`, `.aif`, `.aiff`, `.mp3`, `.ogg`, `.m4a`, 
 | `--keep-gaps`, `--gapless` | off | Attach each inter-track pause to the preceding track instead of leaving pauses out |
 | `--drop-gaps` | on | Leave inter-track pauses out of track regions (default) |
 
+### Saved cuts on the command line
+
+A normal run finds the pauses again. If the saved cuts differ, it tells you:
+
+```text
+Saved cuts not used: 5 tracks, Dec 24 (--use-saved takes them)
+```
+
+With `--use-saved`, the run takes the saved cuts for the printed list, the cut lists and `--split`:
+
+```powershell
+vinyl-slicer "Artist - Album - Side A.flac" --use-saved --split tracks
+```
+
+The files give the same things as [in the window](#open-a-side-again). `--names` and `--discogs` replace the titles. With `--names`, the run does not read CUE titles. The detection options do not move saved cuts, except the last end from a CUE sheet.
+
+The run also writes the cut lists that are missing. A side fails if it has no cut list, or none that fits and can be read. The program then continues with the next side.
+
+The program protects your saved cuts:
+
+- A normal run can find a CUE sheet with other cuts and no marker list. It then writes no marker list, because the new list would count first. `--force` writes it.
+- With `--use-saved --force`, a marker list that did not give the cuts stays as it is.
+- If the marker list is damaged, the run prints `Warning: marker list not readable` and the reason.
+
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | `0` | All files processed |
-| `1` | One or more files failed to load/export, or Discogs lookup failed |
+| `1` | One or more files failed to load/export, had no usable saved cuts for `--use-saved`, or Discogs lookup failed |
 | `2` | Invalid arguments or no matching audio files found |
 
 ## Track names and Discogs tagging

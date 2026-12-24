@@ -101,6 +101,24 @@ One word for one thing, everywhere.
 - File info has a `Side` row with the side's name, because the top bar may have no room for it.
 - A panel header never has an `X` for another action, because users think that it closes the panel.
 
+### Saved cuts
+
+A side that has a marker list or a CUE sheet beside it opens with the saved cuts. A gray bar above the waveform says what happened:
+
+| State | Text | Buttons |
+| --- | --- | --- |
+| Saved cuts in use | `Saved cuts loaded`, `5 tracks, Dec 24` | `Find cuts again`, close |
+| New cuts in use | `New cuts found`, `6 tracks` | `Use saved cuts`, close |
+| No list fits the side | `Saved cuts don't fit this side` | close |
+| No list can be read | `Can't read saved cuts` | close |
+
+- The bar stays until the user closes it, saves a cut list or opens another side.
+- A problem goes before the notice. The bar waits while the problem bar shows.
+- The bar has no status color. A date of another year shows the year.
+- Saved cuts count as hand-set. The note in Split and Titles is `Replaces your saved cuts.`
+- Each button of the bar is one undo step. The text follows the cuts, also after Undo and Redo.
+- Opening a side changes no file.
+
 ### Panels
 
 | Panel | Task | Main action |
@@ -142,7 +160,7 @@ The smallest window is 960 × 600. A panel fits a 900-high window without scroll
 | --- | --- |
 | Window under 900 high | The panel scrolls. Its last section, with the main action, stays at the bottom |
 | Window under 760 high | The table is 180 high and scrolls |
-| Window under 500 high (a large zoom) | The table shows its head and two rows. The waveform has smaller margins, so that the wave stays 120 high (at least 60 while a problem bar shows) |
+| Window under 500 high (a large zoom) | The table shows its head and two rows. The waveform has smaller margins, so that the wave stays 120 high (at least 60 while a problem bar or the bar for saved cuts shows) |
 | Window under 1200 wide | The footer drops the format (it is in File info) and export progress drops its bar |
 | Window under 800 wide (a large zoom) | `Save cut list` shows `Save`, with the whole as accessible name |
 | No room for the words above the table | `Split at playhead` and `Join with previous` are icons |
@@ -170,9 +188,10 @@ One shared widget per job. Never style a control inside a panel. A test must fai
 - **Save** has the label `Save cut list`, because `Save` alone seems to promise the tracks. It writes the chosen cut lists, the titles and the fault list. The arrow beside it selects the file types.
   - It is blue while something is not saved (`Not saved yet`, `Unsaved: titles`).
   - It is gray with `Saved`.
-  - It is also gray with `Saved files differ`. The files can hold better cuts, which the app does not read back.
+  - It is also gray with `Saved files differ`. Save would change a file. The files can come from another program, so Save does not invite a change.
   - If no chosen type holds cuts, the footer says `No cut list chosen`.
   - Data that the chosen types cannot hold stays unsaved, and a problem names the type to add. For example, a CUE sheet has no end for the last track. A last end that the user set by hand thus gives `Last track's end not saved`.
+  - A list that Save did not write can count when the side opens again. If it holds other cuts, a problem says so, such as `Older marker list has other cuts`.
 - **Confirmation:** only before replacing files and before closing or leaving a side with unsaved changes. Never ask about a change that Undo can take back. If the user closes the window during an export, first ask `Cancel the export?` (`Cancel export`, `Keep exporting`). If an export fails, the window stays open, so that the user sees the problem.
 - **Status:** a dot on a strip icon is `BAD` when something is missing and `FOCUS` when the tool changed something. The accessible name says it in words: `Split, cuts missing`. No badges.
 - **A problem** the app can help with has the buttons for it beside the text, such as `Get ffmpeg` and `Choose ffmpeg…`.

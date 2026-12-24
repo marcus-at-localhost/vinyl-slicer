@@ -10,6 +10,26 @@ person using the program, not for developers.
 
 ## [Unreleased]
 
+### Added
+
+- Your saved cuts come back when you open a side again. The program reads the RX
+  marker list, else the CUE sheet. It also reads a marker list from iZotope RX.
+  The CUE sheet also gives "Artist - Album" and, without a names file, the titles.
+- A bar says **Saved cuts loaded**, with the number of tracks and the date.
+  **Find cuts again** finds the pauses anew, and **Use saved cuts** goes back.
+  Each is one step that you can undo.
+- The bar also tells you if the saved cuts do not fit the side or cannot be read.
+- Command line: `--use-saved` takes the saved cuts, also for `--split`.
+
+### Changed
+
+- Save tells you if an older marker list or CUE sheet with other cuts would count
+  when you open the side again.
+- A normal command-line run tells you if the saved cuts differ from the found ones.
+- A normal run writes no new marker list beside a CUE sheet with other cuts, so
+  that your cuts keep first place. `--force` writes it.
+- The command line warns you about a marker list that it cannot read.
+
 ## [0.8.0] - 2026-12-24
 
 ### Added
