@@ -113,6 +113,10 @@ person using the program, not for developers.
   making the folder again.
 - In a very narrow or zoomed window the times no longer run into Undo, and the
   unsaved list in the footer no longer runs into the view controls.
+- A panel, list or dialog that does not fit shows its scrollbar, so that you see
+  there is more below.
+- A double-click on a half-hidden track row stays on that track, and a window made
+  lower keeps the selected track in view.
 - A drag still held while another side opens no longer changes the new side.
 - Track names that start with a number or a dash, end with a comma or are empty
   come back from the names file as typed, also from the command line.

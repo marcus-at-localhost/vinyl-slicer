@@ -228,6 +228,8 @@ fn style(s: &mut egui::Style) {
     sp.icon_width_inner = 9.0;
     sp.icon_spacing = 8.0;
     sp.combo_height = 240.0;
+    // What scrolls says so: its thin bar shows without the pointer over it.
+    sp.scroll.dormant_handle_opacity = sp.scroll.active_handle_opacity;
 
     let v = &mut s.visuals;
     *v = egui::Visuals::dark();

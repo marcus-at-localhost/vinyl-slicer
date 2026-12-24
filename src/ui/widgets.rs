@@ -4,6 +4,7 @@
 //! `why` disables a control and becomes its tooltip. Under test every control checks
 //! that its tooltip is short enough.
 
+use eframe::egui::text::LayoutJob;
 use eframe::egui::{
     self, Align, Color32, CornerRadius, Frame, Id, Key, Label, Layout, Margin, Painter, Rect, Response, RichText, Sense,
     Stroke, StrokeKind, TextEdit, Ui, UiBuilder, UiStackInfo, Vec2, WidgetInfo,
@@ -471,6 +472,8 @@ pub fn modal<R>(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui), bu
         ui.add(Label::new(RichText::new(title).font(theme::title()).color(color::TEXT)));
         let room = (screen.y - 160.0).max(120.0);
         // Up to `room` at once: an area only offers the height it had the frame before.
+        // A body that overflows gives its scrollbar room of its own.
+        ui.spacing_mut().scroll.floating_allocated_width = space::S;
         egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, body);
         // As high as the primary button, so that every button is centered on one line.
         let row = Vec2::new(ui.available_width(), metric::BUTTON_L);
@@ -1235,7 +1238,11 @@ pub fn problem_with(ui: &mut Ui, what: &str, fix: &str, cause: &str) {
         ui.add(Label::new(RichText::new(icons::WARNING).font(theme::icon(metric::ICON)).color(color::BAD)));
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            explained(ui.add(Label::new(RichText::new(what).color(color::TEXT)).wrap()));
+            // A long file name takes two lines at most, then `…` and the whole as
+            // tooltip: the bar must not push the waveform away.
+            let mut job = LayoutJob::simple(what.to_owned(), theme::body(), color::TEXT, ui.available_width());
+            job.wrap.max_rows = 2;
+            explained(ui.add(Label::new(job).wrap()));
             if !fix.is_empty() {
                 explained(ui.add(Label::new(RichText::new(fix).font(theme::small()).color(color::LABEL)).wrap()));
             }

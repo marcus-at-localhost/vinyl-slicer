@@ -6936,6 +6936,175 @@ fn the_pictures_of_panels_and_dialogs_show_a_filled_in_side() {
         assert_eq!(app.slices().len(), 5, "{state}");
         assert!(app.discogs.as_ref().is_some_and(|d| d.side.as_deref() == Some("A")), "{state}");
         assert!(app.token.is_none(), "{state}");
-        assert_eq!(!app.unsaved().is_empty(), state == "unsaved", "{state}");
+        // As after `Load release`, whose titles are not written yet.
+        match state {
+            "titles" => assert_eq!(app.unsaved(), ["titles"], "{state}"),
+            "unsaved" => assert!(!app.unsaved().is_empty(), "{state}"),
+            _ => assert!(app.unsaved().is_empty(), "{state}: {:?}", app.unsaved()),
+        }
     }
+}
+
+/// The thin bars of what scrolls, as painted with the pointer nowhere near.
+fn scroll_bars(w: &Side) -> Vec<egui::Rect> {
+    let width = w.ctx.global_style().spacing.scroll.floating_width;
+    shapes(w)
+        .into_iter()
+        .filter_map(|s| match s {
+            egui::Shape::Rect(r) if (r.rect.width() - width).abs() < 0.1 && r.rect.height() >= 12.0 && r.fill.a() > 0 => Some(r.rect),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_dialog_and_a_panel_that_overflow_show_their_scrollbar() {
+    for (size, overflows) in [([640.0, 400.0], true), ([1440.0, 2000.0], false)] {
+        let mut app = demo_app();
+        app.tool = Some(Tool::Split);
+        let w = drawn(app, size);
+        // The panel ends where the strip of the tools begins.
+        let edge = size[0] - EDGE_PAD - 48.0;
+        let panel = scroll_bars(&w).iter().any(|r| r.right() <= edge + 8.0 && r.right() > edge - 12.0);
+        assert_eq!(panel, overflows, "panel at {size:?}: {:?}", scroll_bars(&w));
+
+        let mut app = taken(w);
+        app.dialog = Some(Dialog::Settings);
+        let w = drawn(app, size);
+        let save = w.get_by_label("Save settings").rect();
+        let dialog = scroll_bars(&w).iter().any(|r| (r.right() - save.right()).abs() < 12.0 && r.bottom() <= save.top() + 0.5);
+        assert_eq!(dialog, overflows, "dialog at {size:?}: {save:?}, {:?}", scroll_bars(&w));
+        // It stands beside what it scrolls, not on it.
+        if overflows {
+            let button = w.get_by_label("Check now").rect();
+            let bar = scroll_bars(&w).into_iter().find(|r| (r.right() - save.right()).abs() < 12.0 && r.bottom() <= save.top() + 0.5).unwrap();
+            assert!(button.right() <= bar.left() + 0.5, "{button:?} under {bar:?}");
+        }
+    }
+}
+
+/// The window of `app` with frames short enough for two clicks to be a double-click.
+fn quick(app: SlicerApp, size: [f32; 2]) -> Side {
+    let mut app = app;
+    app.spectro_mix = 0.0;
+    let mut w = Harness::builder()
+        .with_size(size)
+        .with_step_dt(0.05)
+        .with_context_setup(crate::ui::theme::apply)
+        .build_ui_state(|ui, app: &mut SlicerApp| app.draw(ui), app);
+    w.run_steps(4);
+    w
+}
+
+#[test]
+fn a_double_click_on_a_half_visible_row_stays_with_that_row() {
+    // At the number, which belongs to the row, and in the title field on it.
+    for x in [12.0, 120.0] {
+        let mut w = quick(crowded_app(), [960.0, 600.0]);
+        let top = rows_top(&w);
+        let row_h = w.get_by_label("Track 1").rect().height();
+        // Scrolled half a row: the row at the lower edge shows its upper half only.
+        let bottom = w.ctx.content_rect().height() - EDGE_PAD - 36.0;
+        let rows = ((bottom - top) / row_h).floor();
+        let (n, bottom) = (rows as usize + 1, top + rows * row_h);
+        wheel(&mut w, egui::pos2(200.0, top + 40.0), -row_h / 2.0);
+        let r = w.get_by_label(&format!("Track {n}")).rect();
+        assert!(r.top() < bottom && r.bottom() > bottom + 4.0, "row {n} is half visible: {r:?} at {bottom}");
+        // Near the lower edge of what shows of it.
+        let at = egui::pos2(r.left() + x, bottom - 3.0);
+        click(&mut w, at, egui::PointerButton::Primary);
+        w.run_steps(2);
+        press_release(&mut w, at, egui::PointerButton::Primary);
+        w.run_steps(20);
+        assert_eq!(w.state().selected, Some(n - 1), "at {x}");
+        if x < 20.0 {
+            let (s, e) = w.state().slices()[n - 1];
+            let app = w.state();
+            assert!(app.view_start <= s && app.view_start + app.view_len >= e && app.view_len < 2.0 * (e - s), "zoomed to row {n}");
+        }
+        // The row comes into view once no second click can follow.
+        row_is_whole(&w, n, top);
+    }
+}
+
+#[test]
+fn a_window_that_gets_lower_keeps_the_selected_row_in_view() {
+    let mut w = drawn(crowded_app(), [1440.0, 900.0]);
+    let top = rows_top(&w);
+    let row_h = w.get_by_label("Track 1").rect().height();
+    let bottom = w.ctx.content_rect().height() - EDGE_PAD - 36.0;
+    // The lowest whole row of the high window.
+    let n = ((bottom - top + 0.5) / row_h).floor() as usize;
+    w.state_mut().select_track(Some(n - 1), false);
+    w.run_steps(20);
+    let start = w.state().view_start;
+    // Where the rows begin in an unscrolled window of that height.
+    let top_at = |height: f32| rows_top(&drawn(crowded_app(), [1440.0, height]));
+    for height in [700.0, 480.0] {
+        w.set_size(egui::vec2(1440.0, height));
+        w.run_steps(20);
+        row_is_whole(&w, n, top_at(height));
+    }
+    assert_eq!(w.state().view_start, start, "only the table moves");
+
+    // A row that was scrolled away stays away.
+    w.set_size(egui::vec2(1440.0, 900.0));
+    w.run_steps(20);
+    wheel(&mut w, egui::pos2(200.0, top + 40.0), -3000.0);
+    let last = w.get_by_label("Track 25").rect().top() - top;
+    w.set_size(egui::vec2(1440.0, 700.0));
+    w.run_steps(20);
+    // What is shown begins with the same row as before.
+    let now = w.get_by_label("Track 25").rect().top() - top_at(700.0);
+    assert!((now - last).abs() < 0.5, "the table moved: {last} to {now}");
+}
+
+#[test]
+fn a_side_name_that_is_left_out_keeps_its_tooltip() {
+    let mut app = demo_app();
+    as_file(&mut app, &long_word());
+    let name = app.audio.as_ref().unwrap().name.clone();
+    app.export_job = Some(Arc::new(Mutex::new(ExportStatus { done: 1, total: 5, ..Default::default() })));
+    let mut left_out = 0;
+    for size in [[720.0, 450.0], [656.0, 416.0], [640.0, 400.0]] {
+        let mut w = drawn(app, size);
+        if top_name(&w, &name).is_none() && w.query_by_label(&name).is_some() {
+            left_out += 1;
+            hover(&mut w, &name);
+            assert!(texts(&w).iter().any(|(g, ..)| g.text() == name), "{size:?}: no tooltip");
+        }
+        app = taken(w);
+    }
+    assert!(left_out > 0, "no size leaves the name out");
+}
+
+#[test]
+fn the_empty_start_stays_inside_at_640_by_400() {
+    let size = [640.0, 400.0];
+    let w = drawn(SlicerApp::fresh(None), size);
+    texts_are_whole(&w, "no file");
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
+    for name in ["Open…", "Open side…", "Try demo side", "Play", "Settings", "Save", "Export…", "Wave", "Zoom in"] {
+        let r = w.get_by_role_and_label(egui::accesskit::Role::Button, name).rect();
+        assert!(window.contains_rect(r), "{name}: {r:?}");
+    }
+    assert!(w.query_by_label("Drop a vinyl side here").is_some());
+}
+
+#[test]
+fn a_problem_bar_fits_at_640_by_400() {
+    let size = [640.0 + 2.0 * EDGE_PAD, 400.0 + 2.0 * EDGE_PAD];
+    let mut app = crowded_app();
+    app.tool = Some(Tool::Split);
+    app.report(About::Open, format!("Can't open {}.opus", long_word()), "This format needs ffmpeg. Install ffmpeg, then open the side again.");
+    let w = drawn(app, size);
+    controls_are_inside(&w, size, "problem");
+    texts_are_whole(&w, "problem");
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
+    let close = w.get_by_label("Dismiss").rect();
+    assert!(window.contains_rect(close), "{close:?}");
+    let wave = w.get_by_label("Waveform").rect().height() - 22.0;
+    assert!(wave >= 60.0, "{wave}");
+    let bottom = size[1] - EDGE_PAD - 36.0;
+    assert!(w.get_by_label("Track 1").rect().bottom() <= bottom + 0.5);
 }

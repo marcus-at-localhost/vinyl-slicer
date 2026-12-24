@@ -54,6 +54,18 @@ impl Columns {
     }
 }
 
+/// What the track table showed in the frame before.
+#[derive(Default)]
+pub(super) struct TableView {
+    /// Where the rows were, without the scrollbar.
+    rows: Option<Rect>,
+    offset: f32,
+    /// The selected track, if its row was in view.
+    shown: Option<usize>,
+    /// Until this time a click on a row may still get its second one.
+    held_until: f64,
+}
+
 impl SlicerApp {
     pub(super) fn track_table(&mut self, ui: &mut Ui) {
         // The bar of the floating scrollbar, so that it never lies over a column.
@@ -84,13 +96,37 @@ impl SlicerApp {
         let mut title_edited = None;
         let mut check = None;
         let mut zoom = None;
-        let scroll_to = self.scroll_table_to.take();
         let focus_title = std::mem::take(&mut self.focus_title_once);
 
         // Whole rows only: scrolled to the end, none is cut through under the head and
         // the last one stays clear of the footer.
         let rows = (ui.available_height() / metric::ROW_H + 0.01).floor().max(1.0) * metric::ROW_H;
-        ScrollArea::vertical().max_height(rows).min_scrolled_height(rows).auto_shrink([false, false]).show(ui, |ui| {
+        // A table that got lower keeps the selected row, if that was in view.
+        let lower = self.table_view.rows.is_some_and(|r| rows < r.height() - 0.5);
+        if lower && self.selected.is_some() && self.table_view.shown == self.selected {
+            self.scroll_table_to = self.selected;
+        }
+        // The rows stay under the pointer while a second click may follow, so that it
+        // means the row of the first one. What is to come into view does so after that.
+        let delay = ui.ctx().options(|o| o.input_options.max_double_click_delay);
+        let (now, pressed, wheel) = ui.input(|i| {
+            let pointer = i.pointer.primary_down() || i.pointer.primary_clicked();
+            (i.time, i.pointer.interact_pos().filter(|_| pointer), i.smooth_scroll_delta() != Vec2::ZERO)
+        });
+        if pressed.is_some_and(|p| self.table_view.rows.is_some_and(|r| r.contains(p))) {
+            self.table_view.held_until = now + delay;
+        }
+        // (A clock that started again holds nothing.)
+        let left = self.table_view.held_until - now;
+        let held = left > 0.0 && left < 2.0 * delay && !wheel && !lower;
+        let mut area = ScrollArea::vertical().max_height(rows).min_scrolled_height(rows).auto_shrink([false, false]);
+        if held {
+            area = area.animated(false).vertical_scroll_offset(self.table_view.offset);
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
+        }
+        let scroll_to = if held { None } else { self.scroll_table_to.take() };
+        let mut shown = None;
+        let out = area.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for (i, (s, e)) in slices.iter().copied().enumerate() {
                 let n = i + 1;
@@ -98,6 +134,9 @@ impl SlicerApp {
                 let (row, resp) = w::table_row(ui, width, &format!("Track {n}"), selected);
                 if scroll_to == Some(i) {
                     resp.scroll_to_me(None);
+                }
+                if selected && ui.clip_rect().contains(row.center()) {
+                    shown = Some(i);
                 }
                 if resp.clicked() {
                     select = Some(i);
@@ -156,6 +195,11 @@ impl SlicerApp {
                 }
             }
         });
+        self.table_view.rows = Some(Rect::from_min_size(out.inner_rect.min, Vec2::new(width, out.inner_rect.height())));
+        self.table_view.shown = shown;
+        if !held {
+            self.table_view.offset = out.state.unclamped_offset().y;
+        }
 
         // What was typed first: the actions can move the rows it belongs to.
         if let Some((i, t)) = typed_start {

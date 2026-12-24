@@ -509,6 +509,8 @@ pub struct SlicerApp {
     meter: frame::Meter,
     /// Scroll the track table to this row once (selection made in the waveform).
     scroll_table_to: Option<usize>,
+    /// What the track table showed in the frame before.
+    table_view: table::TableView,
     /// Counts the sides opened, to tell whose export ends.
     side_no: u64,
     /// The person chose `out_dir`; otherwise it is the folder named after the side.
@@ -700,6 +702,7 @@ impl SlicerApp {
             fault_problem: None,
             meter: Default::default(),
             scroll_table_to: None,
+            table_view: Default::default(),
             focus_title_once: false,
             emulate_focus: false,
             faults: Vec::new(),
@@ -815,10 +818,19 @@ impl SlicerApp {
                 a.path = Some(path.clone());
             }
             self.out_dir = Some(path.with_extension(""));
+            // `titles` shows what stands after `Load release`, with its titles not yet
+            // written; the other states show a release that is saved.
+            let just_loaded = has("titles");
+            if just_loaded {
+                self.history.reset(self.doc());
+                self.mark_saved();
+            }
             self.set_release(titles::demo_release(&[5, 4]));
             self.discogs_ref = "1234567".into();
-            self.history.reset(self.doc());
-            self.mark_saved();
+            if !just_loaded {
+                self.history.reset(self.doc());
+                self.mark_saved();
+            }
         }
         if has("export") || has("export-dialog") {
             self.dialog = Some(Dialog::Export);

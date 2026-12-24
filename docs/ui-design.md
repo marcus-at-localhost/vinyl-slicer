@@ -83,7 +83,9 @@ Preserve the CLI as an independent, supported way to use the same engine.
   Show track, Split at playhead and Join with previous, all for the selected track; then
   column names and one row per track (number, title, start, end, length, check). The
   rows scroll under the other two, in a height of whole rows; every selection, by
-  click or key, in the table or the waveform, scrolls its row fully into view once. Only an unclear start is marked, `Check start` (a click shows
+  click or key, in the table or the waveform, scrolls its row fully into view once
+  (after a click on a row, once no second click can follow, so that a double-click stays
+  on that row). A table that gets lower keeps the selected row in view if it was. Only an unclear start is marked, `Check start` (a click shows
   the transition); a start set by hand says `Set by hand` in its tooltip. In a waveform
   area under 800 the columns narrow and the mark is its icon.
 - **Footer** (36): format (not in a window under 1200), output meter and clip light;
@@ -349,6 +351,8 @@ changed titles or starts in between; nothing of a drag is used after it ends.
   left out (its place keeps the tooltip), and a table cell too narrow for one
   character stays empty. A footer list of unsaved parts that does not fit becomes
   `Unsaved`, with the list as tooltip. A dialog scrolls its body and keeps its buttons.
+  Whatever overflows shows its thin scrollbar all the time; in a dialog the bar stands
+  beside the body. In the problem bar a long first line takes two lines at most.
 
 ## Implementation boundary
 
@@ -404,7 +408,7 @@ these environment variables select other states, without which nothing changes:
   repair section),
   `faults` (a skip left out and selected, a part only marked; the Repair panel with
   the selected fault),
-  `titles` (the Titles panel with the release), `release` (a made-up release, side A as long as the demo
+  `titles` (the Titles panel with the release as just loaded: `Unsaved: titles`), `release` (a made-up release, side A as long as the demo
   side), `count` (the same with one track more), `tags` (the fold "Your own tags"
   open), `info` (the File info panel),
   `update` (a made-up newer version: the dot on Settings and the Settings dialog; no
