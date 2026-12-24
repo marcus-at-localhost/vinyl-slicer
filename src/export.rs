@@ -734,9 +734,7 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     fn folder(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("vinyl-slicer-export-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::folder(&format!("export-{name}"));
         dir
     }
 
@@ -913,8 +911,7 @@ mod tests {
     #[test]
     fn a_track_file_leaves_out_the_marked_faults_and_nothing_else() {
         let a = crate::audio::demo();
-        let dir = std::env::temp_dir().join(format!("vinyl-slicer-faults-export-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::folder("faults-export");
         let slice = Slice { start: 10.0, end: 20.0, title: "T".into() };
         let r = a.rate as usize;
         let removal = [Removal { start: 12 * r, end: 13 * r, xfade: 0, power: false }];

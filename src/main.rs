@@ -11,6 +11,8 @@ mod licenses;
 mod player;
 mod prefs;
 mod saved;
+#[cfg(test)]
+mod test_dir;
 mod ui;
 mod update;
 

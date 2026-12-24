@@ -118,9 +118,7 @@ fn all_texts_of_the_window_are_within_their_limits() {
 
 /// A folder of its own for one test, and the window settings pointed at it.
 fn settings_folder(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("vinyl-slicer-ui-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_dir::folder(&format!("ui-{name}"));
     crate::prefs::TEST_DIR.set(Some(dir.clone()));
     dir
 }

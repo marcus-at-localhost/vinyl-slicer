@@ -228,8 +228,7 @@ mod tests {
     fn only_a_program_that_says_it_is_ffmpeg_works() {
         // Ends well whatever it is asked, and is something else.
         assert!(!super::works(std::path::Path::new(if cfg!(windows) { "cmd" } else { "echo" })));
-        let dir = std::env::temp_dir().join(format!("vinyl-slicer-ffmpeg-version-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::folder("ffmpeg-version");
         let stand_in = dir.join(if cfg!(windows) { "stand-in.cmd" } else { "stand-in.sh" });
         let script = if cfg!(windows) { "@echo ffmpeg version 7.1\r\n" } else { "#!/bin/sh\necho ffmpeg version 7.1\n" };
         std::fs::write(&stand_in, script).unwrap();
@@ -302,8 +301,7 @@ mod tests {
             eprintln!("skipped: no ffmpeg");
             return;
         };
-        let dir = std::env::temp_dir().join(format!("vinyl-slicer-ogg-cuts-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::folder("ogg-cuts");
         // The cuts lie at different places within the pages, which last a second.
         let cuts = [(0.0, 2.3), (3.137, 7.418), (8.777, 13.05), (14.5, 18.963), (20.9, 28.61)];
         let wav = dir.join("side.wav");

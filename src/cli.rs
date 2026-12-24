@@ -604,9 +604,7 @@ mod tests {
 
     #[test]
     fn demo_side_end_to_end() {
-        let dir = std::env::temp_dir().join(format!("vinyl-slicer-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::folder("test");
         let wav = dir.join("The Testers - Demo.wav");
         let a = audio::demo();
         let spec = hound::WavSpec { channels: 2, sample_rate: a.rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
@@ -667,9 +665,7 @@ mod tests {
 
     /// A new empty folder for one test.
     fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("vinyl-slicer-cli-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::folder(&format!("cli-{name}"));
         dir
     }
 

@@ -288,8 +288,7 @@ mod tests {
         let e = error(Path::new("no-such-file.wav"));
         assert!(e.starts_with("Can't read the file"), "{e}");
 
-        let dir = std::env::temp_dir().join(format!("vinyl-slicer-messages-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::folder("messages");
         let junk = dir.join("junk.wav");
         std::fs::write(&junk, [0x55u8; 4096]).unwrap();
         let e = error(&junk);

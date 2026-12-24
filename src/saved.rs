@@ -196,9 +196,7 @@ mod tests {
 
     /// A new empty folder for one test, and the side in it. The side needs no audio.
     fn side(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("vinyl-slicer-saved-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::folder(&format!("saved-{name}"));
         dir.join("Side.wav")
     }
 
