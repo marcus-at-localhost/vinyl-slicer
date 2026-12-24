@@ -141,7 +141,8 @@ changes stays.
 **A new split** keeps a title typed by hand with the track that starts at the same place
 (within 1 s), else under its number if neither a release nor a names file names that
 track. A names file keeps winning over the release unless a release was loaded after it.
-Every step of one slider drag starts from the titles before the drag.
+Every step of one slider drag starts from the titles before the drag, unless something else
+changed titles or starts in between; nothing of a drag is used after it ends.
 "Artist - Album" stays as typed.
 
 ## Visual system

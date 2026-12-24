@@ -1,10 +1,13 @@
 //! The Split panel: how the pauses are found, how much of them is kept, and Split again.
 //! The settings keep the units of `crate::detect`; the sliders convert at the edge.
 
+use std::sync::{Arc, Weak};
+
 use eframe::egui::Ui;
 
 use super::SlicerApp;
 use super::frame::Tool;
+use crate::audio::AudioData;
 use crate::detect::Settings;
 use crate::ui::icons;
 use crate::ui::widgets::{self as w, Kind, Scale, SliderSpec};
@@ -118,11 +121,17 @@ const ROLLS: [Setting; 2] = [
     },
 ];
 
-/// One drag, or held key, on a split slider: the titles and track starts before it and
-/// after its latest step.
+/// Titles and, for each of their tracks, where it starts.
+pub(super) type Titled = (Vec<String>, Vec<f64>);
+
+/// What the latest step of a split slider started from and led to. Only the next step
+/// of the same gesture on the same side reads it (see `gesture_base`), so it is never
+/// cleared.
 pub(super) struct Gesture {
-    pub before: (Vec<String>, Vec<f64>),
-    pub after: (Vec<String>, Vec<f64>),
+    slider: &'static str,
+    side: Weak<AudioData>,
+    before: Titled,
+    after: Titled,
 }
 
 impl SlicerApp {
@@ -184,18 +193,37 @@ impl SlicerApp {
         let slid = w::slider(ui, &setting.slider, &mut value, None);
         if slid.began {
             self.history.seal();
-            let now = (self.titles.clone(), self.track_starts());
-            self.split_gesture = Some(Gesture { before: now.clone(), after: now });
         }
         if slid.changed {
             (setting.write)(&mut self.settings, value);
-            self.settle_detection(setting.step);
+            self.split_with_slider(setting, slid.began);
             let doc = self.doc();
             self.history.coalesce(doc, setting.step);
         }
         if slid.finished {
             self.history.seal();
-            self.split_gesture = None;
+        }
+    }
+
+    /// A slider passes other track counts on its way, so each step of one gesture
+    /// starts from the titles there were before it.
+    fn split_with_slider(&mut self, setting: &Setting, began: bool) {
+        let slider = setting.slider.label;
+        let side = self.audio.as_ref().map(Arc::downgrade).unwrap_or_default();
+        let base = self.gesture_base(slider, &side, began);
+        self.settle_detection_from(setting.step, Some(&base));
+        let after = (self.titles.clone(), self.track_starts());
+        self.split_gesture = Some(Gesture { slider, side, before: base, after });
+    }
+
+    /// The titles and starts from before the gesture, while this step continues it (the
+    /// slider says so) and nothing else has changed them since the step before; else
+    /// those of now.
+    fn gesture_base(&self, slider: &str, side: &Weak<AudioData>, began: bool) -> Titled {
+        let now = (self.titles.clone(), self.track_starts());
+        match &self.split_gesture {
+            Some(g) if !began && g.slider == slider && g.side.ptr_eq(side) && g.after == now => g.before.clone(),
+            _ => now,
         }
     }
 }

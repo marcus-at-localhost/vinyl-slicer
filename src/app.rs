@@ -416,7 +416,7 @@ pub struct SlicerApp {
     pick_side: fn() -> Option<PathBuf>,
     /// Screenshot review only: the Save menu opens by itself.
     open_save_menu: bool,
-    /// The titles and track starts before the slider gesture under way.
+    /// What the latest step of a split slider started from and led to.
     split_gesture: Option<split::Gesture>,
     /// Why the fault list was not loaded or saved, shown in Repair too.
     fault_problem: Option<(String, String)>,
@@ -983,10 +983,15 @@ impl SlicerApp {
     /// The same, with the history step named `step`; steps of one name are coalesced
     /// until the history is sealed.
     fn settle_detection(&mut self, step: &str) {
+        self.settle_detection_from(step, None);
+    }
+
+    /// The same, with the titles to go on from where they are not those of now.
+    fn settle_detection_from(&mut self, step: &str, titled: Option<&split::Titled>) {
         let mut want = self.settings.clone();
         want.gapless = self.applied.gapless;
         if want != self.applied && self.audio.is_some() && !self.edited {
-            self.detect_again();
+            self.detect_again(titled);
             let doc = self.doc();
             self.history.coalesce(doc, step);
         }
@@ -996,21 +1001,17 @@ impl SlicerApp {
 
     /// Finds the pauses again; `why` names the step in the history.
     fn redetect(&mut self, why: &str) {
-        self.detect_again();
+        self.detect_again(None);
         self.record(why);
     }
 
-    fn detect_again(&mut self) {
+    /// `titled`: see `settle_detection_from`.
+    fn detect_again(&mut self, titled: Option<&split::Titled>) {
         let (Some(a), Some(an)) = (&self.audio, &self.analysis) else { return };
         let d = detect::detect(an, a.duration(), &self.settings);
         let (start, end, cuts) = detect::place(&d, a.duration(), &self.settings);
-        // A slider passes other track counts on its way: each of its steps starts from
-        // what was there before it, unless something else has changed the side since.
         let now = (std::mem::take(&mut self.titles), self.track_starts());
-        let (old_titles, old_starts) = match &self.split_gesture {
-            Some(g) if g.after == now => g.before.clone(),
-            _ => now,
-        };
+        let (old_titles, old_starts) = titled.cloned().unwrap_or(now);
         self.threshold_db = d.threshold_db;
         self.side_start = start;
         self.detected_start = start;
@@ -1024,10 +1025,6 @@ impl SlicerApp {
         self.selected = None;
         self.end_overrides.clear();
         self.retitle(&old_titles, &old_starts);
-        let after = (self.titles.clone(), self.track_starts());
-        if let Some(g) = &mut self.split_gesture {
-            g.after = after;
-        }
     }
 
     /// Where each track starts: the side start, then the cuts.

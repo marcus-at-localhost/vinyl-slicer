@@ -4377,3 +4377,145 @@ fn a_load_that_finishes_waits_for_a_save_that_is_due() {
     assert!(w.state().closing && dir.join("Side A.cue").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// ------------------------------------------------------------------ what a slider remembers
+
+/// Five tracks, each but the first named by hand.
+fn typed_side(dir: &std::path::Path) -> SlicerApp {
+    let mut app = saving_app(dir);
+    app.settings.track_count = 5;
+    app.redetect("Split again");
+    for (i, title) in app.titles.iter_mut().enumerate().skip(1) {
+        *title = format!("Typed {}", i + 1);
+    }
+    app.record("Titles typed");
+    app
+}
+
+/// Where the pointer is for `tracks` on the "Track count" rail.
+fn track_count_at(w: &Side, tracks: f32) -> egui::Pos2 {
+    let r = w.get_by_label("Track count").rect();
+    egui::pos2(r.left() + track_count_share(w, tracks) * r.width(), r.center().y)
+}
+
+fn move_to(w: &mut Side, tracks: f32) {
+    let at = track_count_at(w, tracks);
+    w.hover_at(at);
+    w.run_steps(2);
+    assert_eq!(w.state().settings.track_count, tracks as u32);
+}
+
+/// Presses the "Track count" rail at `from` and holds.
+fn press_count(w: &mut Side, from: f32) {
+    let at = track_count_at(w, from);
+    w.drag_at(at);
+    w.run_steps(2);
+}
+
+fn let_go(w: &mut Side, tracks: f32) {
+    let at = track_count_at(w, tracks);
+    w.drop_at(at);
+    w.run_steps(3);
+}
+
+/// 5 to 3 to 5 in one drag: it ends where it began.
+fn there_and_back(w: &mut Side) {
+    press_count(w, 5.0);
+    move_to(w, 3.0);
+    move_to(w, 5.0);
+    let_go(w, 5.0);
+}
+
+#[test]
+fn a_finished_gesture_is_not_remembered_on_the_same_side() {
+    let dir = settings_folder("left-same");
+    let mut w = drawn(typed_side(&dir), [1440.0, 900.0]);
+    there_and_back(&mut w);
+    let app = w.state_mut();
+    app.titles[1] = "New name".into();
+    app.record("Title typed");
+    for by in [1.0, 2.0] {
+        let end = app.slices()[0].1;
+        app.end_overrides.insert(0, end - by);
+        app.edited = true;
+        app.record("End moved");
+        app.redetect("Split again");
+        assert_eq!(app.titles[1], "New name", "{:?}", app.titles);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_finished_gesture_is_not_remembered_on_another_side() {
+    let dir = settings_folder("left-other");
+    let mut w = drawn(typed_side(&dir), [1440.0, 900.0]);
+    there_and_back(&mut w);
+    open_side(w.state_mut(), &dir.join("Side B.wav"));
+    w.run_steps(3);
+    button(&w, "Reset").click();
+    w.run_steps(3);
+    assert!(!w.state().titles.iter().any(|t| t.starts_with("Typed")), "{:?}", w.state().titles);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_release_that_arrives_in_a_live_drag_counts() {
+    let dir = settings_folder("live-release");
+    let mut app = typed_side(&dir);
+    app.tool = Some(Tool::Split);
+    let slot = release_job(&mut app);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    press_count(&mut w, 5.0);
+    move_to(&mut w, 3.0);
+    *slot.lock().unwrap() = Some(Ok(super::titles::demo_release(&[5])));
+    w.run_steps(3);
+    let release = w.state().release_titles();
+    assert_eq!(w.state().titles, release[..3], "the release is there");
+    move_to(&mut w, 4.0);
+    move_to(&mut w, 5.0);
+    let_go(&mut w, 5.0);
+    assert_eq!(w.state().titles, release, "nothing from before it comes back");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn undo_in_a_live_drag_and_another_drag_start_from_what_is_there() {
+    let dir = settings_folder("live-undo");
+    let mut w = drawn(typed_side(&dir), [1440.0, 900.0]);
+    let before = w.state().titles.clone();
+    press_count(&mut w, 5.0);
+    move_to(&mut w, 3.0);
+    w.state_mut().undo();
+    w.run_steps(3);
+    // The button is still down: the next move is another gesture.
+    move_to(&mut w, 5.0);
+    let_go(&mut w, 5.0);
+    assert_eq!(w.state().titles, before);
+    w.state_mut().titles[1] = "New name".into();
+    w.state_mut().record("Title typed");
+    let want = w.state().titles.clone();
+    there_and_back(&mut w);
+    assert_eq!(w.state().titles, want);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_drag_whose_panel_went_away_is_over() {
+    let dir = settings_folder("live-panel");
+    let mut w = drawn(typed_side(&dir), [1440.0, 900.0]);
+    press_count(&mut w, 5.0);
+    move_to(&mut w, 3.0);
+    let three = w.state().titles.clone();
+    let at = track_count_at(&w, 3.0);
+    w.state_mut().tool = Some(Tool::Titles);
+    w.run_steps(3);
+    w.drop_at(at);
+    w.run_steps(3);
+    w.state_mut().tool = Some(Tool::Split);
+    w.run_steps(3);
+    button(&w, "Reset").click();
+    w.run_steps(3);
+    let titles = &w.state().titles;
+    assert!(titles.iter().filter(|t| t.starts_with("Typed")).all(|t| three.contains(t)), "{three:?} -> {titles:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
