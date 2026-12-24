@@ -7260,3 +7260,58 @@ fn two_long_lines_of_a_problem_leave_the_waveform_at_every_height() {
     }
     assert!(low.is_empty(), "(width, height, wave): {low:?}");
 }
+
+// ------------------------------------------------------------------ the history after a drag
+
+/// Moves the start flag of track 2 by 2 s with the pointer.
+fn drag_second_start(w: &mut Side) {
+    let start = w.state().slices()[1].0;
+    let grab = egui::vec2(6.0, 0.0);
+    let (from, to) = (at(w, start, true) + grab, at(w, start + 2.0, true) + grab);
+    drag(w, from, to);
+    release(w, to);
+}
+
+#[test]
+fn a_dragged_cut_stays_set_by_hand_after_undo_and_redo() {
+    let mut w = drawn(demo_app(), [1440.0, 900.0]);
+    assert!(!w.state().edited);
+    drag_second_start(&mut w);
+    let dragged = w.state().slices();
+    assert!(w.state().edited);
+    ctrl(&mut w, egui::Key::Z);
+    assert!(!w.state().edited, "as detected");
+    ctrl(&mut w, egui::Key::Y);
+    assert!(w.state().edited, "set by hand again");
+    assert_eq!(w.state().slices(), dragged);
+    slide(&mut w, "Shortest pause", &[0.5, 0.9]);
+    assert_eq!(w.state().slices(), dragged, "a slider does not replace it");
+    assert!(w.query_by_label(NOTE).is_some());
+    assert!(!disabled(&w, "Split again"));
+}
+
+#[test]
+fn escape_in_a_second_drag_keeps_the_first_as_set_by_hand() {
+    let mut w = drawn(demo_app(), [1440.0, 900.0]);
+    drag_second_start(&mut w);
+    let dragged = w.state().slices();
+    let start = dragged[2].0;
+    let grab = egui::vec2(6.0, 0.0);
+    let (from, to) = (at(&w, start, true) + grab, at(&w, start + 2.0, true) + grab);
+    drag(&mut w, from, to);
+    press(&mut w, egui::Key::Escape);
+    release(&mut w, to);
+    assert!(w.state().edited);
+    slide(&mut w, "Shortest pause", &[0.5, 0.9]);
+    assert_eq!(w.state().slices(), dragged);
+}
+
+#[test]
+fn nothing_changed_after_a_drag_is_no_step() {
+    let mut w = drawn(demo_app(), [1440.0, 900.0]);
+    drag_second_start(&mut w);
+    w.state_mut().record("Nothing changed");
+    w.run_steps(2);
+    ctrl(&mut w, egui::Key::Z);
+    assert_eq!(toast_text(w.state()), "Undone: Start flag of track 02 moved");
+}

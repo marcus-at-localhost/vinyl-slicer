@@ -1534,24 +1534,20 @@ impl SlicerApp {
     /// back where it was is no step; only "edited" would differ then, so that flag
     /// goes back to the value before the drag.
     fn record_drag(&mut self, label: impl Into<String>) {
-        let mut doc = self.doc();
         if let Some(cur) = self.history.current() {
-            doc.edited = cur.edited;
             // A start that is back where it was was not set by hand in this drag.
-            if doc.cuts.len() == cur.cuts.len() {
-                for (c, was) in doc.cuts.iter_mut().zip(&cur.cuts) {
+            if self.cuts.len() == cur.cuts.len() {
+                for (c, was) in self.cuts.iter_mut().zip(&cur.cuts) {
                     if c.pos == was.pos {
                         c.manual = was.manual;
                     }
                 }
             }
-            self.cuts.clone_from(&doc.cuts);
-            if doc == *cur {
+            if (Doc { edited: cur.edited, ..self.doc() }) == *cur {
                 self.edited = cur.edited;
-                return;
             }
         }
-        self.history.commit(doc, label);
+        self.record(label);
     }
 
     fn undo(&mut self) {

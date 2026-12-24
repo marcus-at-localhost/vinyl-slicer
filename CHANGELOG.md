@@ -83,6 +83,9 @@ person using the program, not for developers.
 - A program chosen as ffmpeg is taken only if it is ffmpeg, and a choice that
   cannot be remembered says so.
 - A drag still held while another side opens no longer changes the new side.
+- A flag you dragged still counts as set by hand after Undo and Redo, or after Esc in
+  the next drag. Before, the next split slider replaced your cut without a word,
+  **Split again** was off, and Undo could need an extra press that did nothing.
 - A time typed wrongly says what to type, and a typed time that changes nothing is
   no step to undo.
 
