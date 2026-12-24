@@ -17,6 +17,7 @@ not for developers.
 - An output level meter with a clip light that stays until you click it.
 - Opening a side can be canceled.
 - Looking for skips can be canceled.
+- Loading a release from Discogs can be canceled.
 - Reset in the Split panel brings all split settings back to their defaults,
   the track count too.
 
@@ -45,8 +46,17 @@ not for developers.
 - The track table has one set of buttons for the selected track (play, play the
   transition, show, split at the playhead, join with previous) instead of buttons
   in every row and a second track section in the Split panel. Only an unclear
-  start is marked, with "Check start". "Names from file" is in the Titles panel;
-  the list of shortcuts is in the README.
+  start is marked, with "Check start". The list of shortcuts is in the README.
+- New Titles panel: "Artist - Album", "Read from file" (before "Names from file"),
+  the Discogs release with "Side in file", and "Your own tags", which stays open
+  or closed as you left it. Enter or "Load release" loads; "Remove release" is in
+  the header. A release with another track count offers "Split into N", and says
+  so first if that replaces hand-set cuts. What can go wrong says what to do.
+  "Discogs tags and names" and "Album folder" are in the Export dialog.
+- File info shows the format, the folder (the path is in its tooltip), where the
+  titles are from, and the levels of groove noise, music and threshold.
+- What is switched on, such as Bypass or the open tool, has a blue frame, so it
+  no longer looks like what the mouse is merely over.
 - A time typed wrongly changes nothing and says what to type.
 - A start that you move or type now counts as set by hand.
 - Dragging a flag, line or fault bracket moves it as far as the mouse moves,
@@ -72,6 +82,7 @@ not for developers.
 - A typed time that changes nothing is no step to undo.
 - A start flag dragged far to the left and back leaves the pause as it was and
   no step to undo.
+- A title you are typing when a release arrives comes back with Undo.
 
 ## [0.7.0] - 2026-12-20
 

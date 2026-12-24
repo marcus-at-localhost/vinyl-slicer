@@ -175,6 +175,11 @@ fn sized_button(ui: &mut Ui, side: f32, size: f32, icon: &str, name: &str, on: O
     if hovered || on == Some(true) {
         p.rect_filled(rect, corner(metric::RADIUS), color::HOVER);
     }
+    // The fill alone is also what hovering shows: what is on has the edge of a selected tile.
+    if on == Some(true) {
+        let edge = if r.enabled() { color::FOCUS } else { color::OFF };
+        p.rect_stroke(rect, corner(metric::RADIUS), Stroke::new(RING_W, edge), StrokeKind::Inside);
+    }
     p.text(rect.center(), egui::Align2::CENTER_CENTER, icon, theme::icon(size), ink);
     if focused {
         ring(ui, rect);
@@ -814,6 +819,78 @@ pub fn slider(ui: &mut Ui, spec: &SliderSpec, value: &mut f64, why: Option<&str>
     Slid { began, changed: *value != before, finished }
 }
 
+/// A name that may be long: one line, cut with `…`, the whole of it as tooltip. `quiet`
+/// for what only adds to the line above.
+pub fn line(ui: &mut Ui, text: &str, quiet: bool) {
+    let mut rich = RichText::new(text).color(if quiet { color::LABEL } else { color::TEXT });
+    if quiet {
+        rich = rich.font(theme::small());
+    }
+    ui.add(Label::new(rich).truncate().show_tooltip_when_elided(false))
+        .on_hover_text(RichText::new(text).font(theme::small()));
+}
+
+/// A value row for a name that stands for something longer, such as a folder for its
+/// path: the tooltip is `full`, at any length.
+pub fn value_row_full(ui: &mut Ui, label: &str, value: &str, full: &str) {
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 24.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_height(24.0);
+        ui.add(Label::new(RichText::new(label).color(color::LABEL)));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let shown = Label::new(RichText::new(value).color(color::TEXT)).truncate().show_tooltip_when_elided(false);
+            let r = ui.add(shown);
+            if !full.is_empty() {
+                r.on_hover_text(RichText::new(full).font(theme::small()));
+            }
+        });
+    });
+}
+
+/// A text the person types: label above, the field over the whole width. A text too long
+/// for it ends in `…` and is whole in the tooltip. `label` is its accessible name.
+pub fn text_row(ui: &mut Ui, label: &str, tip: &str, hint: &str, text: &mut String) -> Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = space::XS;
+        let ink = if ui.is_enabled() { color::LABEL } else { color::OFF };
+        tooltip(ui.add(Label::new(RichText::new(label).color(ink))), tip, None);
+        let (cell, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), metric::BUTTON_H), Sense::hover());
+        boxed_field(ui, cell, Id::unique(("text_row", label)), label, hint, text, true)
+    })
+    .inner
+}
+
+/// One choice out of five or more, or of long names: a drop-down under `label`. Returns
+/// the index newly chosen.
+pub fn drop_down(ui: &mut Ui, label: &str, chosen: usize, options: &[String]) -> Option<usize> {
+    let mut picked = None;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = space::XS;
+        let ink = if ui.is_enabled() { color::LABEL } else { color::OFF };
+        ui.add(Label::new(RichText::new(label).color(ink)));
+        let now = options.get(chosen).map_or("", String::as_str);
+        let width = ui.available_width();
+        let r = egui::ComboBox::from_id_salt(label)
+            .width(width)
+            .truncate()
+            .selected_text(now)
+            .show_ui(ui, |ui| {
+                for (i, name) in options.iter().enumerate() {
+                    if ui.selectable_label(i == chosen, name).clicked() && i != chosen {
+                        picked = Some(i);
+                    }
+                }
+            })
+            .response;
+        ui.ctx().accesskit_node_builder(r.id, |node| {
+            node.set_label(format!("{label}: {now}"));
+        });
+        if r.has_focus() {
+            ring(ui, r.rect);
+        }
+    });
+    picked
+}
+
 /// A fact: label left, value right. A long value is cut with `…`.
 pub fn value_row(ui: &mut Ui, label: &str, value: &str, tip: &str) {
     ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 24.0), Layout::left_to_right(Align::Center), |ui| {
@@ -877,7 +954,6 @@ pub fn section(ui: &mut Ui, first: bool, heading: Option<&str>, body: impl FnOnc
 }
 
 /// A rarely used group that opens on a click.
-#[allow(dead_code)] // The Titles panel of the redesign (Task 9).
 pub fn fold(ui: &mut Ui, open: &mut bool, title: &str, body: impl FnOnce(&mut Ui)) {
     let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), metric::BUTTON_H), Sense::click());
     if r.clicked() {
@@ -965,9 +1041,10 @@ pub fn toast(ctx: &egui::Context, bottom: egui::Pos2, text: &str) {
         });
 }
 
-/// A running task: what it does, Cancel, and how far it is. True when Cancel was clicked.
-pub fn progress(ui: &mut Ui, share: f32, text: &str) -> bool {
-    let share = share.clamp(0.0, 1.0);
+/// A running task: what it does, Cancel, and how far it is. Without a `share`, which
+/// nobody can tell, a part of the bar moves along it. True when Cancel was clicked.
+pub fn progress(ui: &mut Ui, share: Option<f32>, text: &str) -> bool {
+    let share = share.map(|s| s.clamp(0.0, 1.0));
     let mut cancel = false;
     ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), metric::BUTTON_H), Layout::right_to_left(Align::Center), |ui| {
         cancel = button(ui, Kind::Quiet, "Cancel", "", None).clicked();
@@ -978,12 +1055,21 @@ pub fn progress(ui: &mut Ui, share: f32, text: &str) -> bool {
     let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), Sense::hover());
     r.widget_info(|| {
         let mut info = WidgetInfo::labeled(egui::Role::ProgressIndicator, true, text);
-        info.value = Some(f64::from(share));
+        info.value = share.map(f64::from);
         info
     });
     let p = painter(ui);
     p.rect_filled(rect, corner(2), color::TRACK);
-    p.rect_filled(Rect::from_min_size(rect.min, Vec2::new(rect.width() * share, rect.height())), corner(2), color::ACCENT);
+    let (from, to) = match share {
+        Some(share) => (0.0, share),
+        None => {
+            // Once along the bar in a second and a half, entering and leaving it.
+            let at = (ui.input(|i| i.time) / 1.5).fract() as f32 * 1.3 - 0.3;
+            (at.max(0.0), (at + 0.3).min(1.0))
+        }
+    };
+    let x = |share: f32| rect.left() + rect.width() * share;
+    p.rect_filled(Rect::from_x_y_ranges(x(from)..=x(to), rect.y_range()), corner(2), color::ACCENT);
     cancel
 }
 
@@ -1088,6 +1174,10 @@ pub fn cell_text(ui: &Ui, cell: Rect, text: &str, quiet: bool, selected: bool, e
 /// its text stays where it is either way. A text too long for it ends in `…` until the
 /// field has the focus. `name` is its accessible name.
 pub fn cell_field(ui: &mut Ui, cell: Rect, id: Id, name: &str, text: &mut String, framed: bool) -> Response {
+    boxed_field(ui, cell, id, name, "", text, framed)
+}
+
+fn boxed_field(ui: &mut Ui, cell: Rect, id: Id, name: &str, hint: &str, text: &mut String, framed: bool) -> Response {
     let focused = ui.memory(|m| m.has_focus(id));
     let shown = framed || focused;
     let edge = if shown { color::EDGE } else { color::CLEAR };
@@ -1116,6 +1206,9 @@ pub fn cell_field(ui: &mut Ui, cell: Rect, id: Id, name: &str, text: &mut String
                 .desired_width(cell.width())
                 .min_size(cell.size())
                 .align(egui::Align2::LEFT_CENTER);
+            if !hint.is_empty() {
+                edit = edit.hint_text(hint);
+            }
             if !focused {
                 edit = edit.layouter(&mut cut_short);
             }
@@ -1225,8 +1318,8 @@ pub fn message(ui: &mut Ui, tone: Tone, text: &str) -> Response {
     ui.add(Label::new(RichText::new(icons::label(tone.icon(), text)).color(tone.color())).wrap())
 }
 
-/// A spinner beside the operation that is running. Goes with the Titles panel
-/// (Task 9) and the Settings dialog (Task 11).
+/// A spinner beside the operation that is running. Goes with the Settings dialog
+/// (Task 11).
 pub fn busy(ui: &mut Ui, text: &str) {
     ui.horizontal(|ui| {
         ui.add(egui::Spinner::new().size(16.0).color(color::ACCENT));
@@ -1473,6 +1566,21 @@ mod tests {
             w.run_steps(3);
         }
         assert_eq!(*w.state(), (true, true, 1, 1));
+    }
+
+    #[test]
+    fn a_toggle_that_is_on_has_an_edge_that_hovering_has_not() {
+        let edges = |on: bool| {
+            let mut w = harness(on, |ui, on| {
+                icon_toggle(ui, on, icons::POWER, "Bypass", "Bypass", None);
+            });
+            w.get_by_label("Bypass").hover();
+            w.run_steps(3);
+            let shapes = w.output().shapes.iter();
+            shapes.filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.color == color::FOCUS && r.stroke.width > 0.0)).count()
+        };
+        assert_eq!(edges(false), 0);
+        assert_eq!(edges(true), 1);
     }
 
     #[test]

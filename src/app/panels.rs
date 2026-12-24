@@ -2,7 +2,7 @@
 //! drop outline. Built from the shared components in `crate::ui`.
 
 use eframe::egui::{
-    self, Align2, Button, CornerRadius, Id, Label, RichText, Stroke, TextEdit, Ui,
+    self, Align2, CornerRadius, Id, Label, RichText, Stroke, TextEdit, Ui,
 };
 
 use super::{ExportStatus, SlicerApp, is_lossy};
@@ -26,100 +26,7 @@ impl SlicerApp {
         painter.text(rect.center(), Align2::CENTER_CENTER, icons::label(icons::OPEN, "Drop to open the side"), theme::title(), color::TEXT);
     }
 
-    // ------------------------------------------------------------------ Discogs
-
-    pub(super) fn discogs_section(&mut self, ui: &mut Ui) {
-        w::note(ui, "Track titles and tags from a Discogs release.");
-        ui.add_space(space::XS);
-        let busy = self.discogs_job.is_some();
-        let mut load = false;
-        w::property(ui, "Release", Some("The release number (e.g. 25004809) or its web address"), |ui| {
-            let r = ui.add(
-                TextEdit::singleline(&mut self.discogs_ref)
-                    .hint_text("number or web address")
-                    .desired_width((ui.available_width() - 76.0).max(60.0)),
-            );
-            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let clicked = w::button(ui, Kind::Secondary, "Load", "Load the release", busy.then_some("A release is loading")).clicked();
-            load = (clicked || enter) && !busy;
-        });
-        if load {
-            self.start_discogs();
-        }
-        if busy {
-            w::busy(ui, "Loading the release …");
-        }
-        if !self.discogs_error.is_empty() {
-            w::problem(ui, &self.discogs_error, "");
-        }
-
-        let mut side_changed = false;
-        let mut clear = false;
-        let found = self.titles.len();
-        let mut set_count = None;
-        if let Some(d) = &mut self.discogs {
-            ui.add_space(space::XS);
-            ui.add(Label::new(RichText::new(&d.summary).color(color::TEXT)).wrap());
-            if d.sides.len() > 1 || d.sides.first().is_some_and(|s| !s.0.is_empty()) {
-                w::property(ui, "Side in file", Some("Which side of the release this file holds"), |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = space::XS;
-                        for (k, v) in &d.sides {
-                            let name = if k.is_empty() { "–".to_string() } else { k.clone() };
-                            if ui.add(Button::selectable(d.side == *k, format!("{name} ({})", v.len()))).clicked() && d.side != *k {
-                                d.side = k.clone();
-                                side_changed = true;
-                            }
-                        }
-                        if d.sides.len() > 1 && ui.add(Button::selectable(d.side == discogs::ALL_SIDES, "all")).clicked() && d.side != discogs::ALL_SIDES {
-                            d.side = discogs::ALL_SIDES.into();
-                            side_changed = true;
-                        }
-                    });
-                });
-            }
-            if w::button(ui, Kind::Quiet, "Remove release", "Forget the release; the titles stay as they are", None).clicked() {
-                clear = true;
-            }
-        }
-        if side_changed {
-            self.apply_discogs_titles();
-            self.record("Discogs side changed");
-        }
-        if clear {
-            self.discogs = None;
-            self.renumber_placeholders();
-            self.record("Discogs release removed");
-        }
-        if let Some(n) = self.discogs_side_count() {
-            if n != found {
-                w::problem(ui, &format!("Discogs lists {n} tracks, {found} were found."), "");
-                if w::button(ui, Kind::Secondary, &format!("Look for {n} tracks"), "Split again into this many tracks", None).clicked() {
-                    set_count = Some(n);
-                }
-            }
-            w::checkbox(ui, &mut self.discogs_tag, "Discogs tags and names", "Tag the track files and name them from Discogs", None);
-            w::checkbox(ui, &mut self.album_folder, "Album folder", "Artist \\ Artist - Year - Album", None);
-            egui::CollapsingHeader::new("Your tags (not on Discogs)").default_open(false).show(ui, |ui| {
-                w::property(ui, "Encoded by", None, |ui| {
-                    ui.add(TextEdit::singleline(&mut self.tag_opts.encoded_by).desired_width(f32::INFINITY));
-                });
-                w::property(ui, "Rating", None, |ui| {
-                    ui.add(TextEdit::singleline(&mut self.tag_opts.rating).desired_width(48.0));
-                });
-            });
-        }
-        if let Some(n) = set_count {
-            self.settings.track_count = n as u32;
-            self.redetect(&format!("Detected again for {n} tracks"));
-        }
-        // Until the Titles panel has its own way to take titles from a file.
-        ui.add_space(space::XS);
-        let why = (!self.audio.as_ref().is_some_and(|a| a.path.is_some())).then_some("Only for a side opened from a file");
-        if w::button(ui, Kind::Secondary, "Names from file", "Read the track names file beside the side", why).clicked() {
-            self.load_names_from_side();
-        }
-    }
+    // ------------------------------------------------------------------ Discogs token
 
     /// The Discogs API token: saved in the Windows user environment (DISCOGS_TOKEN), the
     /// same place vinylpipe reads it from. It is shown masked only.
@@ -273,6 +180,11 @@ impl SlicerApp {
                     w::checkbox(ui, &mut self.export_without_faults, &text, "Cut marked faults from the tracks; the side is kept", None);
                 }
             }
+        }
+        // What a release adds to the files.
+        if self.discogs.is_some() {
+            w::checkbox(ui, &mut self.discogs_tag, "Discogs tags and names", "Tag the track files and name them from Discogs", None);
+            w::checkbox(ui, &mut self.album_folder, "Album folder", "Artist \\ Artist - Year - Album", None);
         }
         w::property(ui, "Target folder", None, |ui| {
             if w::button(ui, Kind::Secondary, "Change…", "Target folder for the tracks", None).clicked() {

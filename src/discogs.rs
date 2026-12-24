@@ -179,6 +179,50 @@ pub fn cache_dir() -> PathBuf {
     base.join("vinyl-slicer").join("discogs-cache")
 }
 
+/// Why a release could not be loaded, as far as the person can do something about it.
+/// Shown as text it is what the command line says.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Failure {
+    /// Discogs has no release of this number.
+    NotFound,
+    /// Discogs asks to wait before the next request.
+    TooMany,
+    /// The token was refused, with this HTTP status.
+    Refused(u16),
+    /// No answer came.
+    Unreachable(String),
+    /// Anything else, such as an error of the service or an answer nobody can read.
+    Other(String),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failure::NotFound => f.write_str("not found on Discogs (404)"),
+            Failure::TooMany => f.write_str("Discogs: too many requests, try again in a minute"),
+            Failure::Refused(code) => write!(f, "Discogs: http status: {code}"),
+            Failure::Unreachable(m) | Failure::Other(m) => f.write_str(m),
+        }
+    }
+}
+
+impl From<Failure> for String {
+    fn from(f: Failure) -> Self {
+        f.to_string()
+    }
+}
+
+/// What a failed request means; `None` asks to try again after a while.
+fn failure(e: ureq::Error) -> Option<Failure> {
+    match e {
+        ureq::Error::StatusCode(429) => None,
+        ureq::Error::StatusCode(404) => Some(Failure::NotFound),
+        ureq::Error::StatusCode(code @ (401 | 403)) => Some(Failure::Refused(code)),
+        e @ ureq::Error::StatusCode(_) => Some(Failure::Other(format!("Discogs: {e}"))),
+        e => Some(Failure::Unreachable(format!("Discogs: {e}"))),
+    }
+}
+
 pub struct Client {
     token: Option<String>,
     cache: PathBuf,
@@ -204,7 +248,7 @@ impl Client {
         self.token.is_some()
     }
 
-    fn get(&self, url: &str) -> Result<String, String> {
+    fn get(&self, url: &str) -> Result<String, Failure> {
         for attempt in 0..3u64 {
             let mut req = self.agent.get(url).header("User-Agent", USER_AGENT);
             if let Some(t) = &self.token {
@@ -217,21 +261,22 @@ impl Client {
                         .get("X-Discogs-Ratelimit-Remaining")
                         .and_then(|v| v.to_str().ok())
                         .and_then(|v| v.parse::<i64>().ok());
-                    let body = r.body_mut().read_to_string().map_err(|e| e.to_string())?;
+                    let body = r.body_mut().read_to_string().map_err(|e| Failure::Unreachable(e.to_string()))?;
                     if remaining.is_some_and(|n| n <= 2) {
                         std::thread::sleep(std::time::Duration::from_secs(10));
                     }
                     return Ok(body);
                 }
-                Err(ureq::Error::StatusCode(429)) => std::thread::sleep(std::time::Duration::from_secs(20 * (attempt + 1))),
-                Err(ureq::Error::StatusCode(404)) => return Err("not found on Discogs (404)".into()),
-                Err(e) => return Err(format!("Discogs: {e}")),
+                Err(e) => match failure(e) {
+                    Some(f) => return Err(f),
+                    None => std::thread::sleep(std::time::Duration::from_secs(20 * (attempt + 1))),
+                },
             }
         }
-        Err("Discogs: too many requests, try again in a minute".into())
+        Err(Failure::TooMany)
     }
 
-    fn cached(&self, kind: &str, id: u64) -> Result<Value, String> {
+    fn cached(&self, kind: &str, id: u64) -> Result<Value, Failure> {
         let path = self.cache.join(format!("discogs-{kind}-{id}.json"));
         if let Ok(text) = std::fs::read_to_string(&path) {
             if let Ok(v) = serde_json::from_str(&text) {
@@ -239,18 +284,18 @@ impl Client {
             }
         }
         let text = self.get(&format!("{API}/{kind}s/{id}"))?;
-        let v: Value = serde_json::from_str(&text).map_err(|e| format!("Discogs answer not readable: {e}"))?;
+        let v: Value = serde_json::from_str(&text).map_err(|e| Failure::Other(format!("Discogs answer not readable: {e}")))?;
         if std::fs::create_dir_all(&self.cache).is_ok() {
             let _ = std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap_or(text));
         }
         Ok(v)
     }
 
-    pub fn release(&self, id: u64) -> Result<Value, String> {
+    pub fn release(&self, id: u64) -> Result<Value, Failure> {
         self.cached("release", id)
     }
 
-    pub fn artist(&self, id: u64) -> Result<Value, String> {
+    pub fn artist(&self, id: u64) -> Result<Value, Failure> {
         self.cached("artist", id)
     }
 }
@@ -270,7 +315,7 @@ pub struct Release {
 
 /// Downloads (or reads from the cache) a release and the details of every credited
 /// artist. Artist details are optional extras: a failure there is not an error.
-pub fn fetch(client: &Client, id: u64) -> Result<Release, String> {
+pub fn fetch(client: &Client, id: u64) -> Result<Release, Failure> {
     let json = client.release(id)?;
     let mut ids: Vec<u64> = Vec::new();
     let mut add = |list: &Value| {
@@ -293,6 +338,11 @@ pub fn fetch(client: &Client, id: u64) -> Result<Release, String> {
         }
     }
     Ok(Release { json, artists })
+}
+
+/// `fetch` with the token and cache of this machine.
+pub fn load(id: u64) -> Result<Release, Failure> {
+    fetch(&Client::new(), id)
 }
 
 // ------------------------------------------------------------------ release helpers
@@ -821,6 +871,21 @@ mod tests {
     #[test]
     fn reference_ledford_featuring() {
         check(9576714, &[5463879, 5463878], &["DISCOGS_RELEASE_NOTES"]);
+    }
+
+    #[test]
+    fn a_failed_request_says_what_the_person_can_do() {
+        use ureq::Error::{HostNotFound, StatusCode};
+        assert_eq!(failure(StatusCode(404)), Some(Failure::NotFound));
+        assert_eq!(failure(StatusCode(401)), Some(Failure::Refused(401)));
+        assert_eq!(failure(StatusCode(403)), Some(Failure::Refused(403)));
+        assert_eq!(failure(StatusCode(429)), None, "waits and asks again");
+        assert!(matches!(failure(StatusCode(500)), Some(Failure::Other(_))));
+        assert!(matches!(failure(HostNotFound), Some(Failure::Unreachable(_))));
+        // The command line says what it said before.
+        assert_eq!(Failure::NotFound.to_string(), "not found on Discogs (404)");
+        assert_eq!(Failure::Refused(401).to_string(), format!("Discogs: {}", StatusCode(401)));
+        assert_eq!(failure(HostNotFound).unwrap().to_string(), format!("Discogs: {HostNotFound}"));
     }
 
     #[test]

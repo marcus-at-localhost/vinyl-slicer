@@ -108,6 +108,8 @@ pub(super) enum About {
     Faults,
     Names,
     Time,
+    /// A release that could not be loaded.
+    Release,
     /// No repeat was found to fit the fault with these edges.
     Repeat { start: f64, end: f64 },
 }
@@ -345,15 +347,15 @@ impl SlicerApp {
                     w::panel_header(ui, tool.name(), |ui| match tool {
                         Tool::Split => self.split_icons(ui),
                         Tool::Repair => self.repair_icons(ui),
-                        Tool::Titles | Tool::Info => {}
+                        Tool::Titles => self.titles_icons(ui),
+                        Tool::Info => {}
                     });
                 });
                 match tool {
                     Tool::Split => self.split_panel(ui),
                     Tool::Repair => self.repair_panel(ui),
-                    Tool::Titles | Tool::Info => {
-                        scroll_body(ui, tool, |ui| self.panel_body(ui, tool));
-                    }
+                    Tool::Titles => self.titles_panel(ui),
+                    Tool::Info => scroll_body(ui, tool, |ui| self.info_panel(ui)),
                 }
             });
     }
@@ -385,20 +387,6 @@ impl SlicerApp {
                 let first = !body(self, ui);
                 w::section(ui, first, None, |ui| action(self, ui));
             });
-        }
-    }
-
-    fn panel_body(&mut self, ui: &mut Ui, tool: Tool) {
-        match tool {
-            // Drawn with their main action, see `panel_with_action`.
-            Tool::Split | Tool::Repair => {}
-            Tool::Titles => self.discogs_section(ui),
-            Tool::Info => {
-                if let Some(a) = &self.audio {
-                    w::value_row(ui, "Format", &format_text(a.rate, a.bits, a.channels), "");
-                    w::value_row(ui, "Length", &fmt_time(a.duration()), "");
-                }
-            }
         }
     }
 
@@ -549,7 +537,7 @@ fn body_margin(top: i8) -> Margin {
 }
 
 /// What lies under a panel's header, scrolling where it does not fit.
-fn scroll_body(ui: &mut Ui, tool: Tool, body: impl FnOnce(&mut Ui)) {
+pub(super) fn scroll_body(ui: &mut Ui, tool: Tool, body: impl FnOnce(&mut Ui)) {
     egui::ScrollArea::vertical().id_salt(tool).auto_shrink([false, false]).show(ui, |ui| {
         egui::Frame::new().inner_margin(body_margin(space::XS as i8)).show(ui, |ui| {
             ui.set_width(metric::PANEL_W - 2.0 * metric::PANEL_X);
@@ -559,7 +547,7 @@ fn scroll_body(ui: &mut Ui, tool: Tool, body: impl FnOnce(&mut Ui)) {
 }
 
 /// "44.1 kHz, 16-bit, stereo".
-fn format_text(rate: u32, bits: u32, channels: usize) -> String {
+pub(super) fn format_text(rate: u32, bits: u32, channels: usize) -> String {
     let khz = format!("{:.3}", f64::from(rate) / 1000.0);
     let khz = khz.trim_end_matches('0').trim_end_matches('.');
     let channels = match channels {

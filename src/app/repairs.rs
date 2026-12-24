@@ -515,7 +515,7 @@ impl SlicerApp {
             self.add_fault(t, t + 0.5);
         }
         if let Some(share) = self.fault_job.as_ref().map(|j| j.lock().unwrap().0) {
-            if w::progress(ui, share, "Looking for skips") {
+            if w::progress(ui, Some(share), "Looking for skips") {
                 // The search runs to its end unseen; its result is dropped.
                 self.fault_job = None;
             }

@@ -1741,16 +1741,6 @@ fn a_split_or_join_by_key_keeps_the_selected_row_in_view() {
 }
 
 #[test]
-fn names_from_file_stands_with_the_titles() {
-    let mut app = demo_app();
-    app.tool = Some(Tool::Titles);
-    let mut w = window(app, [1440.0, 900.0]);
-    w.run_steps(3);
-    assert!(disabled(&w, "Names from file"), "the demo side has no file");
-    assert!(w.get_by_label("Names from file").rect().top() < w.get_by_label("Play track").rect().top(), "in the panel");
-}
-
-#[test]
 fn a_start_flag_dragged_past_the_pause_and_back_is_no_step() {
     let mut app = demo_app();
     app.spectro_mix = 0.0;
@@ -2743,4 +2733,409 @@ fn a_gesture_after_a_dropped_one_is_a_step_of_its_own() {
     assert_eq!(w.state().settings.sensitivity, first);
     w.state_mut().undo();
     assert_eq!(w.state().settings.sensitivity, 0.30);
+}
+
+// ------------------------------------------------------------------ the Titles panel
+
+fn has_field(w: &Side, name: &str) -> bool {
+    w.query_by_role_and_label(egui::accesskit::Role::TextInput, name).is_some()
+}
+
+fn field<'a>(w: &'a Side, name: &'a str) -> egui_kittest::Node<'a> {
+    w.get_by_role_and_label(egui::accesskit::Role::TextInput, name)
+}
+
+/// The release of the fixtures: side A and side B with six tracks each.
+fn fixture_release() -> crate::discogs::Release {
+    let json = serde_json::from_str(include_str!("../../tests/fixtures/discogs-release-9576714.json")).unwrap();
+    crate::discogs::Release { json, artists: Default::default() }
+}
+
+/// The demo side with Titles open and side A of the fixture release chosen.
+fn released_app() -> SlicerApp {
+    let mut app = demo_app();
+    app.tool = Some(Tool::Titles);
+    app.set_release(fixture_release());
+    app.discogs.as_mut().unwrap().side = "A".into();
+    app.apply_discogs_titles();
+    app.history.reset(app.doc());
+    app
+}
+
+#[test]
+fn a_different_track_count_is_a_problem() {
+    let mut w = drawn(released_app(), [1440.0, 900.0]);
+    assert!(w.query_by_label("Release lists 6 tracks, found 5").is_some());
+    assert!(w.query_by_label(NOTE).is_none());
+    button(&w, "Split into 6").click();
+    w.run_steps(3);
+    assert_eq!(w.state().settings.track_count, 6);
+}
+
+#[test]
+fn own_tags_stay_open_after_a_restart() {
+    let dir = settings_folder("own-tags");
+    let mut app = demo_app();
+    app.tool = Some(Tool::Titles);
+    app.restore_window();
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(!has_field(&w, "Encoded by"), "starts closed");
+    button(&w, "Your own tags").click();
+    w.run_steps(3);
+    assert!(has_field(&w, "Encoded by") && has_field(&w, "Rating"));
+    assert!(Window::load().open_folds.contains("own-tags"));
+    let mut app = demo_app();
+    app.tool = Some(Tool::Titles);
+    app.restore_window();
+    let w = drawn(app, [1440.0, 900.0]);
+    assert!(has_field(&w, "Encoded by"), "open after the restart");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn file_info_shows_the_levels() {
+    let mut app = demo_app();
+    app.tool = Some(Tool::Info);
+    let w = drawn(app, [1440.0, 900.0]);
+    let an = w.state().analysis.as_ref().unwrap();
+    for (name, db) in [("Groove noise", an.floor_db), ("Music", an.music_db), ("Threshold", w.state().threshold_db)] {
+        assert!(w.query_by_label(name).is_some(), "{name}");
+        assert!(db < 0.0);
+        let shown = format!("\u{2212}{:.0} dB", -db);
+        assert!(w.query_all_by_label(&shown).next().is_some(), "{name}: {shown}");
+    }
+    for name in ["Format", "Folder", "Titles from", "Levels"] {
+        assert!(w.query_by_label(name).is_some(), "{name}");
+    }
+}
+
+const RELEASE_FIELD: &str = "Release";
+
+/// Titles open, with `text` in the Release field.
+fn titles_app(text: &str) -> SlicerApp {
+    let mut app = demo_app();
+    app.tool = Some(Tool::Titles);
+    app.discogs_ref = text.into();
+    app
+}
+
+/// A release on its way, which the test answers itself.
+fn release_job(app: &mut SlicerApp) -> super::DiscogsSlot {
+    let slot = super::DiscogsSlot::default();
+    app.discogs_job = Some(slot.clone());
+    slot
+}
+
+#[test]
+fn enter_in_the_release_field_loads_it() {
+    let mut w = drawn(titles_app(""), [1440.0, 900.0]);
+    assert!(disabled(&w, "Load release"));
+    button(&w, "Load release").hover();
+    w.run_steps(30);
+    assert!(w.query_by_label("Enter a release first").is_some());
+    field(&w, RELEASE_FIELD).click();
+    w.run_steps(3);
+    w.event(egui::Event::Text("r123".into()));
+    w.run_steps(3);
+    w.key_press(egui::Key::Enter);
+    w.run_steps(4);
+    assert_eq!(w.state().release_jobs, [123]);
+    // The test window never goes on the network: its answer is that there is none.
+    for _ in 0..200 {
+        if w.state().discogs_job.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        w.run_steps(1);
+    }
+    assert_eq!(w.state().problem.as_ref().unwrap().what, "Can't reach Discogs");
+}
+
+#[test]
+fn a_release_still_loading_can_be_canceled() {
+    let mut app = titles_app("123");
+    let slot = release_job(&mut app);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(w.query_by_label("Load release").is_none(), "progress in its place");
+    assert!(w.query_by_role_and_label(egui::accesskit::Role::ProgressIndicator, "Loading release").is_some());
+    assert!(!disabled(&w, "Play") && !disabled(&w, "Split"));
+    // Another one cannot be started meanwhile.
+    w.state_mut().start_discogs();
+    assert!(w.state().release_jobs.is_empty());
+    button(&w, "Cancel").click();
+    w.run_steps(3);
+    assert!(w.state().discogs_job.is_none() && !disabled(&w, "Load release"));
+    *slot.lock().unwrap() = Some(Ok(fixture_release()));
+    w.run_steps(3);
+    assert!(w.state().discogs.is_none() && !w.state().history.can_undo(), "the late answer changes nothing");
+}
+
+#[test]
+fn only_the_newest_release_job_counts() {
+    let mut app = titles_app("123");
+    let old = release_job(&mut app);
+    app.discogs_job = None;
+    let new = release_job(&mut app);
+    *old.lock().unwrap() = Some(Err(crate::discogs::Failure::NotFound));
+    app.poll_jobs();
+    assert!(app.problem.is_none() && app.discogs_job.is_some());
+    *new.lock().unwrap() = Some(Ok(fixture_release()));
+    app.poll_jobs();
+    assert!(app.discogs.is_some() && app.discogs_job.is_none());
+}
+
+#[test]
+fn another_side_and_remove_release_cancel_loading() {
+    let mut app = titles_app("123");
+    let slot = release_job(&mut app);
+    open_demo_again(&mut app);
+    assert!(app.discogs_job.is_none());
+    *slot.lock().unwrap() = Some(Ok(fixture_release()));
+    app.poll_jobs();
+    assert!(app.discogs.is_none());
+
+    let slot = release_job(&mut app);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    button(&w, "Remove release").click();
+    w.run_steps(3);
+    assert!(w.state().discogs_job.is_none());
+    *slot.lock().unwrap() = Some(Ok(fixture_release()));
+    w.run_steps(3);
+    assert!(w.state().discogs.is_none());
+    assert!(disabled(&w, "Remove release"), "nothing to remove");
+}
+
+#[test]
+fn a_release_that_cannot_be_loaded_says_what_to_do() {
+    use crate::discogs::Failure;
+    for (failure, what, fix) in [
+        (Failure::NotFound, "Release not found", "Check the number or address, then load again."),
+        (Failure::TooMany, "Discogs asks to wait", "Try again in a minute."),
+        (Failure::Refused(401), "Discogs refused the token", "Enter a new token in Settings."),
+        (Failure::Unreachable("Discogs: no route".into()), "Can't reach Discogs", "Check the network, then load again."),
+        (Failure::Other("Discogs: http status: 500".into()), "Can't load the release", "Try again later."),
+    ] {
+        let mut app = titles_app("123");
+        *release_job(&mut app).lock().unwrap() = Some(Err(failure.clone()));
+        let w = drawn(app, [1440.0, 900.0]);
+        let p = w.state().problem.as_ref().unwrap();
+        assert_eq!((p.what.as_str(), p.fix.as_str()), (what, fix));
+        assert!(w.query_by_label(what).is_some() && w.query_by_label(fix).is_some());
+        assert!(!disabled(&w, "Load release"));
+    }
+    // What is no release is not asked for.
+    let mut app = titles_app("my favourite record");
+    app.start_discogs();
+    assert!(app.release_jobs.is_empty() && app.discogs_job.is_none());
+    assert_eq!(app.problem.as_ref().unwrap().what, "That is no release number");
+    app.discogs_ref = "123".into();
+    app.start_discogs();
+    assert!(app.problem.is_none(), "the next try ends it");
+}
+
+#[test]
+fn one_release_is_one_step_and_typed_titles_come_back() {
+    let mut app = titles_app("9576714");
+    app.history.reset(app.doc());
+    let slot = release_job(&mut app);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    // A title is being typed when the answer comes.
+    field(&w, "Title of track 1").click();
+    w.run_steps(3);
+    w.event(egui::Event::Text(" by hand".into()));
+    w.run_steps(3);
+    let typed = w.state().titles[0].clone();
+    assert!(typed.contains("by hand"), "{typed}");
+    *slot.lock().unwrap() = Some(Ok(fixture_release()));
+    w.run_steps(3);
+    let release = w.state().release_titles();
+    assert_eq!(w.state().titles[..5], release[..5]);
+    assert_eq!(w.state().album, w.state().discogs.as_ref().unwrap().album);
+    assert_eq!(w.state().settings.track_count, 0, "loading does not split");
+    w.state_mut().undo();
+    assert_eq!(w.state().titles[0], typed);
+    w.state_mut().undo();
+    assert_eq!(w.state().titles[0], "Track 01");
+    assert!(!w.state().history.can_undo());
+}
+
+#[test]
+fn split_into_asks_before_replacing_hand_set_cuts() {
+    let mut app = released_app();
+    split_third(&mut app);
+    // Seven tracks now, the release lists six.
+    split_third(&mut app);
+    assert_eq!(app.cuts.len() + 1, 7);
+    app.titles[0] = "Mine".into();
+    app.record("Title of track 01 changed");
+    let before = (app.slices(), app.titles.clone());
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(w.query_by_label("Release lists 6 tracks, found 7").is_some());
+    assert!(w.query_by_label(NOTE).is_some());
+    button(&w, "Split into 6").click();
+    w.run_steps(3);
+    assert!(!w.state().edited && w.state().settings.track_count == 6);
+    w.state_mut().undo();
+    w.run_steps(3);
+    assert_eq!((w.state().slices(), w.state().titles.clone()), before);
+    assert_eq!(w.state().settings.track_count, 0);
+}
+
+#[test]
+fn split_into_rests_when_the_pauses_are_not_there() {
+    let mut app = demo_app();
+    app.tool = Some(Tool::Titles);
+    app.set_release(super::titles::demo_release(&[40]));
+    let mut w = drawn(app, [1440.0, 900.0]);
+    button(&w, "Split into 40").click();
+    w.run_steps(3);
+    assert!(disabled(&w, "Split into 40"), "nothing more to find");
+}
+
+#[test]
+fn the_side_is_chosen_with_segments_or_a_list() {
+    // Two sides: segments, with "All" for a file that holds both.
+    let mut w = drawn(released_app(), [1440.0, 900.0]);
+    button(&w, "B").click();
+    w.run_steps(3);
+    assert_eq!(w.state().discogs.as_ref().unwrap().side, "B");
+    assert_eq!(w.state().titles[..5], w.state().release_titles()[..5]);
+    button(&w, "All").click();
+    w.run_steps(3);
+    assert_eq!(w.state().discogs.as_ref().unwrap().side, "*");
+    assert!(w.query_by_label("Release lists 12 tracks, found 5").is_some());
+    let both = w.state().titles.clone();
+    w.state_mut().undo();
+    assert_ne!(w.state().titles, both, "a side change is a step");
+    // Five sides: a list.
+    let mut app = demo_app();
+    app.tool = Some(Tool::Titles);
+    app.set_release(super::titles::demo_release(&[5, 4, 3, 2, 1]));
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(w.query_by_label("All").is_none());
+    w.get_by_label("Side in file: All, 15 tracks").click();
+    w.run_steps(3);
+    w.get_by_label("C, 3 tracks").click();
+    w.run_steps(3);
+    assert_eq!(w.state().discogs.as_ref().unwrap().side, "C");
+    assert_eq!(w.state().titles[0], w.state().release_titles()[0]);
+}
+
+#[test]
+fn removing_the_release_keeps_titles_and_album() {
+    let mut w = drawn(released_app(), [1440.0, 900.0]);
+    let kept = (w.state().titles.clone(), w.state().album.clone());
+    button(&w, "Remove release").click();
+    w.run_steps(3);
+    assert!(w.state().discogs.is_none());
+    assert_eq!((w.state().titles.clone(), w.state().album.clone()), kept);
+}
+
+#[test]
+fn names_are_read_from_the_file_beside() {
+    let dir = settings_folder("names");
+    let mut app = app_with_file(&dir);
+    app.tool = Some(Tool::Titles);
+    app.history.reset(app.doc());
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(disabled(&w, "Read from file"));
+    button(&w, "Read from file").hover();
+    w.run_steps(30);
+    assert!(w.query_by_label("No Side A-tracks.txt beside the side").is_some());
+    std::fs::write(dir.join("Side A-tracks.txt"), "First\nSecond\n").unwrap();
+    w.hover_at(egui::pos2(10.0, 300.0));
+    w.run_steps(30);
+    button(&w, "Read from file").hover();
+    w.run_steps(30);
+    assert!(w.query_by_label("Read Side A-tracks.txt").is_some(), "the name, not the path");
+    button(&w, "Read from file").click();
+    w.run_steps(3);
+    assert_eq!(w.state().titles[..2], ["First", "Second"]);
+    w.state_mut().undo();
+    assert_eq!(w.state().titles[0], "Track 01");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_demo_side_has_no_names_file() {
+    let w = drawn(titles_app(""), [1440.0, 900.0]);
+    assert!(disabled(&w, "Read from file"));
+}
+
+#[test]
+fn file_info_says_where_the_titles_are_from() {
+    let mut app = demo_app();
+    app.tool = Some(Tool::Info);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    let shows = |w: &Side, text: &str| w.query_by_label(text).is_some();
+    assert!(shows(&w, "Not named"));
+    w.state_mut().titles[0] = "Mine".into();
+    w.run_steps(3);
+    assert!(shows(&w, "Typed by hand"));
+    w.state_mut().set_release(fixture_release());
+    w.run_steps(3);
+    assert!(shows(&w, "Discogs"));
+    w.state_mut().names_read = vec!["Mine".into()];
+    w.state_mut().titles[0] = "Mine".into();
+    w.run_steps(3);
+    assert!(shows(&w, "Names file"));
+}
+
+#[test]
+fn file_info_shows_the_folder_and_not_its_path() {
+    let dir = settings_folder("folder");
+    let mut app = app_with_file(&dir);
+    app.tool = Some(Tool::Info);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+    let full = dir.display().to_string();
+    assert!(w.query_by_label(&full).is_none());
+    w.get_by_label(&name).hover();
+    w.run_steps(30);
+    assert!(w.query_by_label(&full).is_some(), "the path is the tooltip");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn long_names_stay_in_the_panel() {
+    let long = "An Extremely Long Title That Goes On ".repeat(4)[..120].to_string();
+    let mut release = super::titles::demo_release(&[5]);
+    release.json["title"] = long.clone().into();
+    release.json["artists"][0]["name"] = long.clone().into();
+    release.json["labels"][0]["name"] = long.clone().into();
+    release.json["tracklist"][0]["title"] = long.clone().into();
+    for size in [[960.0, 600.0], [640.0, 400.0]] {
+        let mut app = demo_app();
+        app.tool = Some(Tool::Titles);
+        app.set_release(release.clone());
+        let w = drawn(app, size);
+        let album = field(&w, "Artist - Album").rect();
+        assert!(album.left() >= size[0] - 48.0 - 280.0 && album.right() <= size[0] - 48.0, "{size:?}: {album:?}");
+        for line in w.query_all_by_label_contains("An Extremely Long") {
+            assert!(line.rect().width() <= 280.0 || line.rect().right() < size[0] - 328.0, "{size:?}: {:?}", line.rect());
+        }
+    }
+}
+
+#[test]
+fn load_release_is_pinned_in_a_low_window() {
+    for size in [[960.0, 600.0], [640.0, 400.0]] {
+        let mut w = drawn(released_app(), size);
+        let at = button(&w, "Load release").rect();
+        assert!(at.bottom() <= size[1] - 36.0 && at.bottom() > size[1] - 36.0 - 30.0, "{size:?}: {at:?}");
+        scroll_panel(&mut w, -3000.0);
+        assert_eq!(button(&w, "Load release").rect(), at, "it stays");
+        let fold = button(&w, "Your own tags").rect();
+        assert!(fold.bottom() <= at.top(), "{size:?}: {fold:?} / {at:?}");
+    }
+}
+
+#[test]
+fn the_export_dialog_keeps_what_a_release_adds() {
+    let mut app = released_app();
+    app.dialog = Some(Dialog::Export);
+    let w = drawn(app, [1440.0, 900.0]);
+    for name in ["Discogs tags and names", "Album folder"] {
+        assert!(w.query_by_label(name).is_some(), "{name}");
+    }
 }

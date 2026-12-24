@@ -19,9 +19,8 @@ Preserve the CLI as an independent, supported way to use the same engine.
 - The waveform and track list are the main workspace. One selection is shared by the
   waveform and the track table; selecting in one shows the track in the other (the table
   scrolls, the waveform view follows).
-- The frame, the track table and the Split and Repair panels are built (see DESIGN.md,
-  "Layout"). The Titles panel and the dialogs still hold the old sections until they are
-  rebuilt.
+- The frame, the track table and the four panels are built (see DESIGN.md, "Layout").
+  The dialogs still hold the old sections until they are rebuilt.
 - Saving cut lists (CUE, RX and LosslessCut) and exporting audio files are different
   operations and stay in separate parts of the old save section, which both **Export…**
   and **Save** open in a dialog for now.
@@ -34,12 +33,13 @@ Preserve the CLI as an independent, supported way to use the same engine.
   arrow. The name is the only thing that gives way. A newer version is a dot on
   Settings, and its name says so.
 - **Strip** (48, right): Split, Repair, Titles, and File info at the bottom. A click
-  opens the tool's panel, a second one closes it. A dot is `BAD` when cuts are missing
+  opens the tool's panel, a second one closes it. The open tool, like an
+  icon toggle that is on, has a `FOCUS` edge. A dot is `BAD` when cuts are missing
   and `FOCUS` when the tool changed something; the name says it in words.
 - **Panel** (280): Split holds the detection settings and the "Level and threshold"
-  checkbox; Repair the fault list and the selected fault; Titles the Discogs release
-  and, until it is rebuilt, "Names from file"; File info format and length. It shows
-  once a side is open. Split and Repair end in their main action
+  checkbox; Repair the fault list and the selected fault; Titles the names and the
+  Discogs release; File info facts about the side. It shows once a side is open.
+  Split, Repair and Titles end in their main action
   (`SlicerApp::panel_with_action`): in a window under 900 high the content above
   scrolls and that last section stays at the bottom.
 - **Split** (`src/app/split.rs`): header with Reset; Track count, Sensitivity, Shortest
@@ -55,6 +55,18 @@ Preserve the CLI as an independent, supported way to use the same engine.
   tiles Recorded, Repaired and Close-up, Leave out, Crossfade, Remove mark and Save fault
   list (with "Changes not saved yet." until Save and the footer take it over); last
   "Mark at playhead" and "Find skips", which shows its progress with Cancel in place.
+- **Titles** (`src/app/titles.rs`): header with "Remove release" (also stops a load;
+  titles and album stay); "Artist - Album" and "Read from file" (its tooltip names
+  `<name>-tracks.txt`, or says that there is none); "Discogs" with the Release field
+  (Enter loads), the release on two lines, "Side in file" (segments up to four sides,
+  else a drop-down; "All" for a file with more than one), "Release lists N tracks,
+  found M" with "Split into N", which replaces hand-set cuts and says so first; the fold
+  "Your own tags" (`own-tags` in the window settings); last "Load release", or
+  "Loading release" with Cancel. A release that cannot be loaded is a problem in the
+  problem bar. Opening another side stops a load; a loaded release stays.
+- **File info** (`src/app/info.rs`): Format, Folder (name; path in the tooltip), Titles
+  from (Discogs, Names file, Typed by hand, Not named); "Levels" with Groove noise,
+  Music and Threshold.
 - **Workspace**: overview of the whole side with the visible range, time ruler, flag
   strip and waveform lane; the track table below, 244 high (180 in a window under
   760). Track titles are in the table only.
@@ -73,6 +85,7 @@ Preserve the CLI as an independent, supported way to use the same engine.
 - **Empty start**: "Drop a vinyl side here", "Open side…", "Try demo side". While a
   side opens: "Opening side" and Cancel, which drops the result.
 - **Dialogs** (`widgets::dialog`): Export, Save and Settings (Discogs token, updates).
+  With a release, Export has "Discogs tags and names" and "Album folder".
   Esc, a click outside or Close leaves; the editing keys do nothing meanwhile.
 
 ## Visual system
@@ -256,6 +269,9 @@ these environment variables select other states, without which nothing changes:
   repair section),
   `faults` (a skip left out and selected, a part only marked; the Repair panel with
   the selected fault),
+  `titles` (the Titles panel), `release` (a made-up release, side A as long as the demo
+  side), `count` (the same with one track more), `tags` (the fold "Your own tags"
+  open), `info` (the File info panel),
   `update` (a made-up newer version: the dot on Settings and the Settings dialog with
   example release notes; no network).
 
