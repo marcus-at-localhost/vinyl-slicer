@@ -45,9 +45,11 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist, dist/docs | Out-Null
+          New-Item -ItemType Directory -Force dist, dist/docs, dist/assets | Out-Null
           Copy-Item target/release/vinyl-slicer.exe, README.md, CHANGELOG.md, LICENSE dist/
-          Copy-Item docs/editor-gap.png, docs/skip-check.png, docs/thump-check.png dist/docs/
+          # The README shows the pictures and links the docs and font licenses: they go along.
+          Copy-Item docs/*.png, docs/DESIGN.md, docs/ui-code.md dist/docs/
+          Copy-Item assets/INTER-LICENSE.txt, assets/PHOSPHOR-LICENSE.txt dist/assets/
           Compress-Archive -Path dist/* -DestinationPath vinyl-slicer-windows.zip -Force
 
       - name: Upload build artifact
