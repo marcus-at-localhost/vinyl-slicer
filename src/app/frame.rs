@@ -403,7 +403,12 @@ impl SlicerApp {
                 if self.missing_pauses().is_some() {
                     return Some(Dot::Bad);
                 }
-                self.edited || self.settings != self.opened_settings
+                // Saved cuts alone are no change by this tool.
+                if self.from_saved {
+                    self.split_waits()
+                } else {
+                    self.edited || self.settings != self.opened_settings
+                }
             }
             Tool::Repair => self.faults.iter().any(|f| f.remove),
             Tool::Titles => match &self.discogs {

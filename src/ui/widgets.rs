@@ -1295,9 +1295,10 @@ pub fn problem_bar(ui: &mut Ui, what: &str, fix: &str, cause: &str, actions: &[(
     (dismissed, clicked)
 }
 
-/// The bar for a fact about the side, on one line: `what`, then the quieter `detail`,
-/// the `actions` and a button to close it. In a narrow window `detail` is cut first.
-/// True when the close button was clicked, and the index of the clicked action.
+/// The bar for a fact about the side, on one line. It shows `what`, then `detail` in a
+/// quieter color, then the `actions` and a button to close it. A narrow window cuts
+/// `detail` first.
+/// Returns whether the user clicked the close button, and the index of the clicked action.
 pub fn notice_bar(ui: &mut Ui, what: &str, detail: &str, actions: &[(&str, &str)]) -> (bool, Option<usize>) {
     let (mut dismissed, mut clicked) = (false, None);
     Frame::new().fill(color::CHROME).inner_margin(Margin::symmetric(space::M as i8, space::S as i8)).show(ui, |ui| {

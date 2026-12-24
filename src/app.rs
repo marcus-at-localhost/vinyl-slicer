@@ -480,6 +480,9 @@ pub struct SlicerApp {
     names_read: Vec<String>,
     /// The titles of the CUE sheet for the saved cuts of this side. Can be empty.
     cue_titles: Vec<String>,
+    /// The starts and their confidence that detection found when the side opened.
+    /// Saved cuts take their marks from here, also after a later split.
+    found_starts: Vec<(f64, f32)>,
     /// No line of the titles file gave a name: `names_read` has its names from the CUE sheet.
     names_all_from_cue: bool,
     /// Whether that file is there: looked up when the side opens and when the window
@@ -688,6 +691,7 @@ impl SlicerApp {
             release_jobs: Vec::new(),
             names_read: Vec::new(),
             cue_titles: Vec::new(),
+            found_starts: Vec::new(),
             names_all_from_cue: false,
             names_file_there: false,
             tool_clicked: None,
@@ -1142,6 +1146,7 @@ impl SlicerApp {
     /// Reads the cut lists beside the side just opened. Saved cuts that fit take the
     /// place of the detected ones. No file changes.
     fn load_saved_cuts(&mut self) {
+        self.found_starts = self.cuts.iter().map(|c| (c.pos, c.confidence)).collect();
         let Some(a) = &self.audio else { return };
         let Some(path) = &a.path else { return };
         self.cut_bar = match saved::read(path, a.duration(), self.side_end) {
@@ -1171,6 +1176,10 @@ impl SlicerApp {
         }
         d.side = Some(side.clone());
         self.apply_discogs_titles();
+        // The CUE sheet was saved for this side, so its "Artist - Album" stays.
+        if let Some(CutBar::Swap(SavedCuts { album: Some(album), .. })) = &self.cut_bar {
+            self.album.clone_from(album);
+        }
         // The names file beside the side still wins.
         let n = self.names_read.len().min(self.titles.len());
         self.titles[..n].clone_from_slice(&self.names_read[..n]);
@@ -1325,13 +1334,19 @@ impl SlicerApp {
 
     /// The same, with the titles to go on from where they are not those of now.
     fn settle_detection_from(&mut self, step: &str, titled: Option<&split::Titled>) {
-        let mut want = self.settings.clone();
-        want.gapless = self.applied.gapless;
-        if want != self.applied && self.audio.is_some() && !self.edited {
+        if self.split_waits() && self.audio.is_some() && !self.edited {
             self.detect_again(titled);
             let doc = self.doc();
             self.history.coalesce(doc, step);
         }
+    }
+
+    /// Whether a split setting differs from those that the last split used. "Pauses" does
+    /// not count, because it acts at once.
+    pub(super) fn split_waits(&self) -> bool {
+        let mut want = self.settings.clone();
+        want.gapless = self.applied.gapless;
+        want != self.applied
     }
 
     // ------------------------------------------------------------------ detection
@@ -1370,11 +1385,13 @@ impl SlicerApp {
 
     /// Puts the saved cuts in the place of those there are, without a history step.
     ///
-    /// Where a track ends exactly at the next start, there is no pause. Such a cut is
-    /// like one set by hand: the end before it follows it.
+    /// Where a track ends exactly at the next start, there is no pause. The end then
+    /// follows the next start.
     fn place_saved(&mut self, c: &SavedCuts) {
         /// An end this close to the next start touches it.
         const TOUCH_S: f64 = 0.02;
+        /// A saved start this close to a found one is that start.
+        const SAME_START_S: f64 = 0.02;
         let (Some(first), Some(last)) = (c.regions.first(), c.regions.last()) else { return };
         let old_starts = self.track_starts();
         let old_titles = std::mem::take(&mut self.titles);
@@ -1385,7 +1402,10 @@ impl SlicerApp {
         for (i, pair) in c.regions.windows(2).enumerate() {
             let (end, start) = (pair[0].1, pair[1].0);
             let paused = (end - start).abs() > EXACT_S;
-            self.cuts.push(Cut { pos: start, pause: paused.then_some(end), confidence: 1.0, manual: true });
+            // A start that detection found is not set by hand, so "Check start" stays on it.
+            let found = self.found_starts.iter().find(|f| (f.0 - start).abs() <= SAME_START_S + EXACT_S);
+            let confidence = found.map_or(1.0, |f| f.1);
+            self.cuts.push(Cut { pos: start, pause: paused.then_some(end), confidence, manual: found.is_none() });
             if paused {
                 self.end_overrides.insert(i, end);
             }
@@ -1398,7 +1418,7 @@ impl SlicerApp {
                 self.settings.gapless = gapless;
             }
         }
-        // Saved cuts are what they are: no track count asks for more pauses.
+        // A track count does not apply to saved cuts, so no pause is missing.
         self.settings.track_count = 0;
         self.applied = self.settings.clone();
         self.edited = true;
@@ -1453,27 +1473,55 @@ impl SlicerApp {
         }
     }
 
-    /// With "Leave out", puts back the saved end of track `i` if a join removed it.
-    fn restore_saved_end(&mut self, i: usize) {
-        if !self.from_saved || self.settings.gapless {
+    /// Whether track `i` starts in the pause before the next start, or less than
+    /// `MIN_TRACK_S` before that pause. The start of the pause cannot end such a track.
+    fn starts_in_pause(&self, i: usize) -> bool {
+        let pause = self.cuts.get(i).and_then(|c| c.pause);
+        pause.is_some_and(|p| p < self.track_starts()[i] + MIN_TRACK_S - EXACT_S)
+    }
+
+    /// Whether track `i` starts in the pause and its stored end is the next start.
+    fn fills_pause(&self, i: usize) -> bool {
+        self.starts_in_pause(i) && self.end_overrides.get(&i).is_some_and(|end| (end - self.cuts[i].pos).abs() < EXACT_S)
+    }
+
+    /// Where the pause after track `i` begins. A split in the pause has no pause of its
+    /// own, so the cut after it knows the start.
+    fn pause_after(&self, i: usize) -> Option<f64> {
+        let split = (i..self.cuts.len()).find(|&k| self.cuts[k].pause.is_some() || !self.starts_in_pause(k + 1))?;
+        self.cuts[split].pause
+    }
+
+    /// The end that "Leave out" stores for track `i`, if its automatic end is not right:
+    /// - The next start, for a track that starts in the pause.
+    /// - The saved end, for saved cuts.
+    fn pause_end(&self, i: usize) -> Option<f64> {
+        if self.starts_in_pause(i) {
+            return Some(self.cuts[i].pos);
+        }
+        let start = self.track_starts()[i];
+        self.pause_after(i).filter(|p| self.from_saved && *p >= start + MIN_TRACK_S - EXACT_S)
+    }
+
+    /// With "Leave out", stores the end of track `i` that a split or a join needs.
+    fn restore_pause_end(&mut self, i: usize) {
+        if self.settings.gapless {
             return;
         }
-        if let Some(pause) = self.cuts.get(i).and_then(|c| c.pause) {
-            self.end_overrides.entry(i).or_insert(pause);
+        if let Some(end) = self.pause_end(i) {
+            self.end_overrides.entry(i).or_insert(end);
         }
     }
 
-    /// After a change of "Pauses", the saved ends follow it. Ends moved by hand stay.
-    fn saved_pauses(&mut self) {
-        if !self.from_saved {
-            return;
-        }
-        for (i, cut) in self.cuts.iter().enumerate() {
-            let Some(pause) = cut.pause else { continue };
+    /// After a change of "Pauses", the ends at a pause follow it. Ends moved by hand stay.
+    fn follow_pauses(&mut self) {
+        for i in 0..self.cuts.len() {
             if !self.settings.gapless {
-                self.end_overrides.entry(i).or_insert(pause);
-            } else if self.end_overrides.get(&i).is_some_and(|end| (end - pause).abs() < EXACT_S) {
-                self.end_overrides.remove(&i);
+                self.restore_pause_end(i);
+            } else if let (Some(end), Some(stored)) = (self.pause_end(i), self.end_overrides.get(&i)) {
+                if (stored - end).abs() < EXACT_S {
+                    self.end_overrides.remove(&i);
+                }
             }
         }
     }
@@ -1696,9 +1744,15 @@ impl SlicerApp {
         let Some(t) = t else { return };
         if i == 0 {
             self.side_start = t;
-        } else if let Some(c) = self.cuts.get_mut(i - 1) {
+        } else if i <= self.cuts.len() {
+            // A track that fills the pause before this start goes on to fill it.
+            let fills = self.fills_pause(i - 1);
+            let c = &mut self.cuts[i - 1];
             c.manual |= c.pos != t;
             c.pos = t;
+            if fills {
+                self.end_overrides.insert(i - 1, t);
+            }
             self.saved_end_follows(i - 1);
         }
     }
@@ -1813,16 +1867,24 @@ impl SlicerApp {
         if self.cuts.iter().any(|c| (c.pos - t).abs() < 0.2) {
             return;
         }
+        let before = self.doc();
         let idx = self.cuts.iter().position(|c| c.pos > t).unwrap_or(self.cuts.len());
         self.cuts.insert(idx, Cut { pos: t, pause: None, confidence: 1.0, manual: true });
         self.titles.insert(idx + 1, format!("Track {:02}", idx + 2));
-        // Track indices after the split move up by one; the split track keeps its start
-        // and gets the new cut as its end. An end set by hand goes to the later half,
-        // unless it lies before the cut.
+        // Track indices after the split move up by one. The split track keeps its start
+        // and gets the new cut as its end. An end set by hand goes to the later track,
+        // unless it is before the cut.
         self.shift_overrides(idx + 1, true);
         if let Some(end) = self.end_overrides.get(&idx).copied().filter(|e| *e > t + MIN_TRACK_S) {
             self.set_end(idx, None);
             self.set_end(idx + 1, Some(end));
+        }
+        // In a pause, the new track goes on to the next start.
+        self.restore_pause_end(idx + 1);
+        let slices = self.slices();
+        if slices[idx..=idx + 1].iter().any(|r| r.1 - r.0 < MIN_TRACK_S - EXACT_S) {
+            self.restore(&before);
+            return;
         }
         self.renumber_placeholders();
         self.edited = true;
@@ -1853,14 +1915,19 @@ impl SlicerApp {
 
     fn remove_cut(&mut self, i: usize) {
         if i < self.cuts.len() {
+            // A later track in the pause has no end of its own, unless one was set by hand.
+            let no_end = self.starts_in_pause(i + 1) && (self.fills_pause(i + 1) || !self.end_overrides.contains_key(&(i + 1)));
             self.cuts.remove(i);
             self.titles.remove(i + 1);
-            // The two tracks become one with the earlier start and the later end: the
-            // one set by hand, or else the automatic one.
+            // The two tracks become one with the earlier start and the later end. This is
+            // the end set by hand, or else the automatic one. If the later track only
+            // filled the pause, the earlier track keeps its end.
             let later = self.end_overrides.remove(&(i + 1));
-            self.set_end(i, later);
+            if !no_end || self.starts_in_pause(i) {
+                self.set_end(i, later);
+            }
             self.shift_overrides(i + 1, false);
-            self.restore_saved_end(i);
+            self.restore_pause_end(i);
             self.renumber_placeholders();
             self.edited = true;
             // The joined track stays selected.

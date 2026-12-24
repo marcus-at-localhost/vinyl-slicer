@@ -389,13 +389,22 @@ impl SlicerApp {
         }
     }
 
-    /// A list that was not written now, counts when the side opens, and holds other cuts.
-    fn older_list(&self, side: &Path, written: &[What]) -> Option<(String, &'static str)> {
+    /// What goes wrong when the side opens again:
+    /// - The lists written now do not load, because a track is too short.
+    /// - A list that was not written now counts, and it holds other cuts.
+    fn next_opening(&self, side: &Path, written: &[What]) -> Option<(String, &'static str)> {
         if !written.iter().any(|w| matches!(w, What::Cue | What::Llc | What::Markers)) {
             return None;
         }
         let slices = self.slices();
-        let saved::Found::Cuts(c) = saved::read(side, self.duration(), slices.last()?.1) else { return None };
+        let c = match saved::read(side, self.duration(), slices.last()?.1) {
+            saved::Found::Cuts(c) => c,
+            // Without a list from now that can load, an old list is the one that does not fit.
+            saved::Found::Misfit if written.iter().any(|w| matches!(w, What::Cue | What::Markers)) => {
+                return Some(("Saved cuts won't load again".into(), "Make every track at least 0.2 s long."));
+            }
+            _ => return None,
+        };
         let (kind, name, fix) = if c.from_markers {
             (What::Markers, "marker list", "Also choose RX marker list in the Save menu.")
         } else {
@@ -421,9 +430,10 @@ impl SlicerApp {
                 }
             }
         }
-        // What the bar says about the saved cuts is past.
+        // The files now hold these cuts. The bar and the CUE titles are about the old ones.
         if written.iter().any(|w| matches!(w, What::Cue | What::Llc | What::Markers)) {
             self.cut_bar = None;
+            self.cue_titles.clear();
         }
         let mut left_out = None;
         if failed.iter().all(|f| f.0 == What::Faults) {
@@ -446,7 +456,8 @@ impl SlicerApp {
             // What the names file gives back, which is not every title as typed.
             self.saved.titles = export::parse_track_names(&export::names_text(&self.titles));
             if let Some(i) = (0..self.titles.len()).find(|&i| self.saved.titles.get(i) != Some(&self.titles[i])) {
-                left_out = Some((format!("Title of track {} not saved", i + 1), "Type it again without a line break."));
+                let title = (format!("Title of track {} not saved", i + 1), "Type it again without a line break.");
+                left_out = left_out.or(Some(title));
             }
             // Only a CUE sheet holds it.
             if chosen.cue {
@@ -464,8 +475,8 @@ impl SlicerApp {
         self.on_disk = if failed.is_empty() { OnDisk::Same } else { self.compare_files() };
         if failed.is_empty() {
             self.solved(About::Save);
-            // One problem at a time: what was not saved goes first.
-            left_out = left_out.or_else(|| self.older_list(side, &written));
+            // Only one problem shows. What was not saved goes first.
+            left_out = left_out.or_else(|| self.next_opening(side, &written));
             if let Some((what, fix)) = left_out {
                 self.report(About::Save, what, fix);
                 return false;

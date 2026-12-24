@@ -47,22 +47,23 @@ impl SlicerApp {
             Some(CutBar::Unreadable) => ("Can't read saved cuts", String::new(), None),
         };
         let actions: Vec<(&str, &str)> = action.iter().map(|a| (a.0, a.1)).collect();
-        // Nothing changes a side while another one is opening.
-        let opening = self.loading.is_some();
+        // The cuts do not change during a drag or while another side opens.
+        let waits = self.results_wait();
         let (mut dismissed, mut clicked) = (false, None);
         egui::Panel::top("cuts")
             .resizable(false)
             .show_separator_line(false)
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                if opening {
+                if waits {
                     ui.disable();
                 }
                 (dismissed, clicked) = w::notice_bar(ui, what, &detail, &actions);
             });
         let asked = if dismissed { Some(BarAction::Close) } else { clicked.and(action).map(|a| a.2) };
         let Some(asked) = asked else { return };
-        // A field being typed in applies first, to the cuts it was typed for.
+        // Text that the user still types in a field applies first. It belongs to the cuts
+        // that show now.
         if !self.wait_for_field(ui.ctx(), Pending::Bar(asked)) {
             self.bar_action(ui.ctx(), asked);
         }
@@ -81,8 +82,9 @@ impl SlicerApp {
         ctx.request_repaint();
     }
 
-    /// For the check screenshot: the cuts of the demo side as if its files held them.
+    /// For the check screenshot. The cuts of the demo side show as if they came from files.
     pub(super) fn show_demo_saved_cuts(&mut self) {
+        self.found_starts = self.cuts.iter().map(|c| (c.pos, c.confidence)).collect();
         let year = Local::now().year();
         let modified = Local.with_ymd_and_hms(year, 12, 24, 12, 0, 0).single().map(SystemTime::from);
         let c = SavedCuts { regions: self.slices(), album: None, titles: Vec::new(), from_markers: true, modified };

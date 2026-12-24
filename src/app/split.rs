@@ -142,7 +142,7 @@ impl SlicerApp {
             self.settings = Settings::default();
             // "Reset" is the person's choice, also for "Pauses".
             self.own_gapless = None;
-            self.saved_pauses();
+            self.follow_pauses();
             self.settle_detection(STEP);
             self.record(STEP);
         }
@@ -166,7 +166,7 @@ impl SlicerApp {
             let options = [(false, "Leave out", "Pauses belong to no track"), (true, "Keep", "Each pause stays on the track before it")];
             if w::segmented(ui, "Pauses", &mut self.settings.gapless, &options) {
                 self.own_gapless = None;
-                self.saved_pauses();
+                self.follow_pauses();
                 self.record(if self.settings.gapless { "Pauses kept" } else { "Pauses left out" });
             }
             for setting in &ROLLS {
@@ -180,15 +180,17 @@ impl SlicerApp {
     }
 
     fn split_action(&mut self, ui: &mut Ui) {
-        // Without hand-set cuts every changed setting has split at once. With them it
-        // waits, and splitting replaces them.
+        // Without hand-set cuts, each changed setting splits at once. With them, the
+        // setting waits, and a new split replaces the cuts.
         if self.from_saved {
             w::note(ui, "Replaces your saved cuts.");
         } else if self.edited {
             w::note(ui, "Replaces your hand-set cuts.");
         }
         let why = (!self.edited).then_some("Already split with these settings");
-        if w::button_wide(ui, Kind::Primary, "Split again", "Find the pauses with these settings", why).clicked() {
+        // Blue only when a new split has something new to do.
+        let kind = if self.split_waits() { Kind::Primary } else { Kind::Secondary };
+        if w::button_wide(ui, kind, "Split again", "Find the pauses with these settings", why).clicked() {
             self.redetect("Split again");
         }
     }
