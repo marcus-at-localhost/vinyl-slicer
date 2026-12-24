@@ -36,14 +36,14 @@ impl SlicerApp {
     }
 
     /// Where the titles of the table are from, and the file if it is one.
-    fn titles_from(&self) -> (&'static str, String) {
+    pub(super) fn titles_from(&self) -> (&'static str, String) {
         let number = |i: usize| format!("Track {:02}", i + 1);
         let release = self.release_titles();
         // Every title is as the source has it, then as `rest` has it, or else still its
         // number: the source may list fewer tracks than there are.
         let from = |source: &[String], rest: &[String]| {
             !source.is_empty()
-                && self.titles.iter().enumerate().all(|(i, t)| match source.get(i).or(rest.get(i)) {
+                && self.titles.iter().enumerate().all(|(i, t)| match source.get(i).filter(|name| !self.names_nothing(i, name)).or(rest.get(i)) {
                     Some(name) => t == name,
                     None => *t == number(i),
                 })

@@ -1171,7 +1171,7 @@ impl SlicerApp {
         // The names file beside the side still wins.
         for i in 0..self.names_read.len().min(self.titles.len()) {
             // A placeholder of the file leaves the title of the release.
-            if self.cue_title_over(i, &self.names_read[i]).is_none() {
+            if !self.names_nothing(i, &self.names_read[i]) {
                 self.titles[i].clone_from(&self.names_read[i]);
             }
         }
@@ -1180,27 +1180,23 @@ impl SlicerApp {
         self.toast(step);
     }
 
-    /// Puts the lines of the titles file over the titles. Returns how many count.
+    /// Puts the lines of the titles file over the titles. Returns how many tracks have
+    /// the title of their line.
     fn put_names(&mut self, names: &[String]) -> usize {
         let mut count = 0;
         for (i, name) in names.iter().enumerate().take(self.titles.len()) {
-            match self.cue_title_over(i, name) {
-                Some(title) => self.titles[i] = title,
-                None => {
-                    self.titles[i].clone_from(name);
-                    count += 1;
-                }
+            if !self.names_nothing(i, name) {
+                self.titles[i].clone_from(name);
             }
+            count += usize::from(self.titles[i] == *name);
         }
         count
     }
 
-    /// The title of the CUE sheet that the line `name` does not hide: the line is only the
-    /// placeholder of track `i`. None when the tracks are not the saved ones.
-    fn cue_title_over(&self, i: usize, name: &str) -> Option<String> {
-        let saved = self.from_saved && self.cue_titles.len() == self.titles.len();
-        let title = self.cue_titles.get(i).filter(|t| saved && !t.is_empty())?;
-        (name == save::placeholder(i) && title != name).then(|| title.clone())
+    /// Whether the line `name` of the titles file leaves track `i` without a name. It is
+    /// only the placeholder of the track, and the side has titles of a CUE sheet.
+    pub(super) fn names_nothing(&self, i: usize, name: &str) -> bool {
+        !self.cue_titles.is_empty() && name == save::placeholder(i)
     }
 
     fn look_for_names_file(&mut self) {
@@ -1493,12 +1489,13 @@ impl SlicerApp {
         const SAME_PLACE_S: f64 = 1.0;
         let release = self.release_titles();
         let file = &self.names_read;
-        let in_use = old.iter().zip(file).any(|(t, f)| t == f);
-        let replaced = old.iter().zip(&release).zip(file).any(|((t, r), f)| t == r && r != f);
+        let named = |i: usize| file.get(i).filter(|f| !self.names_nothing(i, f));
+        let in_use = old.iter().enumerate().any(|(i, t)| named(i) == Some(t));
+        let replaced = old.iter().zip(&release).enumerate().any(|(i, (t, r))| t == r && named(i).is_some_and(|f| r != f));
         let file_wins = in_use && !replaced;
         let new_starts = self.track_starts();
         let mut titles: Vec<String> = (0..new_starts.len())
-            .map(|i| file.get(i).filter(|_| file_wins).or(release.get(i)).cloned().unwrap_or_else(|| save::placeholder(i)))
+            .map(|i| named(i).filter(|_| file_wins).or(release.get(i)).cloned().unwrap_or_else(|| save::placeholder(i)))
             .collect();
         let typed = old.iter().enumerate().filter(|&(i, t)| *t != save::placeholder(i) && release.get(i) != Some(t) && file.get(i) != Some(t));
         let mut taken = vec![false; titles.len()];
