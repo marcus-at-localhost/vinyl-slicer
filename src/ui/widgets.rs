@@ -105,7 +105,7 @@ fn describe(r: &Response, role: egui::Role, name: &str, selected: Option<bool>) 
 /// How much a button calls for attention.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
-    /// The accent fill; at most one per panel or dialog (Save is separate).
+    /// The blue fill; at most one per panel or dialog (Save is separate).
     Primary,
     /// Gray fill.
     Secondary,
@@ -138,7 +138,7 @@ fn text_button(ui: &mut Ui, kind: Kind, text: &str, tip: &str, why: Option<&str>
         describe(&r, egui::Role::Button, text, None);
         let (hovered, focused) = look(&r);
         let (fill, ink) = match (kind, r.enabled()) {
-            (Kind::Primary, true) => (Some(if hovered { color::ACCENT_HOVER } else { color::ACCENT }), color::CANVAS),
+            (Kind::Primary, true) => (Some(if hovered { color::PRIMARY_HOVER } else { color::PRIMARY }), color::ON_PRIMARY),
             (Kind::Secondary, true) => (Some(if hovered { color::HOVER } else { color::BUTTON }), color::TEXT),
             (Kind::Quiet, true) => (hovered.then_some(color::HOVER), color::TEXT),
             (Kind::Quiet, false) => (None, color::OFF),
@@ -286,8 +286,8 @@ pub fn save_button(ui: &mut Ui, text: &str, name: &str, due: bool, tip: &str, ar
         let (hovered, focused) = look(&r);
         let (fill, ink) = match (enabled, hovered) {
             (false, _) => (color::BUTTON, color::OFF),
-            (true, false) if due => (color::ACCENT, color::CANVAS),
-            (true, true) if due => (color::ACCENT_HOVER, color::CANVAS),
+            (true, false) if due => (color::PRIMARY, color::ON_PRIMARY),
+            (true, true) if due => (color::PRIMARY_HOVER, color::ON_PRIMARY),
             (true, false) => (color::BUTTON, color::TEXT),
             (true, true) => (color::HOVER, color::TEXT),
         };

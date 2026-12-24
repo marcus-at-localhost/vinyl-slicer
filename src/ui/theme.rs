@@ -38,7 +38,12 @@ pub mod color {
     pub const DIM: Color32 = Color32::from_rgb(0xA0, 0xA0, 0xA4);
     pub const OFF: Color32 = Color32::from_rgb(0x63, 0x63, 0x67);
 
-    /// Primary button with `CANVAS` text, selection tint.
+    /// Fill of primary buttons and of Save, under `ON_PRIMARY` text. Darker when hovered,
+    /// because white is not readable on a lighter blue.
+    pub const PRIMARY: Color32 = Color32::from_rgb(0x0B, 0x78, 0xB0);
+    pub const PRIMARY_HOVER: Color32 = Color32::from_rgb(0x08, 0x69, 0x9B);
+    pub const ON_PRIMARY: Color32 = Color32::WHITE;
+    /// Selection tint, checked boxes, progress. Marks on it are `CANVAS`.
     pub const ACCENT: Color32 = Color32::from_rgb(0x2A, 0xAB, 0xEE);
     pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0x4D, 0xB9, 0xF1);
     /// Focus ring, selection frame, selected tiles, "changed" dot.
@@ -322,7 +327,8 @@ mod tests {
     fn the_palette_reaches_its_contrast() {
         use color::*;
         for (what, a, b, min) in [
-            ("primary text", CANVAS, ACCENT, 4.5), ("primary text, hovered", CANVAS, ACCENT_HOVER, 4.5),
+            ("primary text", ON_PRIMARY, PRIMARY, 4.5), ("primary text, hovered", ON_PRIMARY, PRIMARY_HOVER, 4.5),
+            ("primary button", PRIMARY, CHROME, 3.0), ("check mark", CANVAS, ACCENT, 3.0), ("check mark, hovered", CANVAS, ACCENT_HOVER, 3.0),
             ("text", TEXT, HOVER, 4.5), ("label", LABEL, HOVER, 4.5), ("note", DIM, CHROME, 4.5),
             ("bad", BAD, CHROME, 4.5), ("track", TRACK, CHROME, 3.0),
             ("focus", FOCUS, HOVER, 3.0), ("frame on its outline", FOCUS, CANVAS, 3.0),

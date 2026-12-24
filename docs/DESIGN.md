@@ -187,7 +187,7 @@ One shared widget per job. Never style a control inside a panel. A test must fai
 
 - **Sliders** all look the same: no icon, no unit in the label, no reset button. A double-click resets the slider. A click on the value lets the user type. One drag is one undo step. The unit follows the value: `0.80 s`, `10 ms`, `−44 dB`. Show `+` or `−` when the range goes both ways.
 - **Time ranges** are logarithmic where that agrees with human hearing.
-- **Buttons:** Primary (accent fill, at most one per panel or dialog, not counting Save), Secondary (gray fill), Quiet (no fill until hovered). Text buttons have no icon, and icon buttons have no text. Only tiles have both. The buttons above the table that correct a cut have words, because a new user cannot guess the icons.
+- **Buttons:** Primary (`PRIMARY` fill, at most one per panel or dialog, not counting Save), Secondary (gray fill), Quiet (no fill until hovered). Text buttons have no icon, and icon buttons have no text. Only tiles have both. The buttons above the table that correct a cut have words, because a new user cannot guess the icons.
 - **Save** has the label `Save cut list`, because `Save` alone seems to promise the tracks. It writes the chosen cut lists, the titles and the fault list. The arrow beside it selects the file types.
   - It is blue while something is not saved (`Not saved yet`, `Unsaved: titles`).
   - It is gray with `Saved`.
@@ -243,8 +243,11 @@ All values are named constants in `src/ui/theme.rs`. Shared controls are in `src
 | `LABEL` | `#BDBDC0` | Control labels, icons, waveform |
 | `DIM` | `#A0A0A4` | Notes and footer, but not on `HOVER` |
 | `OFF` | `#636367` | Disabled |
-| `ACCENT` | `#2AABEE` | Primary button with `CANVAS` text, selection tint |
-| `ACCENT_HOVER` | `#4DB9F1` | Primary button, hovered |
+| `PRIMARY` | `#0B78B0` | Primary button and Save, with `ON_PRIMARY` text |
+| `PRIMARY_HOVER` | `#08699B` | The same, hovered |
+| `ON_PRIMARY` | `#FFFFFF` | Text and icons on `PRIMARY` |
+| `ACCENT` | `#2AABEE` | Selection tint, checked box, progress |
+| `ACCENT_HOVER` | `#4DB9F1` | Checked box, hovered |
 | `FOCUS` | `#7CCBF5` | Focus ring, selection frame, selected tiles, edge of an icon toggle that is on, "changed" dot |
 | `OK` | `#5FBF8A` | Status and meter only |
 | `WARN` | `#E3A83C` | Status and meter only |
@@ -257,19 +260,21 @@ All values are named constants in `src/ui/theme.rs`. Shared controls are in `src
 
 It is bright and friendly on the gray window, and no status color is blue. The spectrum does use blue for quiet sound, so a tint alone is almost not visible there. Thus the selection always has its outlined frame. Do not dim the other tracks, because that hides their fade-outs.
 
-White text on this blue is only 2.6:1, so text and icons on it are `CANVAS`.
+White text on this blue is only 2.6:1, and dark text on it looks heavy. Thus buttons have `PRIMARY`, a deeper blue of the same hue, with white text. A hovered button gets darker, because white does not reach 4.5:1 on a lighter blue. `ACCENT` holds no text, only the check mark in `CANVAS`.
 
 | Check | Sky blue | Needed |
 | --- | --- | --- |
-| `CANVAS` text on `ACCENT` | 7.3:1 | 4.5:1 |
-| `CANVAS` text on `ACCENT_HOVER` | 8.5:1 | 4.5:1 |
+| `ON_PRIMARY` text on `PRIMARY` | 4.9:1 | 4.5:1 |
+| `ON_PRIMARY` text on `PRIMARY_HOVER` | 6.0:1 | 4.5:1 |
+| `PRIMARY` on `CHROME` | 3.4:1 | 3:1 |
+| Check mark in `CANVAS` on `ACCENT` | 7.3:1 | 3:1 |
 | `ACCENT` on `CHROME` | 6.5:1 | 3:1 |
 | `FOCUS` on `HOVER` | 6.2:1 | 3:1 |
 | `FOCUS` on its `CANVAS` outline | 10.5:1 | 3:1 |
 
 ### One theme
 
-The app has one dark theme and no theme or color setting. A light theme needs its own waveform, spectrum, selection and status colors. It also makes two checks necessary for each later change. All colors are in the theme file, so you can change the accent in one place. The accent has three values. They must pass the checks above and must be different from the status colors.
+The app has one dark theme and no theme or color setting. A light theme needs its own waveform, spectrum, selection and status colors. It also makes two checks necessary for each later change. All colors are in the theme file, so you can change the accent in one place. The accent has five values: `PRIMARY`, `PRIMARY_HOVER`, `ACCENT`, `ACCENT_HOVER` and `FOCUS`. They must pass the checks above and must be different from the status colors.
 
 ### Type, sizes and icons
 
@@ -301,7 +306,7 @@ The app has one dark theme and no theme or color setting. A light theme needs it
 | Enter | Press the focused button |
 | Esc | Cancel a drag. If there is no drag, close the top item: menu, dialog, fault selection, then the panel |
 
-- Every action works from the keyboard. The focus ring is always visible and sits 2 points outside the control, because `FOCUS` on `ACCENT` is only 1.4:1.
+- Every action works from the keyboard. The focus ring is always visible and sits 2 points outside the control, because `FOCUS` on `PRIMARY` is only 2.7:1.
 - Arrow keys change a focused slider and do nothing else at the same time.
 - Every control has an accessible name that starts with its visible label.
 - Click targets are at least 24 × 24.
@@ -314,7 +319,7 @@ Name no other software products or brands in the interface, docs, comments or co
 
 - [ ] Can any text be removed? Is every remaining note a problem, a consequence or an empty state?
 - [ ] Is anything said twice, including in the footer?
-- [ ] Is there at most one accent button per panel or dialog, not counting Save?
+- [ ] Is there at most one primary button per panel or dialog, not counting Save?
 - [ ] Does every icon button have a tooltip, and every disabled control a reason?
 - [ ] Do all controls of one kind come from the shared widget?
 - [ ] Does it work by keyboard, with playback always reachable?

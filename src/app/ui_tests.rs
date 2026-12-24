@@ -7872,10 +7872,10 @@ fn time_per_frame() {
 
 // ------------------------------------------------------------------ clear words
 
-/// Whether the Save button is drawn in the accent color.
+/// Whether the Save button is drawn in the primary color.
 fn save_is_blue(w: &Side) -> bool {
     let at = button(w, "Save cut list").rect();
-    w.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect == at && r.fill == crate::ui::theme::color::ACCENT))
+    w.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect == at && r.fill == crate::ui::theme::color::PRIMARY))
 }
 
 #[test]
@@ -9409,11 +9409,11 @@ fn the_bar_rests_while_a_flag_is_dragged() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Whether "Split again" has the accent fill.
+/// Whether "Split again" has the primary fill.
 fn split_is_blue(w: &mut Side) -> bool {
     w.run_steps(3);
     let r = button(w, "Split again").rect();
-    w.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(q) if q.fill == color::ACCENT && r.contains(q.rect.center())))
+    w.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(q) if q.fill == color::PRIMARY && r.contains(q.rect.center())))
 }
 
 #[test]

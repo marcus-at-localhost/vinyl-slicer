@@ -10,6 +10,10 @@ person using the program, not for developers.
 
 ## [Unreleased]
 
+### Changed
+
+- Blue buttons are a deeper blue with white text, which is easier on the eye.
+
 ## [0.9.0] - 2026-12-24
 
 ### Added
