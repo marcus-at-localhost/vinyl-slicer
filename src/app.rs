@@ -1122,9 +1122,13 @@ impl SlicerApp {
         self.cuts.insert(idx, Cut { pos: t, gap_start: t, confidence: 1.0, manual: true });
         self.titles.insert(idx + 1, format!("Track {:02}", idx + 2));
         // Track indices after the split move up by one; the split track keeps its start
-        // and gets the new cut as its end.
+        // and gets the new cut as its end. An end set by hand goes to the later half,
+        // unless it lies before the cut.
         self.shift_overrides(idx + 1, true);
-        self.set_end(idx, None);
+        if let Some(end) = self.end_overrides.get(&idx).copied().filter(|e| *e > t + MIN_TRACK_S) {
+            self.set_end(idx, None);
+            self.set_end(idx + 1, Some(end));
+        }
         self.renumber_placeholders();
         self.edited = true;
         self.selected = Some(idx + 1);
@@ -1142,12 +1146,13 @@ impl SlicerApp {
                     m.insert(k + 1, v);
                 }
             } else {
+                // The entry of the track that goes, before the next one takes its index.
+                m.remove(&from);
                 let keys: Vec<usize> = m.keys().copied().filter(|k| *k > from).collect();
                 for k in keys {
                     let v = m.remove(&k).unwrap();
                     m.insert(k - 1, v);
                 }
-                m.remove(&from);
             }
         };
         fix(&mut self.start_overrides);
@@ -1158,11 +1163,10 @@ impl SlicerApp {
         if i < self.cuts.len() {
             self.cuts.remove(i);
             self.titles.remove(i + 1);
-            // The two tracks become one: keep the earlier start and the later end.
-            let end = self.slices().get(i + 1).map(|r| r.1);
-            if let Some(e) = end {
-                self.set_end(i, Some(e));
-            }
+            // The two tracks become one with the earlier start and the later end: the
+            // one set by hand, or else the automatic one.
+            let later = self.end_overrides.remove(&(i + 1));
+            self.set_end(i, later);
             self.shift_overrides(i + 1, false);
             self.renumber_placeholders();
             self.edited = true;

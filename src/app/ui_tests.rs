@@ -2036,3 +2036,113 @@ fn a_narrow_table_shows_hours_whole_and_leaves_the_title_room() {
         }
     }
 }
+
+// ------------------------------------------------------------------ joining tracks
+
+/// The slices of `before` with tracks `i - 1` and `i` as one.
+fn joined(before: &[(f64, f64)], i: usize) -> Vec<(f64, f64)> {
+    let mut out = before.to_vec();
+    out[i - 1].1 = out[i].1;
+    out.remove(i);
+    out
+}
+
+/// What is exported and written into the cut lists.
+fn exported(app: &SlicerApp) -> Vec<(f64, f64)> {
+    app.titled_slices().iter().map(|s| (s.start, s.end)).collect()
+}
+
+#[test]
+fn a_joined_track_ends_where_the_later_one_ended() {
+    // In the middle of the side and at its end.
+    for i in [2, 4] {
+        let mut app = demo_app();
+        let before = app.slices();
+        app.join_with_previous(i);
+        assert_eq!(app.slices(), joined(&before, i), "join {i}");
+        assert_eq!(exported(&app), app.slices());
+        assert!(app.end_overrides.is_empty(), "the end is still the automatic one: {:?}", app.end_overrides);
+        app.undo();
+        assert_eq!(app.slices(), before);
+    }
+    let mut app = demo_app();
+    app.join_with_previous(2);
+    assert!((app.slices()[1].1 - 103.90).abs() < 0.01, "{:?}", app.slices());
+    // So it goes on following the settings.
+    app.settings.gapless = true;
+    assert_eq!(app.slices()[1].1, app.slices()[2].0);
+}
+
+#[test]
+fn a_joined_track_keeps_the_hand_set_end_of_the_later_one_only() {
+    for i in [2, 4] {
+        // Set on the earlier track: gone with the pause it closed.
+        let mut app = demo_app();
+        let automatic = app.slices();
+        app.type_end(i - 1, &format!("{}", automatic[i - 1].1 - 2.0));
+        app.join_with_previous(i);
+        assert_eq!(app.slices(), joined(&automatic, i), "earlier, join {i}");
+        assert!(app.end_overrides.is_empty(), "{:?}", app.end_overrides);
+
+        // Set on the later track: now the end of the joined one.
+        let mut app = demo_app();
+        app.type_end(i, &format!("{}", automatic[i].1 - 3.0));
+        let before = app.slices();
+        app.join_with_previous(i);
+        assert_eq!(app.slices(), joined(&before, i), "later, join {i}");
+        assert_eq!(app.end_overrides.keys().copied().collect::<Vec<_>>(), [i - 1]);
+        assert_eq!(exported(&app), app.slices());
+        app.undo();
+        assert_eq!(app.slices(), before);
+        assert_eq!(app.end_overrides.keys().copied().collect::<Vec<_>>(), [i]);
+    }
+}
+
+#[test]
+fn the_hand_set_times_of_later_tracks_move_with_them() {
+    let mut app = demo_app();
+    let s = app.slices();
+    app.set_end(2, Some(s[2].1 - 1.0));
+    app.set_end(3, Some(s[3].1 - 2.0));
+    app.start_overrides.insert(3, s[3].0 + 0.5);
+    app.record("Set");
+    let before = app.slices();
+    app.join_with_previous(1);
+    assert_eq!(app.slices(), joined(&before, 1));
+    assert_eq!(app.end_overrides.keys().copied().collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(app.start_overrides.keys().copied().collect::<Vec<_>>(), [2]);
+    app.undo();
+    assert_eq!(app.slices(), before);
+    assert_eq!(app.start_overrides.keys().copied().collect::<Vec<_>>(), [3]);
+}
+
+#[test]
+fn a_split_and_a_join_give_the_tracks_back() {
+    // With the automatic end of the split track, and with one set by hand.
+    for by_hand in [false, true] {
+        let mut app = demo_app();
+        let s = app.slices();
+        if by_hand {
+            app.type_end(2, &format!("{}", s[2].1 - 3.0));
+        }
+        app.type_end(3, &format!("{}", s[3].1 - 1.0));
+        let before = app.slices();
+        let ends = app.end_overrides.clone();
+        app.add_cut((before[2].0 + before[2].1) / 2.0);
+        assert_eq!(app.slices()[3].1, before[2].1, "the later half ends where the track did");
+        app.join_with_previous(3);
+        assert_eq!(app.slices(), before, "{by_hand}");
+        assert_eq!(app.end_overrides, ends);
+    }
+}
+
+#[test]
+fn a_split_behind_a_hand_set_end_leaves_it_with_the_earlier_track() {
+    let mut app = demo_app();
+    let s = app.slices();
+    app.type_end(2, &format!("{}", s[2].1 - 10.0));
+    app.add_cut(s[2].1 - 5.0);
+    let now = app.slices();
+    assert_eq!(now[2].1, s[2].1 - 10.0);
+    assert_eq!(now[3], (s[2].1 - 5.0, s[2].1));
+}

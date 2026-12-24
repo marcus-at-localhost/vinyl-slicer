@@ -56,6 +56,9 @@ not for developers.
 - A cut can be moved earlier into the track before, by dragging or typing, also a
   hand-added one and with Gapless pauses. Before, it could only be moved later
   there.
+- A joined track no longer takes in the pause behind it: it ends where the later
+  of the two tracks ended. Times set by hand on the tracks after it stay.
+- Splitting a track keeps an end you set by hand: the later part has it.
 - A typed time that changes nothing is no step to undo.
 - A start flag dragged far to the left and back leaves the pause as it was and
   no step to undo.
