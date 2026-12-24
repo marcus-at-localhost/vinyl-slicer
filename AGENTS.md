@@ -4,6 +4,25 @@ Read `E:\WEB\AGENTS\AGENTS-GLOBAL.md` when available.
 
 User-facing text is US English: the window, command line, README, and changelog.
 
+## Documentation and comments
+
+Write all documentation and all code comments in ASD-STE100 Simplified
+Technical English (STE), with US spelling.
+
+- Use the active voice and simple tenses: present, past, future.
+- Use a maximum of 20 words in an instruction and 25 words in a description.
+- Put one idea in each sentence. Use a vertical list for complex text.
+- Use a maximum of 6 sentences in a paragraph.
+- Use one word for one meaning. Follow "Words" in
+  [docs/DESIGN.md](docs/DESIGN.md#words) for the terms of the program.
+- Do not use idioms, slang, contractions or semicolons.
+- Start a warning with a clear command or condition.
+- Keep technical names exact: code, file names, labels, options, messages.
+
+This rule applies to new text and to text that you change. It does not apply
+to the text in the window, which follows DESIGN.md. Do not rewrite the
+changelog of a published version, a license or a quotation.
+
 Required before any UI change: read [docs/DESIGN.md](docs/DESIGN.md) and follow
 it. It covers text, layout, controls, colors and keyboard use.
 [docs/ui-code.md](docs/ui-code.md) describes the code behind the window,
