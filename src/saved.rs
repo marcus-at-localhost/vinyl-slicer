@@ -98,6 +98,12 @@ fn is_marker_list(text: &str) -> bool {
     text.trim_start_matches('\u{feff}').starts_with("Marker file version")
 }
 
+/// Whether there is a marker list beside `side`, good or damaged.
+/// A file that cannot be opened counts as one.
+pub fn has_marker_list(side: &Path) -> bool {
+    list_text(&export::sidecars(side).markers).is_some_and(|text| text.map_or(true, |t| is_marker_list(&t)))
+}
+
 /// Why the marker list beside `side` cannot be read.
 /// `None`: the list is good, there is no file, or the text is no marker list.
 pub fn marker_error(side: &Path) -> Option<String> {

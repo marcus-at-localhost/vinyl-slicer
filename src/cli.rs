@@ -275,6 +275,20 @@ fn saved_choice(
     }
 }
 
+/// The lines that compare the titles of a Discogs side with the tracks.
+fn discogs_lines(label: &str, titles: usize, tracks: usize, saved: bool) -> Vec<String> {
+    let mut lines = vec![format!("Discogs {label}: {titles} tracks, detected {tracks}")];
+    if saved {
+        // The count of saved cuts does not change with --tracks.
+        lines = vec![format!("Discogs {label}: {titles} tracks, {tracks} saved")];
+    }
+    if titles != tracks {
+        let advice = if saved { String::new() } else { format!(" - try --tracks {titles}") };
+        lines.push(format!("Warning: track count differs{advice}"));
+    }
+    lines
+}
+
 /// A Discogs release ready for tagging: summary, album name, tags per track, sides.
 struct Loaded {
     summary: String,
@@ -318,6 +332,15 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
     let pairs: Vec<(f64, f64)> = cuts.iter().map(|c| (c.pos, c.gap_start)).collect();
     let regions = detect::regions(start, end, &pairs, &o.settings);
     let found = saved::read(path, a.duration(), end);
+    let warn_damaged = || {
+        if let Some(error) = saved::marker_error(path) {
+            println!("  Warning: marker list not readable: {error}");
+        }
+    };
+    // Saved cuts can fail the side, so the reason comes first.
+    if o.use_saved {
+        warn_damaged();
+    }
     let (replacement, hint) = saved_choice(&found, &regions, o.use_saved, Local::now())?;
     // The saved cuts, only if they replace the detected ones.
     let used = match &found {
@@ -379,9 +402,8 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
         let side = o.side.clone().unwrap_or_else(|| discogs::guess_side(&r.sides, &stem));
         let titles = discogs::side_titles(&r.tags, &r.sides, &side);
         let label = if side.is_empty() || side == discogs::ALL_SIDES { "all tracks".to_string() } else { format!("side {side}") };
-        println!("  Discogs {label}: {} tracks, detected {}", titles.len(), slices.len());
-        if titles.len() != slices.len() {
-            println!("  Warning: track count differs - try --tracks {}", titles.len());
+        for line in discogs_lines(&label, titles.len(), slices.len(), used.is_some()) {
+            println!("  {line}");
         }
         for (s, t) in slices.iter_mut().zip(&titles) {
             s.title = t.clone();
@@ -457,10 +479,17 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
         );
     }
 
-    if let Some(error) = saved::marker_error(path) {
-        println!("  Warning: marker list not readable: {error}");
+    if !o.use_saved {
+        warn_damaged();
     }
-    if let Some(hint) = hint {
+    // A hint means that this run does not use the saved cuts, and that they differ.
+    let unused = match &found {
+        Found::Cuts(c) if hint.is_some() => Some(c),
+        _ => None,
+    };
+    // With --force, the run can replace the list that holds them. Then there is no hint.
+    let replaced = unused.is_some_and(|c| o.force && !o.print_only && if c.from_markers { o.choice.markers } else { o.choice.cue });
+    if let Some(hint) = hint.filter(|_| !replaced) {
         println!("  {hint}");
     }
 
@@ -471,6 +500,16 @@ fn side(path: &Path, o: &Options, release: Option<&Loaded>, score: &mut Score) -
         return Ok(());
     }
     let mut choice = o.choice;
+    // A new marker list counts before the CUE sheet, so its saved cuts would be lost.
+    if choice.markers && !o.force && !paths.markers.exists() && unused.is_some_and(|c| !c.from_markers) {
+        println!("  not written, it would replace your saved cuts: {} (--force writes it)", paths.markers.display());
+        choice.markers = false;
+    }
+    // --force does not replace a marker list that did not give the saved cuts.
+    if choice.markers && o.force && used.is_some_and(|c| !c.from_markers) && saved::has_marker_list(path) {
+        println!("  skipped, not the source of the saved cuts: {}", paths.markers.display());
+        choice.markers = false;
+    }
     for (flag, p) in [(&mut choice.cue, &paths.cue), (&mut choice.llc, &paths.llc), (&mut choice.markers, &paths.markers)] {
         if *flag && p.exists() && !o.force {
             println!("  skipped, exists already (--force overwrites): {}", p.display());
@@ -775,5 +814,146 @@ mod tests {
         assert_eq!(cli(&[&wav], &["--force"]), 0);
         assert!(cue().contains("TITLE \"Side A\"") && !cue().contains("PERFORMER"), "{}", cue());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The variable that gives `child_run` its command line, one argument per line.
+    const CHILD_ARGS: &str = "VINYL_SLICER_TEST_ARGS";
+
+    /// Does nothing on its own. `output` starts it in a process of its own.
+    #[test]
+    fn child_run() {
+        let Ok(args) = std::env::var(CHILD_ARGS) else { return };
+        let Mode::Cli(o) = parse(args.lines().map(str::to_string).collect()).unwrap() else { panic!("expected CLI mode") };
+        println!("exit {}", run(o));
+    }
+
+    /// The console output (standard output and error) of a run on `wav` with `options`.
+    fn output(wav: &Path, options: &[&str]) -> String {
+        let args: Vec<String> = std::iter::once(wav.display().to_string()).chain(options.iter().map(|o| o.to_string())).collect();
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "cli::tests::child_run", "--nocapture"])
+            .env(CHILD_ARGS, args.join("\n"))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&run.stdout).into_owned() + &String::from_utf8_lossy(&run.stderr)
+    }
+
+    /// A CUE sheet beside `wav` with the hand-made cuts, and no marker list.
+    fn write_sheet(wav: &Path) {
+        let slices: Vec<Slice> = HAND.iter().map(|r| Slice { start: r.0, end: r.1, title: "T".into() }).collect();
+        export::write_sidecars(wav, "A - B", &slices, SidecarChoice { cue: true, llc: false, markers: false }).unwrap();
+    }
+
+    const NOT_WRITTEN: &str = "not written, it would replace your saved cuts: ";
+    const NOT_THE_SOURCE: &str = "skipped, not the source of the saved cuts: ";
+    const HINT: &str = "Saved cuts not used: ";
+    const DAMAGED: &str = "Marker file version: 1\r\nTime format: Time\r\nRegion 1\tsoon\t\t\r\n";
+
+    #[test]
+    fn a_normal_run_keeps_the_cuts_of_a_cue_sheet() {
+        let dir = folder("keep-sheet");
+        let wav = dir.join("Side.wav");
+        write_demo(&wav);
+        write_sheet(&wav);
+        let markers = wav.with_extension("txt");
+        for options in [&[][..], &["--markers"]] {
+            let out = output(&wav, options);
+            let line = format!("  {NOT_WRITTEN}{} (--force writes it)", markers.display());
+            assert!(out.contains(&line) && out.contains("exit 0"), "{out}");
+            assert!(!markers.exists());
+        }
+        assert_eq!(cli(&[&wav], &["--use-saved", "--split", "out"]), 0);
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("out")).unwrap().map(|e| e.unwrap().path()).collect();
+        files.sort();
+        assert_eq!(files.len(), 2, "{files:?}");
+        // The last track of a CUE sheet ends with the music, so only the first length is known.
+        let length = audio::load(&files[0]).unwrap().duration();
+        assert!((length - (HAND[0].1 - HAND[0].0)).abs() <= 0.02, "{length}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_normal_run_writes_the_marker_list_when_nothing_is_lost() {
+        let dir = folder("same-sheet");
+        let wav = dir.join("Side.wav");
+        write_demo(&wav);
+        let markers = wav.with_extension("txt");
+        // The sheet holds the detected cuts.
+        assert_eq!(cli(&[&wav], &["--cue"]), 0);
+        let out = output(&wav, &[]);
+        assert!(markers.exists() && !out.contains(NOT_WRITTEN), "{out}");
+        // With --force, the run replaces other cuts too.
+        std::fs::remove_file(&markers).unwrap();
+        write_sheet(&wav);
+        let out = output(&wav, &["--force"]);
+        assert!(markers.exists() && !out.contains(NOT_WRITTEN), "{out}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn use_saved_with_force_keeps_a_marker_list_that_it_did_not_read() {
+        let dir = folder("not-source");
+        let wav = dir.join("Side.wav");
+        write_demo(&wav);
+        let markers = wav.with_extension("txt");
+        let too_long = export::rx_marker_text(&[(1.0, 5000.0)]);
+        for text in [DAMAGED, too_long.as_str()] {
+            write_sheet(&wav);
+            std::fs::write(&markers, text).unwrap();
+            let out = output(&wav, &["--use-saved", "--force"]);
+            assert!(out.contains(&format!("  {NOT_THE_SOURCE}{}", markers.display())) && out.contains("exit 0"), "{out}");
+            assert_eq!(std::fs::read_to_string(&markers).unwrap(), text);
+        }
+        // Notes are no marker list, so --force replaces them as before.
+        write_sheet(&wav);
+        std::fs::write(&markers, "bought in Leipzig").unwrap();
+        let out = output(&wav, &["--use-saved", "--force"]);
+        assert!(!out.contains(NOT_THE_SOURCE), "{out}");
+        assert_eq!(export::parse_rx_markers(&std::fs::read_to_string(&markers).unwrap()).unwrap().len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn no_hint_when_the_run_replaces_the_source() {
+        let dir = folder("hint");
+        let wav = dir.join("Side.wav");
+        write_demo(&wav);
+        let hinted = |options: &[&str]| {
+            let out = output(&wav, options);
+            assert!(out.contains("exit 0"), "{out}");
+            out.contains(HINT)
+        };
+        write_markers(&wav, &HAND);
+        assert!(hinted(&[]));
+        assert!(hinted(&["--force", "--print"]));
+        assert!(hinted(&["--force", "--cue"]));
+        assert!(!hinted(&["--force", "--markers"]));
+        std::fs::remove_file(wav.with_extension("txt")).unwrap();
+        write_sheet(&wav);
+        assert!(hinted(&["--force", "--llc"]));
+        assert!(!hinted(&["--force", "--cue"]));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn use_saved_says_why_the_marker_list_is_passed_over() {
+        let dir = folder("damaged");
+        let wav = dir.join("Side.wav");
+        write_demo(&wav);
+        std::fs::write(wav.with_extension("txt"), DAMAGED).unwrap();
+        let warning = "Warning: marker list not readable: Can't read the time: Region 1";
+        let out = output(&wav, &["--use-saved", "--print"]);
+        assert!(out.contains(warning) && out.contains("ERROR: Can't read saved cuts") && out.contains("exit 1"), "{out}");
+        write_sheet(&wav);
+        let out = output(&wav, &["--use-saved", "--print"]);
+        assert!(out.matches(warning).count() == 1 && out.contains("exit 0"), "{out}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn discogs_lines_do_not_advise_tracks_for_saved_cuts() {
+        assert_eq!(discogs_lines("side A", 5, 4, false), ["Discogs side A: 5 tracks, detected 4", "Warning: track count differs - try --tracks 5"]);
+        assert_eq!(discogs_lines("side A", 5, 4, true), ["Discogs side A: 5 tracks, 4 saved", "Warning: track count differs"]);
+        assert_eq!(discogs_lines("all tracks", 2, 2, true), ["Discogs all tracks: 2 tracks, 2 saved"]);
     }
 }
