@@ -156,17 +156,6 @@ pub fn remove_token() -> Result<(), String> {
     Ok(())
 }
 
-/// Shows only the start and end of a token.
-pub fn mask(token: &str) -> String {
-    let n = token.chars().count();
-    if n <= 8 {
-        return "•".repeat(n);
-    }
-    let head: String = token.chars().take(4).collect();
-    let tail: String = token.chars().skip(n - 4).collect();
-    format!("{head}…{tail}")
-}
-
 /// Where downloaded Discogs JSON is kept: VINYLPIPE_CACHE (shared with vinylpipe) or
 /// the local app data folder.
 pub fn cache_dir() -> PathBuf {
@@ -794,14 +783,13 @@ pub fn now_added() -> String {
 // ------------------------------------------------------------------ remembered choices
 
 /// ENCODED BY and the rating are remembered between starts.
-pub fn settings_path() -> PathBuf {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("vinyl-slicer").join("discogs-tags.txt")
+pub fn settings_path() -> Option<PathBuf> {
+    Some(crate::prefs::dir()?.join("discogs-tags.txt"))
 }
 
 pub fn load_options() -> AlbumOptions {
     let mut o = AlbumOptions::default();
-    if let Ok(text) = std::fs::read_to_string(settings_path()) {
+    if let Some(Ok(text)) = settings_path().map(std::fs::read_to_string) {
         for line in text.lines() {
             if let Some((k, v)) = line.split_once('=') {
                 let v = v.trim().to_string();
@@ -818,7 +806,7 @@ pub fn load_options() -> AlbumOptions {
 }
 
 pub fn save_options(o: &AlbumOptions) {
-    let p = settings_path();
+    let Some(p) = settings_path() else { return };
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }

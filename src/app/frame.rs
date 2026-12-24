@@ -3,6 +3,8 @@
 //! over the waveform; a failure, or a result the person must act on, is a problem that
 //! stays until it is solved, dismissed or replaced.
 
+use std::sync::atomic::Ordering;
+
 use eframe::egui::{self, Align, Layout, Margin, Rect, Ui, UiBuilder, Vec2};
 
 use super::dialogs::Dialog;
@@ -199,6 +201,10 @@ impl SlicerApp {
         const TIME_W: f32 = 148.0;
         /// `Open…` and a few letters of the name.
         const LEFT_MIN: f32 = 104.0;
+        /// `Open…` alone.
+        const OPEN_W: f32 = 80.0;
+        /// Below this width the gap before Undo is as small as the others.
+        const TIGHT_W: f32 = 800.0;
         let bar = ui.available_rect_before_wrap();
         ui.allocate_rect(bar, egui::Sense::hover());
         let has = self.audio.is_some();
@@ -229,18 +235,23 @@ impl SlicerApp {
         if w::dot_button(&mut right, icons::SETTINGS, &name, dot, None).clicked() {
             self.dialog = Some(Dialog::Settings);
         }
-        // Until the export has its own progress here, the tooltip tells how far it is.
-        let tip = match &self.export_job {
-            Some(job) => {
+        // A running export stands where it was started.
+        if let Some(job) = &self.export_job {
+            let (done, total, canceled) = {
                 let job = job.lock().unwrap();
-                format!("Exporting {} of {}", job.done, job.total)
+                (job.done, job.total, job.cancel.load(Ordering::Relaxed))
+            };
+            let text = format!("Exporting {} of {total}", (done + 1).min(total));
+            let narrow = right.ctx().content_rect().width() < metric::NARROW_WINDOW;
+            let share = (!narrow).then(|| done as f32 / total.max(1) as f32);
+            let why = canceled.then_some("The export is stopping");
+            if w::bar_progress(&mut right, &text, "One export at a time", share, "Cancel export", why) {
+                self.cancel_export();
             }
-            None => "Export one file per track".to_string(),
-        };
-        if w::button(&mut right, Kind::Secondary, "Export…", &tip, held).clicked() {
+        } else if w::button(&mut right, Kind::Secondary, "Export…", "Export one file per track", held).clicked() {
             self.dialog = Some(Dialog::Export);
         }
-        right.add_space(space::L);
+        right.add_space(if right.ctx().content_rect().width() < TIGHT_W { space::XS } else { space::L });
         let why = held.or((!self.history.can_redo()).then_some("Nothing to redo"));
         if w::icon_button(&mut right, icons::REDO_STEP, "Redo", "Redo (Ctrl+Y)", why).clicked() {
             self.redo();
@@ -252,8 +263,21 @@ impl SlicerApp {
         let right_edge = right.min_rect().left();
 
         // The transport is in the middle of the window as long as there is room.
-        let transport_w = 2.0 * (metric::BUTTON_L + space::XS) + TIME_W;
-        let x = (bar.center().x - transport_w / 2.0).min(right_edge - space::M - transport_w).max(bar.left() + LEFT_MIN);
+        let (position, length) = if has {
+            (fmt_time(self.player.position()), fmt_time(self.duration()))
+        } else {
+            ("–:––.––".to_string(), "–:––.––".to_string())
+        };
+        // Where even a short name leaves too little room, the length goes below the
+        // playhead and the name can give all of its room.
+        let tight = right_edge - space::M - (2.0 * (metric::BUTTON_L + space::XS) + TIME_W) < bar.left() + LEFT_MIN;
+        let (time_w, left_min) = if tight {
+            (w::stacked_time_width(ui, &position, &length) + space::XS, OPEN_W)
+        } else {
+            (TIME_W, LEFT_MIN)
+        };
+        let transport_w = 2.0 * (metric::BUTTON_L + space::XS) + time_w;
+        let x = (bar.center().x - transport_w / 2.0).min(right_edge - space::M - transport_w).max(bar.left() + left_min);
         let middle = Rect::from_min_max(egui::pos2(x, bar.top()), egui::pos2(x + transport_w, bar.bottom()));
         let mut transport = ui.new_child(UiBuilder::new().id_salt("top_transport").max_rect(middle).layout(Layout::left_to_right(Align::Center)));
         transport.spacing_mut().item_spacing.x = space::XS;
@@ -264,19 +288,15 @@ impl SlicerApp {
         if w::icon_button(&mut transport, icon, name, tip, closed).clicked() {
             self.player.toggle();
         }
-        let (position, length) = if has {
-            (fmt_time(self.player.position()), fmt_time(self.duration()))
-        } else {
-            ("–:––.––".to_string(), "–:––.––".to_string())
-        };
-        w::time_display(&mut transport, &position, &length, TIME_W);
+        w::time_display(&mut transport, &position, &length, time_w);
 
         let room = Rect::from_min_max(bar.min, egui::pos2(x - space::M, bar.bottom()));
         let mut left = ui.new_child(UiBuilder::new().id_salt("top_left").max_rect(room).layout(Layout::left_to_right(Align::Center)));
         if w::button(&mut left, Kind::Secondary, "Open…", "Open a vinyl side", None).clicked() {
             self.leave(left.ctx(), Leave::Pick);
         }
-        if let Some(a) = &self.audio {
+        let name_fits = room.width() - OPEN_W >= 16.0;
+        if let Some(a) = self.audio.as_ref().filter(|_| name_fits) {
             w::side_name(&mut left, &a.name);
         }
     }

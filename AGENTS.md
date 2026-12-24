@@ -39,7 +39,7 @@ without asking each time.
   is pushed without a version.
 - Record every change to the program under `## [Unreleased]` in `CHANGELOG.md`
   (Keep a Changelog: Added / Changed / Fixed / Removed), in plain words for
-  the person using the program. The program shows these notes under Updates.
+  the person using the program. They become the text of the GitHub release.
 - To publish: set the number in the `version` line of `Cargo.toml` (the window
   title and the update check take it from there), turn `## [Unreleased]` into
   `## [X.Y.Z] - YYYY-MM-DD` (keep an empty `## [Unreleased]` above it and update

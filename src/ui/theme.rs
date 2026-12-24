@@ -97,8 +97,6 @@ pub mod metric {
     /// Rows of the track table.
     pub const ROW_H: f32 = 28.0;
     pub const HEADER_ROW_H: f32 = 26.0;
-    /// Width of the label column of the panels that are not rebuilt yet.
-    pub const LABEL_W: f32 = 88.0;
     /// Corners of controls.
     pub const RADIUS: u8 = 6;
     /// Corners of popups and dialogs.

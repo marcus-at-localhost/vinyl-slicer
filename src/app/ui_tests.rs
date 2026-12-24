@@ -305,14 +305,20 @@ fn a_save_is_a_toast_and_solves_the_problem_before() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The window takes the result of an export of the side it shows.
+fn take_export(app: &mut SlicerApp, status: ExportStatus) {
+    let status = ExportStatus { side_no: app.side_no, ..status };
+    app.export_job = Some(Arc::new(Mutex::new(status)));
+    app.poll_export(&egui::Context::default());
+}
+
 #[test]
 fn a_finished_export_is_a_toast_and_a_stopped_one_a_problem() {
     let done = |error: Option<&str>| {
         let status = ExportStatus { done: 6, total: 6, error: error.map(Into::into), finished: true, ext: "flac".into(), ..Default::default() };
         let mut app = demo_app();
         app.toast = None;
-        app.export_job = Some(Arc::new(Mutex::new(status)));
-        app.poll_jobs();
+        take_export(&mut app, status);
         app
     };
     let app = done(None);
@@ -435,9 +441,11 @@ fn a_newer_version_is_a_dot_on_settings() {
     button(&w, &format!("Settings, version {version} available")).click();
     w.run_steps(3);
     assert_eq!(w.state().dialog, Some(Dialog::Settings));
-    button(&w, "Check for updates");
-    assert!(w.query_by_label("API token").is_some(), "the Discogs token is here too");
-    button(&w, "Close").click();
+    assert!(w.query_by_label("New version").is_some() && w.query_by_label(&format!("v{version}")).is_some());
+    button(&w, "Download");
+    button(&w, "Skip");
+    assert!(w.query_all_by_label("Discogs token").next().is_some(), "the Discogs token is here too");
+    button(&w, "Cancel").click();
     w.run_steps(3);
     assert_eq!(w.state().dialog, None);
 }
@@ -566,19 +574,35 @@ fn every_panel_keeps_its_width() {
 #[test]
 fn nothing_in_the_bars_overlaps_or_is_cut_off() {
     const NAME: &str = "A very long name of a vinyl side that never ends, Side A (remaster, second pressing).flac";
-    // The smallest window, the same at 150 % zoom, and the normal one.
-    for size in [[960.0, 600.0], [640.0, 400.0], [1440.0, 900.0]] {
+    // The smallest window, the same at 150 % zoom, and the normal one; each also with an
+    // export running.
+    for (size, exporting) in [[960.0, 600.0], [640.0, 400.0], [1440.0, 900.0]].into_iter().flat_map(|s| [(s, false), (s, true)]) {
         let mut app = demo_app();
+        if exporting {
+            app.export_job = Some(Arc::new(Mutex::new(ExportStatus { done: 11, total: 24, ..Default::default() })));
+        }
         let mut a = audio::demo();
         a.name = NAME.into();
         app.audio = Some(Arc::new(a));
         let mut w = window(app, size);
         w.run_steps(3);
-        let top = ["Open…", NAME, "Go to music start", "Play", "Undo", "Redo", "Export…", "Settings", "Save", "Save options"];
+        let mut top = vec!["Open…", "Go to music start", "Play", "Undo", "Redo", "Settings", "Save", "Save options"];
+        if exporting {
+            top.extend(["Exporting 12 of 24", "Cancel export"]);
+            // The name is what gives way, down to nothing.
+            if w.query_by_label(NAME).is_some() {
+                top.push(NAME);
+            }
+        } else {
+            top.extend([NAME, "Export…"]);
+        }
         let mut foot = vec!["Output level", "Clip", "No changes", "Wave", "Wave to Spectrum", "Spectrum", "Zoom out", "Zoom in", "Fit side"];
         if size[0] >= 1200.0 {
             foot.push("44.1 kHz, 16-bit, stereo");
         }
+        // The time display, named after what it shows.
+        let time = format!("{} / {}", super::fmt_time(0.0), super::fmt_time(w.state().duration()));
+        top.push(&time);
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
         for group in [&top[..], &foot[..]] {
             let rects: Vec<_> = group.iter().map(|n| (*n, w.query_by_label(n).unwrap_or_else(|| panic!("{n} at {size:?}")).rect())).collect();
@@ -615,11 +639,8 @@ fn a_stopped_export_shows_no_full_path() {
     let error = "01.mp3: ffmpeg: C:\\Users\\someone\\Music\\Side.mp3: D:/out/01.mp3: Invalid argument";
     let status = ExportStatus { error: Some(error.into()), finished: true, ext: "mp3".into(), ..Default::default() };
     let mut app = demo_app();
-    app.export_job = Some(Arc::new(Mutex::new(status)));
-    app.poll_jobs();
+    take_export(&mut app, status);
     assert_eq!(app.problem.as_ref().unwrap().cause, error);
-    app.problem = None;
-    app.dialog = Some(Dialog::Export);
     let mut w = window(app, [1440.0, 1200.0]);
     w.run_steps(3);
     assert!(w.query_by_label("Export stopped").is_some());
@@ -629,18 +650,17 @@ fn a_stopped_export_shows_no_full_path() {
 }
 
 #[test]
-fn a_finished_export_names_the_folder_without_its_path() {
-    let folder = std::env::temp_dir().join("Some Album");
-    let status = ExportStatus { done: 6, total: 6, finished: true, ext: "flac".into(), folder, ..Default::default() };
+fn the_export_dialog_names_the_folder_without_its_path() {
     let mut app = demo_app();
-    app.export_job = Some(Arc::new(Mutex::new(status)));
-    app.poll_jobs();
-    app.toast = None;
+    app.out_dir = Some(std::env::temp_dir().join("Some Album"));
     app.dialog = Some(Dialog::Export);
     let mut w = window(app, [1440.0, 1200.0]);
     w.run_steps(3);
-    assert!(w.query_by_label_contains("6 tracks saved in Some Album").is_some());
+    assert!(w.query_by_label("Some Album").is_some());
     assert!(w.query_by_label_contains(&std::env::temp_dir().display().to_string()).is_none());
+    w.get_by_label("Some Album").hover();
+    w.run_steps(30);
+    assert!(w.query_by_label_contains(&std::env::temp_dir().display().to_string()).is_some(), "the tooltip");
 }
 
 #[test]
@@ -3987,23 +4007,17 @@ fn replacing_track_files_is_asked_in_the_window() {
     app.out_dir = Some(out.clone());
     app.dialog = Some(Dialog::Export);
     let mut w = drawn(app, [1440.0, 2000.0]);
-    let export = format!("Export {} tracks as FLAC", w.state().cuts.len() + 1);
-    button(&w, &export).click();
-    w.run_steps(3);
+    answer(&mut w, "Export");
     assert!(w.query_by_label("Replace 1 file?").is_some());
     assert!(w.state().export_job.is_none());
     answer(&mut w, "Cancel");
     assert_eq!(w.state().dialog, Some(Dialog::Export), "back to the export");
     assert_eq!(read(&out, "01 - Track 01.flac"), "mine");
-    button(&w, &export).click();
-    w.run_steps(3);
+    answer(&mut w, "Export");
     answer(&mut w, "Replace");
-    assert_eq!(w.state().dialog, Some(Dialog::Export));
-    let job = w.state().export_job.clone();
-    assert!(job.is_some() || w.state().export_result.is_some(), "the export runs");
-    while job.as_ref().is_some_and(|j| !j.lock().unwrap().finished) {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    assert_eq!(w.state().dialog, None);
+    wait_export(&mut w);
+    assert_eq!(audio::load(&out.join("01 - Track 01.flac")).unwrap().channels, 2, "replaced");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -4517,5 +4531,544 @@ fn a_drag_whose_panel_went_away_is_over() {
     w.run_steps(3);
     let titles = &w.state().titles;
     assert!(titles.iter().filter(|t| t.starts_with("Typed")).all(|t| three.contains(t)), "{three:?} -> {titles:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// ------------------------------------------------------------------ export
+
+/// Draws until the export thread has ended and the window has taken its result.
+fn wait_export(w: &mut Side) {
+    let since = std::time::Instant::now();
+    while w.state().export_job.is_some() {
+        assert!(since.elapsed().as_secs() < 120, "the export does not end");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        w.step();
+    }
+    w.run_steps(3);
+}
+
+/// Holds the export thread after the track `i`. `wait` returns once it is there, and it
+/// goes on when `go` is called (or the hold is dropped).
+struct Hold {
+    reached: std::sync::mpsc::Receiver<()>,
+    go: std::sync::mpsc::Sender<()>,
+}
+
+impl Hold {
+    fn after(app: &mut SlicerApp, i: usize) -> Self {
+        let (at, reached) = std::sync::mpsc::channel();
+        let (go, gate) = std::sync::mpsc::channel::<()>();
+        let gate = Mutex::new(gate);
+        app.after_track = Some(Arc::new(move |done| {
+            if done == i {
+                let _ = at.send(());
+                let _ = gate.lock().unwrap().recv();
+            }
+        }));
+        Self { reached, go }
+    }
+
+    fn wait(&self) {
+        self.reached.recv_timeout(std::time::Duration::from_secs(120)).expect("the export reaches the track");
+    }
+
+    fn go(&self) {
+        self.go.send(()).unwrap();
+    }
+}
+
+/// The demo side that exports into `dir`\out.
+fn exporting_app(dir: &std::path::Path) -> SlicerApp {
+    let mut app = demo_app();
+    app.spectro_mix = 0.0;
+    app.out_dir = Some(dir.join("out"));
+    assert_eq!(app.cuts.len() + 1, 5, "the demo side has five tracks");
+    app
+}
+
+fn start_export_by_hand(w: &mut Side) {
+    button(w, "Export…").click();
+    w.run_steps(3);
+    answer(w, "Export");
+}
+
+#[test]
+fn a_canceled_export_keeps_whole_files_only() {
+    let dir = settings_folder("export-cancel");
+    let out = dir.join("out");
+    let mut app = exporting_app(&dir);
+    let hold = Hold::after(&mut app, 0);
+    let first = app.slices()[0];
+    let mut w = drawn(app, [1440.0, 900.0]);
+    start_export_by_hand(&mut w);
+    hold.wait();
+    w.run_steps(3);
+    button(&w, "Cancel export").click();
+    w.run_steps(3);
+    hold.go();
+    wait_export(&mut w);
+    assert_eq!(toast_text(w.state()), "Export canceled");
+    assert!(w.state().problem.is_none());
+    assert_eq!(files_in(&out), ["01 - Track 01.flac"]);
+    let read = audio::load(&out.join("01 - Track 01.flac")).unwrap();
+    assert!((read.duration() - (first.1 - first.0)).abs() < 0.01, "a whole track: {}", read.duration());
+
+    // A second export completes; the file that is there is asked about.
+    w.state_mut().after_track = None;
+    start_export_by_hand(&mut w);
+    assert!(w.query_by_label("Replace 1 file?").is_some());
+    answer(&mut w, "Replace");
+    wait_export(&mut w);
+    assert_eq!(toast_text(w.state()), "Exported, 5 FLAC files");
+    assert_eq!(files_in(&out).len(), 5, "{:?}", files_in(&out));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn original_explains_what_it_cannot_do() {
+    let dir = settings_folder("export-original");
+    let mut app = saving_app(&dir);
+    app.ffmpeg = Some("stand-in-ffmpeg".into());
+    app.format = Format::Copy;
+    app.add_fault(20.0, 21.0);
+    app.dialog = Some(Dialog::Export);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(w.query_by_label("Original keeps the marked fault.").is_some());
+    assert!(!disabled(&w, "Original"));
+    w.state_mut().add_fault(40.0, 41.0);
+    w.run_steps(3);
+    assert!(w.query_by_label("Original keeps the marked faults.").is_some());
+
+    w.state_mut().ffmpeg = None;
+    w.run_steps(3);
+    assert!(disabled(&w, "Original"));
+    assert!(!disabled(&w, "FLAC") && !disabled(&w, "WAV"));
+    button(&w, "Original").hover();
+    w.run_steps(30);
+    assert!(w.query_by_label("Choose ffmpeg in Settings first").is_some());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn export_shows_progress_in_the_top_bar() {
+    let status = Arc::new(Mutex::new(ExportStatus { done: 1, total: 5, ..Default::default() }));
+    let mut app = demo_app();
+    app.export_job = Some(status.clone());
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(w.query_by_label("Exporting 2 of 5").is_some());
+    assert!(w.query_by_label("Export…").is_none());
+    button(&w, "Cancel export").click();
+    w.run_steps(3);
+    assert!(status.lock().unwrap().cancel.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(disabled(&w, "Cancel export"), "one click is enough");
+}
+
+#[test]
+fn canceled_settings_change_nothing() {
+    let dir = settings_folder("settings-cancel");
+    let mut app = demo_app();
+    app.dialog = Some(Dialog::Settings);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(w.state().updates.prefs.auto);
+    for leave in ["Cancel", "Esc"] {
+        w.get_by_label("Check daily").click();
+        w.run_steps(3);
+        assert!(w.state().updates.prefs.auto, "nothing takes effect before Save settings");
+        if leave == "Esc" {
+            w.key_press(egui::Key::Escape);
+            w.run_steps(3);
+        } else {
+            answer(&mut w, "Cancel");
+        }
+        assert_eq!(w.state().dialog, None, "{leave}");
+        assert!(w.state().updates.prefs.auto, "{leave}");
+        assert!(files_in(&dir).is_empty(), "{leave}: {:?}", files_in(&dir));
+        w.state_mut().dialog = Some(Dialog::Settings);
+        w.run_steps(3);
+    }
+    w.get_by_label("Check daily").click();
+    w.run_steps(3);
+    answer(&mut w, "Save settings");
+    assert_eq!(w.state().dialog, None);
+    assert!(!w.state().updates.prefs.auto);
+    assert!(read(&dir, "updates.txt").contains("auto=0"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What the stand-ins of the Settings dialog were asked to store.
+mod stored {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    thread_local! {
+        pub static TOKEN: RefCell<Vec<Option<String>>> = const { RefCell::new(Vec::new()) };
+        pub static FFMPEG: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    pub fn tokens() -> Vec<Option<String>> {
+        TOKEN.with_borrow(Clone::clone)
+    }
+}
+
+/// An obviously made-up token.
+const FAKE_TOKEN: &str = "made-up-token-for-tests";
+
+/// The Settings dialog with stand-ins that record instead of storing.
+fn settings_app(dir: &std::path::Path) -> SlicerApp {
+    stored::TOKEN.with_borrow_mut(Vec::clear);
+    stored::FFMPEG.set(Some(dir.join("ffmpeg.exe")));
+    let mut app = saving_app(dir);
+    app.system.save_token = |t| {
+        stored::TOKEN.with_borrow_mut(|s| s.push(Some(t.to_owned())));
+        Ok(())
+    };
+    app.system.remove_token = || {
+        stored::TOKEN.with_borrow_mut(|s| s.push(None));
+        Ok(())
+    };
+    app.system.read_token = || match stored::tokens().last() {
+        Some(t) => (t.clone(), t.is_some()),
+        None => (None, false),
+    };
+    app.system.pick_ffmpeg = || stored::FFMPEG.with_borrow(Clone::clone);
+    app.dialog = Some(Dialog::Settings);
+    app
+}
+
+/// The field of the token; its label stands above it.
+fn token_field(w: &Side) -> egui_kittest::Node<'_> {
+    w.query_all_by_label("Discogs token").max_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).expect("the token field")
+}
+
+#[test]
+fn a_token_and_ffmpeg_are_stored_by_save_settings_only() {
+    let dir = settings_folder("settings-save");
+    let mut w = drawn(settings_app(&dir), [1440.0, 900.0]);
+    token_field(&w).click();
+    w.run_steps(3);
+    token_field(&w).type_text(FAKE_TOKEN);
+    w.run_steps(3);
+    button(&w, "Choose…").click();
+    w.run_steps(3);
+    assert!(w.query_by_label("ffmpeg.exe").is_some());
+    assert!(stored::tokens().is_empty() && w.state().token.is_none() && w.state().ffmpeg.is_none(), "a draft");
+    assert!(files_in(&dir).is_empty(), "{:?}", files_in(&dir));
+    for part in ["made-up", "for-tests"] {
+        let shown = w.query_all_by(|n| format!("{:?} {:?}", n.label(), n.value()).contains(part)).count();
+        assert_eq!(shown, 0, "the typed token is masked: {part}");
+    }
+
+    answer(&mut w, "Save settings");
+    assert_eq!(w.state().dialog, None);
+    assert_eq!(stored::tokens(), [Some(FAKE_TOKEN.to_owned())]);
+    assert_eq!(w.state().ffmpeg.as_deref(), Some(dir.join("ffmpeg.exe").as_path()));
+    assert_eq!(read(&dir, "ffmpeg-path.txt"), dir.join("ffmpeg.exe").display().to_string());
+    assert_eq!(toast_text(w.state()), "Settings saved");
+    // Original is possible at once.
+    w.state_mut().dialog = Some(Dialog::Export);
+    w.run_steps(3);
+    assert!(!disabled(&w, "Original"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_file_that_is_no_ffmpeg_is_not_taken() {
+    let dir = settings_folder("settings-no-ffmpeg");
+    let mut app = settings_app(&dir);
+    app.system.is_ffmpeg = |_| false;
+    let mut w = drawn(app, [1440.0, 900.0]);
+    button(&w, "Choose…").click();
+    w.run_steps(3);
+    assert!(w.query_by_label("This is not ffmpeg").is_some());
+    answer(&mut w, "Save settings");
+    assert!(w.state().ffmpeg.is_none() && files_in(&dir).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn removing_the_token_is_part_of_the_draft_and_it_is_never_shown() {
+    let dir = settings_folder("settings-remove");
+    let mut app = settings_app(&dir);
+    app.token = Some(FAKE_TOKEN.into());
+    app.token_in_user_env = true;
+    let mut w = drawn(app, [1440.0, 900.0]);
+    let shows_it = |w: &Side| w.query_all_by(|n| format!("{:?} {:?}", n.label(), n.value()).contains("made")).count();
+    assert_eq!(shows_it(&w), 0, "not even in part");
+    button(&w, "Remove token").click();
+    w.run_steps(3);
+    button(&w, "Keep token");
+    answer(&mut w, "Cancel");
+    assert!(stored::tokens().is_empty() && w.state().token.is_some());
+
+    w.state_mut().dialog = Some(Dialog::Settings);
+    w.run_steps(3);
+    button(&w, "Remove token").click();
+    w.run_steps(3);
+    answer(&mut w, "Save settings");
+    assert_eq!(stored::tokens(), [None]);
+    assert!(w.state().token.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_token_that_cannot_be_saved_keeps_the_dialog() {
+    let dir = settings_folder("settings-failed");
+    let mut app = settings_app(&dir);
+    app.system.save_token = |_| Err("User environment not writable".into());
+    let mut w = drawn(app, [1440.0, 900.0]);
+    token_field(&w).click();
+    w.run_steps(3);
+    token_field(&w).type_text(FAKE_TOKEN);
+    w.run_steps(3);
+    answer(&mut w, "Save settings");
+    assert_eq!(w.state().dialog, Some(Dialog::Settings));
+    assert!(w.query_by_label("Token not saved").is_some());
+    assert_eq!(w.state().settings_draft.as_ref().unwrap().token.as_deref(), Some(FAKE_TOKEN), "not lost");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A newer version, as a check would find it.
+fn newer(_: &str, manual: bool) -> crate::update::Checked {
+    crate::update::Checked { found: Ok(super::updates::demo_found()), etag: None, manual }
+}
+
+#[test]
+fn check_now_and_skip_act_at_once_and_download_opens_the_release_page() {
+    let dir = settings_folder("updates");
+    let mut app = demo_app();
+    app.updates.offline = false;
+    app.updates.check = newer;
+    app.updates.prefs.auto = false;
+    app.dialog = Some(Dialog::Settings);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(w.query_by_label("Not checked yet").is_some());
+    button(&w, "Check now").click();
+    let since = std::time::Instant::now();
+    while w.state().updates.found.is_none() {
+        assert!(since.elapsed().as_secs() < 30);
+        w.step();
+    }
+    w.run_steps(3);
+    let found = super::updates::demo_found();
+    let version = found.newer[0].version;
+    assert!(w.query_by_label(&format!("v{version}")).is_some());
+    button(&w, "Download").click();
+    w.run_steps(3);
+    assert_eq!(w.state().opened, [found.newer[0].url.clone()]);
+    button(&w, "Skip").click();
+    w.run_steps(3);
+    assert!(w.state().updates.announced().is_none());
+    assert!(read(&dir, "updates.txt").contains(&format!("skip={version}")));
+    answer(&mut w, "Cancel");
+    assert!(w.state().updates.announced().is_none(), "Skip is no part of the draft");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_current_version_is_up_to_date() {
+    let mut app = demo_app();
+    app.updates.found = Some(crate::update::Found::default());
+    app.dialog = Some(Dialog::Settings);
+    let w = drawn(app, [1440.0, 900.0]);
+    assert!(w.query_by_label("Up to date").is_some());
+    assert!(w.query_by_label("Check now").is_some());
+}
+
+// ------------------------------------------------------------------ closing and other sides
+
+fn closes(commands: &[egui::ViewportCommand]) -> bool {
+    commands.contains(&egui::ViewportCommand::Close)
+}
+
+/// Waits for the export and returns every command the window sent meanwhile.
+fn wait_export_commands(w: &mut Side) -> Vec<egui::ViewportCommand> {
+    let mut sent = Vec::new();
+    let since = std::time::Instant::now();
+    while w.state().export_job.is_some() {
+        assert!(since.elapsed().as_secs() < 120, "the export does not end");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        w.step();
+        sent.extend(w.output().viewport_output[&egui::ViewportId::ROOT].commands.clone());
+    }
+    sent
+}
+
+/// An export of the demo side that waits after its first track.
+fn held_export(app: SlicerApp) -> (Side, Hold) {
+    let mut app = app;
+    let hold = Hold::after(&mut app, 0);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    start_export_by_hand(&mut w);
+    hold.wait();
+    w.run_steps(3);
+    (w, hold)
+}
+
+/// The button `name` of the question, and what the window says in the frames after it.
+fn answer_closing(w: &mut Side, name: &str) -> Vec<egui::ViewportCommand> {
+    let at = w.query_all_by_label(name).map(|n| n.rect()).max_by(|a, b| a.top().total_cmp(&b.top())).unwrap().center();
+    let mut sent = Vec::new();
+    for pressed in [true, false] {
+        let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+        w.input_mut().events.push(egui::Event::PointerButton { pos: at, button, pressed, modifiers });
+    }
+    for _ in 0..3 {
+        w.step();
+        sent.extend(w.output().viewport_output[&egui::ViewportId::ROOT].commands.clone());
+    }
+    sent
+}
+
+#[test]
+fn closing_during_an_export_asks_and_waits_for_the_cleanup() {
+    let dir = settings_folder("close-export");
+    let (mut w, hold) = held_export(exporting_app(&dir));
+    let said = request_close(&mut w);
+    assert!(canceled(&said));
+    assert_eq!(w.state().dialog, Some(Dialog::CancelExport));
+    assert!(w.query_by_label("Cancel the export?").is_some());
+    let said = answer_closing(&mut w, "Keep exporting");
+    assert!(!closes(&said) && w.state().dialog.is_none());
+
+    request_close(&mut w);
+    let said = answer_closing(&mut w, "Cancel export");
+    assert!(!closes(&said), "the thread has not stopped yet");
+    // Asked again meanwhile: still waiting, no new question.
+    assert!(canceled(&request_close(&mut w)));
+    assert_eq!(w.state().dialog, None);
+    hold.go();
+    assert!(closes(&wait_export_commands(&mut w)));
+    assert_eq!(files_in(&dir.join("out")), ["01 - Track 01.flac"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn closing_asks_about_the_export_and_then_about_the_side() {
+    let dir = settings_folder("close-both");
+    let mut app = saving_app(&dir);
+    app.out_dir = Some(dir.join("out"));
+    cut_and_mark(&mut app);
+    let (mut w, hold) = held_export(app);
+    request_close(&mut w);
+    assert_eq!(w.state().dialog, Some(Dialog::CancelExport), "the export first");
+    answer_closing(&mut w, "Cancel export");
+    assert_eq!(w.state().dialog, Some(Dialog::Unsaved(Leave::Close)), "then the side");
+    hold.go();
+    wait_export(&mut w);
+    assert_eq!(w.state().dialog, Some(Dialog::Unsaved(Leave::Close)), "not lost when the export ends");
+    let said = answer_closing(&mut w, "Don't save");
+    assert!(closes(&said));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_export_that_ends_while_asked_lets_the_close_go_on() {
+    let dir = settings_folder("close-ended");
+    let (mut w, hold) = held_export(exporting_app(&dir));
+    // Only the hold of the first track: the others run through.
+    request_close(&mut w);
+    assert_eq!(w.state().dialog, Some(Dialog::CancelExport));
+    hold.go();
+    assert!(closes(&wait_export_commands(&mut w)));
+    assert_eq!(files_in(&dir.join("out")).len(), 5);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_export_goes_on_for_its_side_and_names_it() {
+    let dir = settings_folder("export-switch");
+    let mut app = saving_app(&dir);
+    app.out_dir = Some(dir.join("out"));
+    let (mut w, hold) = held_export(app);
+    open_side(w.state_mut(), &dir.join("Side B.wav"));
+    w.run_steps(3);
+    assert!(w.query_by_label("Export…").is_none(), "one export at a time");
+    let ctx = egui::Context::default();
+    w.state_mut().start_export(&ctx, &[]);
+    assert_eq!(w.state().export_job.as_ref().unwrap().lock().unwrap().side, "Side A");
+    hold.go();
+    wait_export(&mut w);
+    assert_eq!(toast_text(w.state()), "Side A: exported, 5 FLAC files");
+    assert_eq!(files_in(&dir.join("out")).len(), 5);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_long_side_name_fits_the_message() {
+    let text = super::of_side("A very long name of a vinyl side, Side A", "exported, 12 FLAC files");
+    assert_eq!(text.chars().count(), 40);
+    assert!(text.ends_with("…: exported, 12 FLAC files"), "{text}");
+}
+
+#[test]
+fn a_folder_that_cannot_be_used_stops_before_the_first_track() {
+    let dir = settings_folder("export-folder");
+    // A chosen folder that is gone is not made again.
+    let mut app = exporting_app(&dir);
+    app.out_dir_chosen = true;
+    app.dialog = Some(Dialog::Export);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    answer(&mut w, "Export");
+    assert_eq!(w.state().problem.as_ref().unwrap().what, "The folder is gone");
+    assert_eq!(w.state().problem.as_ref().unwrap().fix, "Choose another folder in Export, then export again.");
+    assert!(w.state().export_job.is_none() && files_in(&dir).is_empty());
+
+    // A file where the folder should be.
+    std::fs::write(dir.join("out"), "a file").unwrap();
+    w.state_mut().dialog = Some(Dialog::Export);
+    w.run_steps(3);
+    answer(&mut w, "Export");
+    assert_eq!(w.state().problem.as_ref().unwrap().what, "Can't write to the folder");
+    assert!(w.state().export_job.is_none());
+
+    // The album folder cannot be made: found by the thread, before any track.
+    let out = dir.join("chosen");
+    std::fs::create_dir(&out).unwrap();
+    let mut app = released_app();
+    app.out_dir = Some(out.clone());
+    app.album_folder = true;
+    let tags = app.slice_tags("");
+    let album = crate::discogs::album_dir(tags.iter().flatten().next().unwrap());
+    let artist = album.components().next().unwrap().as_os_str().to_owned();
+    std::fs::write(out.join(&artist), "a file").unwrap();
+    app.dialog = Some(Dialog::Export);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    answer(&mut w, "Export");
+    wait_export(&mut w);
+    assert_eq!(w.state().problem.as_ref().unwrap().what, "Can't write to the folder");
+    assert_eq!(files_in(&out), [artist.to_string_lossy()]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn tracks_of_one_title_get_a_file_each() {
+    let dir = settings_folder("export-titles");
+    let mut app = exporting_app(&dir);
+    for (i, t) in app.titles.iter_mut().enumerate() {
+        *t = if i % 2 == 0 { "Same" } else { "SAME" }.into();
+    }
+    app.dialog = Some(Dialog::Export);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    answer(&mut w, "Export");
+    wait_export(&mut w);
+    assert_eq!(files_in(&dir.join("out")), ["01 - Same.flac", "02 - SAME.flac", "03 - Same.flac", "04 - SAME.flac", "05 - Same.flac"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_track_never_replaces_the_side() {
+    let dir = settings_folder("export-side");
+    let mut app = demo_app();
+    let side = dir.join("01 - Track 01.flac");
+    std::fs::write(&side, "the side").unwrap();
+    open_side(&mut app, &side);
+    app.titles[0] = "Track 01".into();
+    app.out_dir = Some(dir.clone());
+    app.dialog = Some(Dialog::Export);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    answer(&mut w, "Export");
+    assert_eq!(w.state().problem.as_ref().unwrap().what, "A track would replace the side");
+    assert!(w.state().export_job.is_none() && w.state().dialog.is_none());
+    assert_eq!(read(&dir, "01 - Track 01.flac"), "the side");
     std::fs::remove_dir_all(&dir).unwrap();
 }

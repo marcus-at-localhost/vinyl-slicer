@@ -1,4 +1,5 @@
-//! What the window remembers about its view, kept in `window.txt` beside `updates.txt`.
+//! The folder of the program's settings, and what the window remembers about its view,
+//! kept in `window.txt` there.
 //! Anything that cannot be read is the default, and a failed save is left at that: the
 //! view is not worth a message.
 
@@ -27,11 +28,16 @@ thread_local! {
     pub static TEST_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
-fn dir() -> Option<PathBuf> {
+/// Where settings are read and written: %APPDATA%\vinyl-slicer. None under test unless
+/// the test set a folder of its own.
+pub fn dir() -> Option<PathBuf> {
     #[cfg(test)]
     return TEST_DIR.with_borrow(Clone::clone);
     #[cfg(not(test))]
-    Some(crate::update::settings_dir())
+    {
+        let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        Some(base.join("vinyl-slicer"))
+    }
 }
 
 impl Window {

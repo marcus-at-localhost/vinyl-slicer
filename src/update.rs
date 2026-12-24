@@ -22,8 +22,6 @@ pub const REPO: &str = "marcus-at-localhost/vinyl-slicer";
 const API_URL: &str = "https://api.github.com/repos/marcus-at-localhost/vinyl-slicer/releases?per_page=30";
 /// The page with every published version.
 pub const RELEASES_PAGE: &str = "https://github.com/marcus-at-localhost/vinyl-slicer/releases";
-/// The complete list of changes, version by version.
-pub const CHANGELOG_PAGE: &str = "https://github.com/marcus-at-localhost/vinyl-slicer/blob/main/CHANGELOG.md";
 /// The automatic check runs at most this often (seconds).
 pub const CHECK_EVERY_S: u64 = 24 * 3600;
 
@@ -127,7 +125,9 @@ pub fn evaluate(json: &str, current: Version) -> Result<Found, String> {
 
 // ------------------------------------------------------------------ release notes
 
-/// One line of release notes, ready to draw.
+/// One line of release notes. Only a test reads notes now: the one that looks at this
+/// version's section of the change log.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum NoteLine {
     Heading(String),
@@ -138,6 +138,7 @@ pub enum NoteLine {
 /// Turns the Markdown of a release into plain lines: headings, bullets and text. Links
 /// keep their text, emphasis and code marks go, GitHub's automatic "Full Changelog"
 /// line and HTML comments are left out (the buttons below the notes lead there).
+#[cfg(test)]
 pub fn note_lines(md: &str) -> Vec<NoteLine> {
     let mut out = Vec::new();
     let mut in_comment = false;
@@ -172,6 +173,7 @@ pub fn note_lines(md: &str) -> Vec<NoteLine> {
 }
 
 /// Markdown inline marks out: `[text](url)` -> text, `**`, `__` and backticks removed.
+#[cfg(test)]
 fn plain(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -236,11 +238,11 @@ impl Prefs {
     }
 
     pub fn load() -> Self {
-        std::fs::read_to_string(prefs_path()).map(|t| Self::parse(&t)).unwrap_or_default()
+        prefs_path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| Self::parse(&t)).unwrap_or_default()
     }
 
     pub fn save(&self) {
-        let p = prefs_path();
+        let Some(p) = prefs_path() else { return };
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
@@ -258,14 +260,8 @@ impl Prefs {
     }
 }
 
-/// The folder of the program's settings, %APPDATA%\vinyl-slicer.
-pub fn settings_dir() -> PathBuf {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("vinyl-slicer")
-}
-
-fn prefs_path() -> PathBuf {
-    settings_dir().join("updates.txt")
+fn prefs_path() -> Option<PathBuf> {
+    Some(crate::prefs::dir()?.join("updates.txt"))
 }
 
 fn cache_path() -> PathBuf {

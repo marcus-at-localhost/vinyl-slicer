@@ -1,12 +1,11 @@
 //! The window's state and the operations on it: loading, detection, track boundaries,
 //! Discogs and export. The window is drawn in `frame` (bars, strip, panel, dialogs),
-//! `panels` (panel contents), `table` (track table) and `wave` (waveform workspace), with the
+//! `table` (track table) and `wave` (waveform workspace), with the
 //! shared components of `crate::ui`.
 
 mod dialogs;
 mod frame;
 mod info;
-mod panels;
 mod repairs;
 mod save;
 mod split;
@@ -19,6 +18,7 @@ mod wave;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Color32};
@@ -31,7 +31,7 @@ use crate::faults::{self, Fault};
 use crate::history::History;
 use crate::player::Player;
 use crate::prefs;
-use dialogs::Dialog;
+use dialogs::{Dialog, SettingsDraft, System};
 use frame::About;
 use save::{Leave, Pending, Saved, Then};
 
@@ -285,15 +285,44 @@ enum Drag {
     NewFault { anchor: f64, to: f64 },
 }
 
+/// A running export, shared with its thread. It keeps what it started with: another side
+/// may be open by the time it ends.
 #[derive(Default)]
 struct ExportStatus {
     done: usize,
     total: usize,
+    /// Set to stop the thread.
+    cancel: Arc<AtomicBool>,
+    /// The thread stopped early because of it.
+    canceled: bool,
     error: Option<String>,
+    /// What went wrong and what to do, when no track is to blame for `error`.
+    what: Option<(&'static str, &'static str)>,
     finished: bool,
-    folder: PathBuf,
     /// The extension of the files, for the message at the end.
     ext: String,
+    /// The name of the side, and which of the opened sides it is (`SlicerApp::side_no`).
+    side: String,
+    side_no: u64,
+}
+
+const NO_FOLDER: (&str, &str) = ("Can't write to the folder", "Choose another folder in Export, then export again.");
+
+/// Ends the export however its thread ends.
+struct ExportEnd {
+    status: Arc<Mutex<ExportStatus>>,
+    ctx: egui::Context,
+}
+
+impl Drop for ExportEnd {
+    fn drop(&mut self) {
+        let mut s = self.status.lock().unwrap_or_else(|e| e.into_inner());
+        if std::thread::panicking() {
+            s.error = Some("The export broke off".into());
+        }
+        s.finished = true;
+        self.ctx.request_repaint();
+    }
 }
 
 /// A loaded Discogs release and the side of it that this file holds.
@@ -356,6 +385,9 @@ pub struct SlicerApp {
     sidecar: export::SidecarChoice,
     fades: bool,
     export_job: Option<Arc<Mutex<ExportStatus>>>,
+    /// Lets a test hold the export thread after a track.
+    #[cfg(test)]
+    after_track: Option<Arc<dyn Fn(usize) + Send + Sync>>,
     /// The latest result, shown for a few seconds.
     toast: Option<frame::Toast>,
     /// What went wrong, until it is solved, dismissed or replaced.
@@ -383,8 +415,6 @@ pub struct SlicerApp {
     /// Current Discogs token and whether it lives in the user environment (removable here).
     token: Option<String>,
     token_in_user_env: bool,
-    token_input: String,
-    token_msg: String,
     tag_opts: discogs::AlbumOptions,
     /// Write the Discogs tags into the FLAC slices and name them "NN - Artist - Title".
     discogs_tag: bool,
@@ -423,8 +453,19 @@ pub struct SlicerApp {
     meter: frame::Meter,
     /// Scroll the track table to this row once (selection made in the waveform).
     scroll_table_to: Option<usize>,
-    /// The last export: how many tracks went to which folder, or why it stopped.
-    export_result: Option<Result<(usize, PathBuf), String>>,
+    /// Counts the sides opened, to tell whose export ends.
+    side_no: u64,
+    /// The person chose `out_dir`; otherwise it is the folder named after the side.
+    out_dir_chosen: bool,
+    /// The window closes once the canceled export has stopped.
+    close_after_export: bool,
+    settings_draft: Option<SettingsDraft>,
+    /// What could not be saved from the Settings dialog, and why.
+    settings_error: Option<(String, String)>,
+    system: System,
+    /// The addresses a test would have opened.
+    #[cfg(test)]
+    opened: Vec<String>,
     /// Give the title field of the selected row keyboard focus once (screenshot review).
     focus_title_once: bool,
     /// Screenshot review only: egui paints keyboard focus only in a window that has the
@@ -508,6 +549,8 @@ impl SlicerApp {
         // The review picture never goes on the network, ignores saved update state and
         // shows no token of this machine.
         let offline = screenshot.is_some() || isolated;
+        let system = if isolated { System::none() } else { System::real() };
+        let (token, token_in_user_env) = if offline { (None, false) } else { (system.read_token)() };
         Self {
             audio: None,
             peaks: None,
@@ -542,6 +585,8 @@ impl SlicerApp {
             sidecar: export::SidecarChoice { cue: true, llc: false, markers: true },
             fades: true,
             export_job: None,
+            #[cfg(test)]
+            after_track: None,
             toast: None,
             problem: None,
             remember: false,
@@ -555,10 +600,16 @@ impl SlicerApp {
             names_read: Vec::new(),
             names_file_there: false,
             tool_clicked: None,
-            token: if offline { None } else { discogs::env_token() },
-            token_in_user_env: !offline && discogs::user_token().is_some(),
-            token_input: String::new(),
-            token_msg: String::new(),
+            token,
+            token_in_user_env,
+            side_no: 0,
+            out_dir_chosen: false,
+            close_after_export: false,
+            settings_draft: None,
+            settings_error: None,
+            system,
+            #[cfg(test)]
+            opened: Vec::new(),
             tag_opts: if isolated { Default::default() } else { discogs::load_options() },
             discogs_tag: true,
             album_folder: false,
@@ -584,7 +635,6 @@ impl SlicerApp {
             fault_problem: None,
             meter: Default::default(),
             scroll_table_to: None,
-            export_result: None,
             focus_title_once: false,
             emulate_focus: false,
             faults: Vec::new(),
@@ -615,7 +665,8 @@ impl SlicerApp {
 
     /// The demo state that `--screenshot` captures. For design review,
     /// VINYL_SLICER_SHOT_STATE picks other states (comma separated: empty, loading,
-    /// error, none, gap, detection, export, results, focus, titles, release, count, tags,
+    /// error, none, gap, detection, export, original, exporting,
+    /// closing, settings, focus, titles, release, count, tags,
     /// info, changed, unsaved, replace, menu), VINYL_SLICER_SHOT_ZOOM an
     /// enlarged UI scale and VINYL_SLICER_SHOT_MIX the Wave to Spectrum slider (0 to 1); see docs/ui-design.md. Without them nothing changes.
     fn screenshot_state(&mut self, ctx: &egui::Context) {
@@ -684,11 +735,18 @@ impl SlicerApp {
         }
         if has("export") {
             self.dialog = Some(Dialog::Export);
-            self.export_job = Some(Arc::new(Mutex::new(ExportStatus { done: 2, total: 5, ..Default::default() })));
         }
-        if has("results") {
-            self.dialog = Some(Dialog::Export);
-            self.export_result = Some(Ok((5, PathBuf::from("Music").join("Demo"))));
+        if has("exporting") {
+            let status = ExportStatus { done: 1, total: 5, ..Default::default() };
+            self.export_job = Some(Arc::new(Mutex::new(status)));
+        }
+        if has("closing") {
+            let status = ExportStatus { done: 1, total: 5, ..Default::default() };
+            self.export_job = Some(Arc::new(Mutex::new(status)));
+            self.dialog = Some(Dialog::CancelExport);
+        }
+        if has("settings") {
+            self.dialog = Some(Dialog::Settings);
         }
         if has("focus") {
             self.focus_title_once = true;
@@ -743,6 +801,16 @@ impl SlicerApp {
             self.dialog = Some(Dialog::Settings);
             self.updates.prefs.last_check = 1_796_720_400; // 2026-12-08 09:00 UTC
             self.updates.found = Some(updates::demo_found());
+        }
+        if has("original") {
+            // Export as Original with a fault left out; the file is never read.
+            if let Some(a) = self.audio.as_mut().and_then(Arc::get_mut) {
+                a.path = Some(std::env::temp_dir().join("vinyl-slicer-shot").join("Side A.flac"));
+            }
+            self.out_dir = Some(std::env::temp_dir().join("vinyl-slicer-shot").join("Side A"));
+            self.faults = vec![Fault::manual(60.95, 61.32)];
+            self.format = Format::Copy;
+            self.dialog = Some(Dialog::Export);
         }
         if ["changed", "unsaved", "replace", "menu"].into_iter().any(has) {
             // The demo side as if it had a file, which is never read or written.
@@ -848,7 +916,8 @@ impl SlicerApp {
         self.selected = None;
         self.may_replace.clear();
         self.was_saved = false;
-        self.export_result = None;
+        self.side_no += 1;
+        self.out_dir_chosen = false;
         self.album = a
             .path
             .as_ref()
@@ -940,7 +1009,7 @@ impl SlicerApp {
         }
         // A side that arrives would take the one a question is about: it waits.
         let asked = self.pending.is_some()
-            || matches!(self.dialog, Some(Dialog::Unsaved(_) | Dialog::Replace { then: Then::Save(_), .. }));
+            || matches!(self.dialog, Some(Dialog::Unsaved(_) | Dialog::CancelExport | Dialog::Replace { then: Then::Save(_), .. }));
         let done = self.loading.as_ref().filter(|_| !asked).and_then(|(_, slot)| slot.lock().unwrap().take());
         if let Some(r) = done {
             let name = self.loading.take().map(|(name, _)| name).unwrap_or_default();
@@ -949,27 +1018,47 @@ impl SlicerApp {
                 Err(e) => self.open_failed(&name, &e),
             }
         }
-        let finished = self.export_job.as_ref().map(|j| {
-            let j = j.lock().unwrap();
-            (j.finished, j.error.clone(), j.total, j.folder.clone(), j.ext.to_ascii_uppercase())
-        });
-        if let Some((true, err, total, folder, ext)) = finished {
-            self.export_job = None;
-            let result = match &err {
-                Some(e) => Err(e.clone()),
-                None => Ok((total, folder)),
-            };
-            match err {
-                Some(e) => {
-                    self.report(About::Export, "Export stopped", frame::EXPORT_FIX).cause = e;
-                }
-                None => {
-                    self.solved(About::Export);
-                    let files = if total == 1 { "file" } else { "files" };
-                    self.toast(format!("Exported, {total} {ext} {files}"));
-                }
+    }
+
+    /// Takes the result of an export that has ended, and goes on with a close that waited
+    /// for it.
+    fn poll_export(&mut self, ctx: &egui::Context) {
+        if !self.export_job.as_ref().is_some_and(|j| j.lock().unwrap().finished) {
+            return;
+        }
+        let Some(job) = self.export_job.take() else { return };
+        let mut job = job.lock().unwrap();
+        // Another side is open by now: the message says which one it is about.
+        let side = (job.side_no != self.side_no).then(|| std::mem::take(&mut job.side));
+        let said = |text: &str| match &side {
+            Some(side) => of_side(side, text),
+            None => {
+                let mut c = text.chars();
+                c.next().map(|first| first.to_uppercase().chain(c).collect()).unwrap_or_default()
             }
-            self.export_result = Some(result);
+        };
+        if job.canceled {
+            self.toast(said("export canceled"));
+        } else if let Some(cause) = job.error.take() {
+            let (what, fix) = job.what.unwrap_or(("Export stopped", frame::EXPORT_FIX));
+            let what = match &side {
+                Some(side) => format!("{side}: export stopped"),
+                None => what.to_string(),
+            };
+            self.report(About::Export, what, fix).cause = cause;
+        } else {
+            self.solved(About::Export);
+            let files = if job.total == 1 { "file" } else { "files" };
+            self.toast(said(&format!("exported, {} {} {files}", job.total, job.ext.to_ascii_uppercase())));
+        }
+        drop(job);
+        if self.dialog == Some(Dialog::CancelExport) {
+            // There is nothing left to cancel.
+            self.dialog = None;
+            self.leave(ctx, Leave::Close);
+        } else if self.close_after_export {
+            self.close_after_export = false;
+            self.go(ctx, Leave::Close);
         }
     }
 
@@ -1212,11 +1301,6 @@ impl SlicerApp {
             }
             _ => vec![None; self.titles.len()],
         }
-    }
-
-    fn refresh_token(&mut self) {
-        self.token = discogs::env_token();
-        self.token_in_user_env = discogs::user_token().is_some();
     }
 
     /// Track regions (start, end) as the marker list of iZotope RX or LosslessCut has them:
@@ -1462,68 +1546,98 @@ impl SlicerApp {
     }
 
     /// Exports the tracks; files that exist are asked about, unless they are in `replace`.
-    fn start_export(&mut self, replace: &[String]) {
+    /// Everything it needs is taken along: the side may change while it runs.
+    fn start_export(&mut self, ctx: &egui::Context, replace: &[String]) {
+        if self.export_job.is_some() {
+            return;
+        }
         let Some(a) = self.audio.clone() else { return };
-        let folder = match &self.out_dir {
+        let format = self.format;
+        if format == Format::Copy && (self.ffmpeg.is_none() || a.path.is_none()) {
+            return;
+        }
+        let base = match &self.out_dir {
             Some(d) => d.clone(),
-            None => match rfd::FileDialog::new().set_title("Target folder for the tracks").pick_folder() {
-                Some(d) => {
-                    self.out_dir = Some(d.clone());
-                    d
-                }
-                None => return,
-            },
+            None => {
+                let Some(d) = (self.system.pick_folder)() else { return };
+                self.out_dir = Some(d.clone());
+                self.out_dir_chosen = true;
+                d
+            }
         };
+        // The folder named after the side is made when it is missing; a chosen one is not
+        // made again after it has gone.
+        let parent = base.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        if base.exists() && !base.is_dir() {
+            return self.export_refused(NO_FOLDER.0, NO_FOLDER.1);
+        }
+        if !base.exists() && (self.out_dir_chosen || !parent.is_dir()) {
+            return self.export_refused("The folder is gone", NO_FOLDER.1);
+        }
         let slices = self.titled_slices();
         let tags = self.slice_tags(&discogs::now_added());
         if self.discogs.is_some() && self.discogs_tag {
             discogs::save_options(&self.tag_opts);
         }
         let folder = match (self.album_folder, tags.iter().flatten().next()) {
-            (true, Some(t)) => folder.join(discogs::album_dir(t)),
-            _ => folder,
+            (true, Some(t)) => base.join(discogs::album_dir(t)),
+            _ => base,
         };
-        let format = self.format;
         let ext = format.ext(a.path.as_deref());
         let names: Vec<String> = slices.iter().enumerate().map(|(i, s)| export::named_slice(i, s, tags[i].as_ref(), &ext)).collect();
-        let existing: Vec<String> = names
-            .iter()
-            .map(|n| folder.join(n))
-            .filter(|p| p.exists())
-            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
-            .collect();
+        // The side itself stays as it is.
+        if a.path.as_deref().is_some_and(|side| names.iter().any(|n| export::same_file(side, &folder.join(n)))) {
+            return self.export_refused("A track would replace the side", NO_FOLDER.1);
+        }
+        let existing: Vec<String> = names.iter().filter(|n| folder.join(n).exists()).cloned().collect();
         if existing.iter().any(|f| !replace.contains(f)) {
             self.dialog = Some(Dialog::Replace { files: existing, then: Then::Export });
             return;
         }
 
-        let slices_len = slices.len();
-        let job = Arc::new(Mutex::new(ExportStatus { total: slices_len, folder: folder.clone(), ext, ..Default::default() }));
+        let side = a.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Demo".into());
+        let job = Arc::new(Mutex::new(ExportStatus { total: slices.len(), ext, side, side_no: self.side_no, ..Default::default() }));
         let status = job.clone();
+        let cancel = job.lock().unwrap().cancel.clone();
         let fade = if self.fades { 0.01 } else { 0.0 };
         // Marked faults are left out of FLAC / WAV ("Original" cannot cut them out).
         let removals = if self.export_without_faults && format != Format::Copy { faults::removals(&self.faults, a.rate, a.frames()) } else { Vec::new() };
+        let ffmpeg = self.ffmpeg.clone();
+        let ctx = ctx.clone();
+        #[cfg(test)]
+        let after_track = self.after_track.clone();
         std::thread::spawn(move || {
-            let fail = |e: String| {
-                let mut s = status.lock().unwrap();
-                s.error = Some(e);
-                s.finished = true;
-            };
-            if let Err(e) = std::fs::create_dir_all(&folder) {
-                return fail(format!("The target folder cannot be created: {e}"));
+            let end = ExportEnd { status, ctx };
+            // Before any track is written.
+            if let Err(e) = std::fs::create_dir_all(&folder).and_then(|()| export::probe_folder(&folder)) {
+                let mut s = end.status.lock().unwrap();
+                s.what = Some(NO_FOLDER);
+                s.error = Some(format!("{}: {e}", folder.display()));
+                return;
             }
             let total = slices.len();
             for (i, s) in slices.iter().enumerate() {
                 let path = folder.join(&names[i]);
-                if let Err(e) = export::write_slice(&a, s, i + 1, total, format, fade, tags[i].as_ref(), &path, &removals) {
-                    return fail(format!("{}: {e}", names[i]));
+                let written = export::write_track(&a, s, i + 1, total, format, fade, tags[i].as_ref(), &path, &removals, ffmpeg.as_deref(), &cancel);
+                match written {
+                    Ok(()) => end.status.lock().unwrap().done = i + 1,
+                    Err(export::Stop::Canceled) => {
+                        end.status.lock().unwrap().canceled = true;
+                        return;
+                    }
+                    Err(export::Stop::Failed(e)) => {
+                        end.status.lock().unwrap().error = Some(format!("{}: {e}", names[i]));
+                        return;
+                    }
                 }
-                status.lock().unwrap().done = i + 1;
+                #[cfg(test)]
+                if let Some(hook) = &after_track {
+                    hook(i);
+                }
             }
-            status.lock().unwrap().finished = true;
         });
         self.export_job = Some(job);
-        self.export_result = None;
+        self.dialog = None;
     }
 
     // ------------------------------------------------------------------ view helpers
@@ -1768,6 +1882,8 @@ impl eframe::App for SlicerApp {
     /// Also called while the window is minimized, when `ui` is not.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.guard_close(ctx);
+        // A close that waits for the export goes on also while nothing is drawn.
+        self.poll_export(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1787,6 +1903,7 @@ impl SlicerApp {
         self.guard_close(&ctx);
         // Before what is due is taken: a side that arrives waits for it.
         self.poll_jobs();
+        self.poll_export(&ctx);
         // The focused field is left before it is drawn, so that it applies what was typed.
         let due = self.pending.take();
         if due.is_some() {
@@ -1858,7 +1975,6 @@ impl SlicerApp {
             None => {}
         }
         self.drop_overlay(&ctx);
-        self.route_links(&ctx);
 
         if self.player.is_playing() || self.meter.live || self.meter.moving() || self.loading.is_some() || self.export_job.is_some() || self.discogs_job.is_some() || self.updates.job.is_some() || self.fault_job.is_some() {
             ctx.request_repaint();
@@ -1937,6 +2053,17 @@ fn found_text(tracks: usize, unsure: usize, names: usize, faults: usize) -> Stri
         }
     }
     text
+}
+
+/// "Side A: export canceled", with a long name cut to what a toast holds.
+fn of_side(side: &str, text: &str) -> String {
+    let room = frame::TOAST_CHARS.saturating_sub(text.chars().count() + 2);
+    let side = if side.chars().count() > room {
+        side.chars().take(room.saturating_sub(1)).chain(['…']).collect()
+    } else {
+        side.to_string()
+    };
+    format!("{side}: {text}")
 }
 
 /// Lossy formats by file extension.

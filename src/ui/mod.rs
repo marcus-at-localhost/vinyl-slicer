@@ -10,10 +10,6 @@ pub mod widgets;
 mod style_guard {
     use std::path::{Path, PathBuf};
 
-    /// Files of the window that are not rebuilt yet. Each task of the redesign removes the
-    /// files it rebuilds and Task 11 deletes the list; a new file is never added.
-    const NOT_YET: &[&str] = &["app/panels.rs", "app/updates.rs"];
-
     /// The source with comments and the text inside string and character literals blanked,
     /// line breaks kept, so that brackets and words in them are not mistaken for code.
     fn code_only(source: &str) -> String {
@@ -188,18 +184,11 @@ mod style_guard {
         let mut files = vec![src.join("app.rs")];
         sources(&src.join("app"), &mut files);
         let mut bad = Vec::new();
-        let mut names = Vec::new();
         for file in files {
             let name = file.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
-            if !NOT_YET.contains(&name.as_str()) {
-                for (line, what) in findings(&name, &std::fs::read_to_string(&file).unwrap()) {
-                    bad.push(format!("src/{name}:{line}: {what}"));
-                }
+            for (line, what) in findings(&name, &std::fs::read_to_string(&file).unwrap()) {
+                bad.push(format!("src/{name}:{line}: {what}"));
             }
-            names.push(name);
-        }
-        for name in NOT_YET {
-            assert!(names.iter().any(|n| n == name), "NOT_YET names a file that is gone: {name}");
         }
         assert!(bad.is_empty(), "style belongs in src/ui/theme.rs and src/ui/widgets.rs:\n{}", bad.join("\n"));
     }

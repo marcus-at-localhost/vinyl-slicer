@@ -38,7 +38,7 @@ To update later, replace `vinyl-slicer.exe` with the executable from the new rel
 Vinyl Slicer decodes WAV, FLAC, AIFF, MP3, M4A/AAC, and Ogg Vorbis natively. Install `ffmpeg` only if you need:
 
 - **Additional input formats** such as Opus or WMA.
-- **Original-format export** (`Original` in the GUI, `--format copy` on the CLI), which cuts MP3, M4A, Opus, or FLAC streams without re-encoding.
+- **Original-format export** (`Original` in the GUI, `--format copy` on the CLI), which cuts MP3, M4A, Opus, or FLAC streams without re-encoding. Cuts snap to the format's frame grid, and there are no fades.
 
 #### Option A: Download `ffmpeg.exe` from GitHub Releases (portable)
 
@@ -46,7 +46,7 @@ Vinyl Slicer decodes WAV, FLAC, AIFF, MP3, M4A/AAC, and Ogg Vorbis natively. Ins
 2. Under **Assets**, download the static 64-bit `.zip` archive:
    - On `GyanD/codexffmpeg`, pick **`ffmpeg-...-essentials_build.zip`** (skip `.7z` archives unless you use 7-Zip, and skip `-shared` builds because they require extra `.dll` files).
    - On `FFmpeg-Builds`, pick **`ffmpeg-master-latest-win64-gpl.zip`**.
-3. Open the `.zip`, open its `bin` folder, and copy **`ffmpeg.exe`** into the same folder as `vinyl-slicer.exe` (`ffplay.exe` and `ffprobe.exe` are not needed). Alternatively, keep `ffmpeg.exe` anywhere and select it once via **Choose ffmpeg.exe...** in **Save & export**.
+3. Open the `.zip`, open its `bin` folder, and copy **`ffmpeg.exe`** into the same folder as `vinyl-slicer.exe` (`ffplay.exe` and `ffprobe.exe` are not needed). Alternatively, keep `ffmpeg.exe` anywhere and select it once under **Settings** (**ffmpeg**, **Choose…**, **Save settings**).
 
 #### Option B: Install via Winget (Windows 10/11)
 
@@ -155,7 +155,7 @@ Working with them:
 3. **Leave out** switches a fault on or off; **Remove mark** (or `Delete`) forgets the mark; the audio is not touched. **Crossfade** blends the audio before and after the left-out part (10 ms by default, 0 ms = a hard, sample-exact cut).
 4. **Save** writes `<name>-faults.txt` beside the side (turn off **Fault list** in the menu of its arrow to leave it out). It is read again whenever the side is opened. **Load fault list…** (the folder icon of the panel) reads such a list, or any iZotope RX marker list (its regions become faults).
 
-Faults never change the audio file, the tracks or the cut lists (CUE, RX markers, LosslessCut). Playback jumps over them unless **Bypass** (the power icon of the panel) is on; FLAC and WAV exports leave them out (**Leave out the marked faults** in **Save & export**), losslessly apart from the crossfade. `Original` export cannot cut them out and keeps them.
+Faults never change the audio file, the tracks or the cut lists (CUE, RX markers, LosslessCut). Playback jumps over them unless **Bypass** (the power icon of the panel) is on; FLAC and WAV exports leave them out (**Leave out faults** in the **Export** dialog), losslessly apart from the crossfade. `Original` export cannot cut them out and keeps them.
 
 #### Checking a skip
 
@@ -262,10 +262,10 @@ In the inspector under **Titles & Discogs** (or via `--discogs`), enter a releas
 Discogs lookups work without a token at a lower anonymous rate limit (25 requests/minute). Adding a free personal access token raises the limit to 60 requests/minute and avoids rate-limit pauses on multi-artist albums or batch CLI runs:
 
 1. Sign in to (or create) a free account at [discogs.com](https://www.discogs.com/).
-2. Open [Discogs Developer Settings](https://www.discogs.com/settings/developers) (also linked via **Get a token** inside **Titles & Discogs**).
+2. Open [Discogs Developer Settings](https://www.discogs.com/settings/developers) (also linked via **Get a token** in **Settings**).
 3. Click **Generate new token**. You do **not** need to click "Create an App" or fill out OAuth details; a personal access token is sufficient.
 4. Copy the generated token string.
-5. **In the desktop editor:** open **Titles & Discogs** in the right-hand inspector, paste the token into **API token**, and click **Save**. Vinyl Slicer stores it as `DISCOGS_TOKEN` in your Windows user environment (`HKCU\Environment`), so both the GUI and future CLI runs use it automatically. Click **Remove** at any time to delete it.
+5. **In the desktop editor:** open **Settings**, paste the token into **Discogs token**, and click **Save settings**. Vinyl Slicer stores it as `DISCOGS_TOKEN` in your Windows user environment (`HKCU\Environment`), so both the GUI and future CLI runs use it automatically. **Remove token**, then **Save settings**, deletes it.
 6. **From PowerShell (without opening the GUI):**
    ```powershell
    [Environment]::SetEnvironmentVariable("DISCOGS_TOKEN", "paste_your_token_here", "User")
@@ -323,7 +323,7 @@ On the 29-side reference set, automatic detection matched the exact track count 
 
 ### Update checks
 
-When **Check automatically (once a day)** is enabled in the **Updates** inspector section (default: on), the desktop app queries `api.github.com/repos/marcus-at-localhost/vinyl-slicer/releases` in the background at most once per 24 hours. Repeated checks send `If-None-Match` (ETag) so unchanged responses return `304 Not Modified` without consuming GitHub's anonymous rate limit.
+When **Check daily** is enabled under **Settings** (default: on), the desktop app queries `api.github.com/repos/marcus-at-localhost/vinyl-slicer/releases` in the background at most once per 24 hours. Repeated checks send `If-None-Match` (ETag) so unchanged responses return `304 Not Modified` without consuming GitHub's anonymous rate limit.
 
 Only the app version in `User-Agent` is transmitted. Vinyl Slicer never downloads or installs updates automatically; clicking **Download** opens the GitHub release page in your browser.
 

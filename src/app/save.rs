@@ -9,6 +9,7 @@
 //! side and nobody changed since. Everything else is asked about (`Dialog::Replace`).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
 use eframe::egui;
 
@@ -186,6 +187,10 @@ impl SlicerApp {
 
     /// Goes to `to`, after asking about what would be lost.
     pub(super) fn leave(&mut self, ctx: &egui::Context, to: Leave) {
+        // The window is on its way out.
+        if self.close_after_export {
+            return;
+        }
         if self.wait_for_field(ctx, Pending::Leave(to.clone())) {
             return;
         }
@@ -202,6 +207,13 @@ impl SlicerApp {
         match to {
             Leave::Close => {
                 self.loading = None;
+                if self.export_job.is_some() {
+                    // Only after `Cancel export`: the window waits until the thread has
+                    // stopped and cleaned up.
+                    self.cancel_export();
+                    self.close_after_export = true;
+                    return;
+                }
                 self.closing = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -222,20 +234,27 @@ impl SlicerApp {
         self.loading = None;
     }
 
-    /// Cancels a close request while something would be lost, and asks. Called also while
-    /// the window is minimized, when nothing is drawn.
+    /// Cancels a close request while something would be lost or an export runs, and asks:
+    /// first about the export, then about the side. Called also while the window is
+    /// minimized, when nothing is drawn.
     pub(super) fn guard_close(&mut self, ctx: &egui::Context) {
         // A review picture closes itself and has no side of the person.
-        if !ctx.input(|i| i.viewport().close_requested()) || self.closing || self.shot.is_some() || self.side_path().is_none() {
+        if !ctx.input(|i| i.viewport().close_requested()) || self.closing || self.shot.is_some() {
             return;
         }
+        let exporting = self.export_job.as_ref().map(|j| j.lock().unwrap().cancel.load(Ordering::Relaxed));
         // A time still being typed is not in the side yet.
-        if self.unsaved().is_empty() && ctx.memory(|m| m.focused().is_none()) {
+        let unsaved = self.side_path().is_some() && (!self.unsaved().is_empty() || ctx.memory(|m| m.focused().is_some()));
+        if exporting.is_none() && !unsaved {
             return;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        if exporting == Some(false) {
+            self.dialog = Some(Dialog::CancelExport);
+            return;
+        }
         let asking = matches!(self.dialog, Some(Dialog::Unsaved(_) | Dialog::Replace { then: Then::Save(Some(_)), .. }));
         if !asking {
             self.leave(ctx, Leave::Close);

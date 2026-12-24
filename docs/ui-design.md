@@ -20,7 +20,7 @@ Preserve the CLI as an independent, supported way to use the same engine.
   waveform and the track table; selecting in one shows the track in the other (the table
   scrolls, the waveform view follows).
 - The frame, the track table and the four panels are built (see DESIGN.md, "Layout").
-  The Export and Settings dialogs still hold the old sections until they are rebuilt.
+  The Export and Settings dialogs are built too.
 - Saving cut lists (CUE, RX and LosslessCut) and exporting audio files are different
   operations: **Save** writes beside the side, **Export…** opens its dialog.
 
@@ -92,11 +92,33 @@ Preserve the CLI as an independent, supported way to use the same engine.
 - **Problem bar**: under the top bar, only while there is a problem.
 - **Empty start**: "Drop a vinyl side here", "Open side…", "Try demo side". While a
   side opens: "Opening side" and Cancel, which drops the result.
-- **Dialogs** (`app/dialogs.rs`, `widgets::modal`): Export and Settings (Discogs token,
-  updates), and the questions `Replace 2 files?` (Replace, Cancel) and `Save changes to
-  this side?` (Save, Don't save, Cancel). With a release, Export has "Discogs tags and
-  names" and "Album folder". Esc, a click outside, Close or Cancel leaves; Tab stays in
-  the dialog; the editing keys do nothing meanwhile.
+- **Dialogs** (`app/dialogs.rs`, `widgets::modal`): Export, Settings, and the questions
+  `Replace 2 files?` (Replace, Cancel), `Save changes to this side?` (Save, Don't save,
+  Cancel) and `Cancel the export?` (Cancel export, Keep exporting). Esc, a click outside
+  or Cancel leaves; Tab stays in the dialog; the editing keys do nothing meanwhile.
+- **Export** dialog: Format (FLAC, WAV, Original; Original is off without ffmpeg or a
+  file, with the reason), Folder (name; path in the tooltip) with "Change…", "Fade
+  cuts, 10 ms", "Leave out faults", "Discogs tags and names", "Album folder" (each off
+  with its reason where it cannot apply), one note (Original with faults left out, or a
+  lossy source), then `Export`. The choices last while the program runs.
+- **Settings** dialog: Discogs token (masked; the stored one is never shown) with
+  "Remove token" or "Get a token", ffmpeg with "Choose…", and Updates. The token,
+  ffmpeg and "Check daily" are a draft (`SettingsDraft`) that only "Save settings"
+  applies. "Check now", "Download", "Skip" and "Remind me" act at once. What the
+  dialogs ask of the system goes through `dialogs::System`, so that tests touch nothing.
+
+## Export
+
+`SlicerApp::start_export` takes along everything the thread needs, so another side can be
+opened meanwhile; the result then names its side (`Side A: exported, 5 FLAC files`). One
+export runs at a time: `Exporting 2 of 5` and `Cancel export` stand in place of `Export…`
+(a bar too from 1200 wide). Each track goes to a temporary name in the target folder and
+is renamed when complete (`export::write_track`), so a file to be replaced stays whole
+until then; cancel is checked between and within tracks and stops ffmpeg. A chosen folder
+that has gone, one that cannot be written and a track that would replace the side are
+problems before the first track. Closing the window asks `Cancel the export?` first, then
+about unsaved changes, and the window closes once the thread has stopped; an export that
+ends while the question is open lets the close go on.
 
 ## Saving and leaving a side
 
@@ -128,7 +150,7 @@ written.
 
 **Leaving** (another side by Open, drop or command line, the demo side, closing the
 window) asks while something is unsaved; the demo side never does. It cancels a search for
-skips and a loading release; a running export goes on (closing the window ends it). Save
+skips and a loading release; a running export goes on (closing the window asks about it). Save
 from that question goes on only if everything is saved afterwards, else the side stays
 with a problem that says which type to turn on. A file dropped while a question is open is
 ignored (toast). A field still being typed in applies first. A close request is also caught
@@ -258,8 +280,7 @@ changed titles or starts in between; nothing of a drag is used after it ends.
 - A search for skips can be canceled and another side cancels it; its late result is
   never read. A fault list that cannot be loaded or saved is a problem, also in Repair.
 - Loading, Discogs and export show their progress next to the operation (the start
-  screen, the Titles panel, the Export dialog; the tooltip of `Export…` says how far an
-  export is). Unavailable actions are disabled with a reason in their tooltip.
+  screen, the Titles panel, the top bar). Unavailable actions are disabled with a reason in their tooltip.
 - A result is a toast. A problem stays in the problem bar until it is solved,
   dismissed or replaced; what solves it is set by `frame::About`. Its fix line says
   what to do, the tooltip holds what the system said. Another side that opens ends the
@@ -267,18 +288,18 @@ changed titles or starts in between; nothing of a drag is used after it ends.
   ends when that fault changes. Replacing files is confirmed (see "Saving and leaving").
 - The output meter reads while playing and falls to rest; nothing is redrawn after
   that. The clip light stays until clicked or another side opens.
-- The Discogs token is masked and stored in the Windows user environment, never in a
-  project file. Screenshots use the synthetic demo side only.
+- The Discogs token is stored in the Windows user environment, never in a project
+  file; its field is masked and the stored one is never shown. Screenshots use the synthetic demo side only.
 - Network work (Discogs, the update check) runs on a background thread and wakes the
   window when it is done; the window never waits for it. The automatic update check
   stays silent when it fails (it tries again an hour later); a check started with
   the button shows its error in Settings. `--screenshot` never goes on the network and
   reads no Discogs token.
-- Links open in the standard browser through `SlicerApp::open_link` (also egui's own
-  `hyperlink_to`, routed there each frame), only for http and https addresses.
+- Links open in the standard browser through `SlicerApp::open_link`, only for http and
+  https addresses.
 - Minimum window 960 x 600, normal 1440 x 900, enlarged UI zoom: in the top bar the
-  side name gives way, the footer drops the format and narrows the meter and the
-  slider, the panel scrolls, and the track table narrows its columns, the title first.
+  side name gives way (and where that is not enough, the length goes below the
+  playhead), the footer drops the format and narrows the meter and the slider, the panel scrolls, and the track table narrows its columns, the title first.
 
 ## Implementation boundary
 
@@ -289,14 +310,14 @@ changed titles or starts in between; nothing of a drag is used after it ends.
   export) and puts the frame together. `src/app/frame.rs` draws the top bar, strip,
   panel, footer, empty start, dialogs, toast and problem bar; `src/app/split.rs` the
   Split panel; `src/app/save.rs` Save, the unsaved state and leaving a side,
-  `src/app/dialogs.rs` the dialogs; `src/app/panels.rs` the panel and dialog contents not rebuilt yet; `src/app/table.rs` the track table;
-  `src/app/wave.rs` the waveform workspace; `src/app/updates.rs` the update check and the link routing;
+  `src/app/dialogs.rs` the dialogs; `src/app/table.rs` the track table;
+  `src/app/wave.rs` the waveform workspace; `src/app/updates.rs` the update check, its part of Settings and links;
   `src/app/repairs.rs` the Repair panel, listening and the fault list file.
 - `src/faults.rs` holds the fault regions, the skip search, the list format and the
   rendering with parts left out (shared by export and tests); `src/player.rs` jumps over
   the same removals with the same crossfade and can loop a range.
 - `src/update.rs` asks GitHub for the releases (ETag cache, settings, version
-  comparison, release notes to plain lines) and knows nothing about the window.
+  comparison) and knows nothing about the window.
 - `src/history.rs` keeps the states of the cut list for Undo / Redo; it is generic
   and tested on its own, `SlicerApp` saves a `Doc` (cut list, titles, detection
   settings) in it and records a step after every edit.
@@ -316,8 +337,10 @@ these environment variables select other states, without which nothing changes:
 - `VINYL_SLICER_SHOT_STATE` (comma separated): `empty`, `loading`, `error`, `none`
   (no selection), `gap` (timeline zoomed onto the longest pause, playhead in the
   gap, the track after it selected), `detection` (Split panel; level curve and
-  blended spectrogram, which is the standard view), `export` (Export dialog,
-  export running), `results` (Export dialog with a finished export), `changed` (the demo
+  blended spectrogram, which is the standard view), `export` (Export dialog),
+  `original` (Export as Original with a fault left out), `exporting` (progress in the
+  top bar), `closing` (the question on closing during an export), `settings`,
+  `changed` (the demo
   side as if it had a file, with a cut and a fault not saved), `unsaved` and `replace` (the
   same with one of the two questions), `menu` (the Save menu), `history` (a start flag moved and undone again: Undo and Redo enabled; the
   "Undone: …" toast is in the picture only if it is taken within its 3.5 s),
@@ -331,8 +354,8 @@ these environment variables select other states, without which nothing changes:
   `titles` (the Titles panel), `release` (a made-up release, side A as long as the demo
   side), `count` (the same with one track more), `tags` (the fold "Your own tags"
   open), `info` (the File info panel),
-  `update` (a made-up newer version: the dot on Settings and the Settings dialog with
-  example release notes; no network).
+  `update` (a made-up newer version: the dot on Settings and the Settings dialog; no
+  network).
 
 ## Adding a feature
 

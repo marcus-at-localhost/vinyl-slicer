@@ -1,8 +1,11 @@
 //! ffmpeg as helper: opens formats the built-in decoder cannot read (Opus, WMA ...)
 //! and cuts slices without re-encoding (stream copy).
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use crate::discogs::Tags;
 
@@ -19,21 +22,21 @@ fn command(exe: &Path) -> Command {
     c
 }
 
-fn config_path() -> PathBuf {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("vinyl-slicer").join("ffmpeg-path.txt")
+fn config_path() -> Option<PathBuf> {
+    Some(crate::prefs::dir()?.join("ffmpeg-path.txt"))
 }
 
 /// A chosen ffmpeg.exe is remembered between starts.
 pub fn remember(path: &Path) {
-    let p = config_path();
+    let Some(p) = config_path() else { return };
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
     let _ = std::fs::write(p, path.display().to_string());
 }
 
-fn works(exe: &Path) -> bool {
+/// Whether `exe` runs and says its version.
+pub fn works(exe: &Path) -> bool {
     command(exe).arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
@@ -41,7 +44,7 @@ fn works(exe: &Path) -> bool {
 pub fn find() -> Option<PathBuf> {
     let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(p) = std::fs::read_to_string(config_path()) {
+    if let Some(Ok(p)) = config_path().map(std::fs::read_to_string) {
         candidates.push(PathBuf::from(p.trim()));
     }
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
@@ -51,6 +54,31 @@ pub fn find() -> Option<PathBuf> {
         candidates.extend(std::env::split_paths(&path).map(|d| d.join(name)));
     }
     candidates.into_iter().find(|c| c.is_file() && works(c))
+}
+
+/// Runs `c` to its end, or stops it when `cancel` is set (None). Only what it writes to
+/// stderr is kept.
+fn run_unless(mut c: Command, cancel: &AtomicBool) -> std::io::Result<Option<Output>> {
+    let mut child = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
+    let mut pipe = child.stderr.take().expect("stderr is piped");
+    // Read while it runs: a full pipe would stop it.
+    let said = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = pipe.read_to_end(&mut text);
+        text
+    });
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            child.wait()?;
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    Ok(Some(Output { status, stdout: Vec::new(), stderr: said.join().unwrap_or_default() }))
 }
 
 /// (sample rate, channels) from ffmpeg's description of the first audio stream.
@@ -120,8 +148,19 @@ fn metadata_args(tags: &Tags) -> Vec<String> {
 }
 
 /// Cuts start..end out of `input` without re-encoding. The cut lands on the codec's
-/// frame grid (a few ms for MP3/AAC/Opus); PCM and FLAC cut almost exactly.
-pub fn copy_slice(exe: &Path, input: &Path, start: f64, end: f64, title: &str, tags: Option<&Tags>, out: &Path) -> Result<(), String> {
+/// frame grid (a few ms for MP3/AAC/Opus); PCM and FLAC cut almost exactly. False when
+/// `cancel` stopped it.
+#[allow(clippy::too_many_arguments)]
+pub fn copy_slice(
+    exe: &Path,
+    input: &Path,
+    start: f64,
+    end: f64,
+    title: &str,
+    tags: Option<&Tags>,
+    out: &Path,
+    cancel: &AtomicBool,
+) -> Result<bool, String> {
     let mut c = command(exe);
     c.args(["-hide_banner", "-v", "error", "-y", "-ss", &format!("{start:.3}"), "-i"])
         .arg(input)
@@ -134,16 +173,39 @@ pub fn copy_slice(exe: &Path, input: &Path, start: f64, end: f64, title: &str, t
             c.args(["-metadata", &format!("title={title}")]);
         }
     }
-    let res = c.arg(out).output().map_err(|e| format!("ffmpeg: {e}"))?;
+    c.arg(out);
+    let Some(res) = run_unless(c, cancel).map_err(|e| format!("ffmpeg: {e}"))? else { return Ok(false) };
     if !res.status.success() {
         return Err(format!("ffmpeg: {}", String::from_utf8_lossy(&res.stderr).trim()));
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    /// A program that runs for a long time, to stand in for ffmpeg at work.
+    fn long_running() -> Command {
+        if cfg!(windows) {
+            let mut c = Command::new("powershell");
+            c.args(["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep 60"]);
+            c
+        } else {
+            let mut c = Command::new("sleep");
+            c.arg("60");
+            c
+        }
+    }
+
+    #[test]
+    fn a_canceled_ffmpeg_is_stopped() {
+        let cancel = AtomicBool::new(true);
+        let since = std::time::Instant::now();
+        assert!(run_unless(long_running(), &cancel).unwrap().is_none());
+        assert!(since.elapsed().as_secs() < 30, "it was waited for");
+    }
 
     #[test]
     fn tag_arguments() {

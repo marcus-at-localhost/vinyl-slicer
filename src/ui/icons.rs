@@ -35,12 +35,6 @@ pub const REPEAT: &str = "\u{E3F6}"; // repeat
 pub const RESET: &str = "\u{E038}"; // arrow-counter-clockwise
 pub const TRASH: &str = "\u{E4A6}"; // trash
 
-// Only for today's layout, outside the redesign's icon set: remove each one together
-// with its last use.
-pub const EXPORT: &str = "\u{E20C}"; // download-simple
-pub const OK: &str = "\u{E184}"; // check-circle
-pub const KEY: &str = "\u{E2D6}"; // key
-
 /// An icon followed by its visible label, as one text.
 pub fn label(icon: &str, text: &str) -> String {
     if text.is_empty() { icon.to_owned() } else { format!("{icon}  {text}") }

@@ -1,11 +1,21 @@
-//! The dialog on top of the window: Export and Settings, and the two questions, before
-//! replacing files and before unsaved changes are left behind.
+//! The dialog on top of the window: Export and Settings, and the three questions, before
+//! replacing files, before unsaved changes are left behind and before a running export is
+//! canceled.
 
-use eframe::egui;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
+use eframe::egui::{self, Ui};
+
+use super::frame::About;
 use super::save::{Leave, Then};
-use super::SlicerApp;
+use super::{SlicerApp, is_lossy};
+use crate::discogs;
+use crate::export::Format;
+use crate::ui::icons;
 use crate::ui::widgets::{self as w, Kind};
+
+const DEVELOPER_PAGE: &str = "https://www.discogs.com/settings/developers";
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Dialog {
@@ -15,6 +25,59 @@ pub(super) enum Dialog {
     Replace { files: Vec<String>, then: Then },
     /// The side has unsaved changes.
     Unsaved(Leave),
+    /// The window is to be closed while an export runs.
+    CancelExport,
+}
+
+/// What the Settings dialog holds until `Save settings`. It is never printed: it may hold
+/// the token.
+#[derive(Default)]
+pub(super) struct SettingsDraft {
+    /// The token as typed; None while the field is empty.
+    pub token: Option<String>,
+    pub remove_token: bool,
+    /// A newly chosen ffmpeg.
+    pub ffmpeg: Option<PathBuf>,
+    /// Check for updates once a day.
+    pub daily: bool,
+}
+
+/// What the dialogs ask of the system.
+#[derive(Clone, Copy)]
+pub(super) struct System {
+    pub pick_folder: fn() -> Option<PathBuf>,
+    pub pick_ffmpeg: fn() -> Option<PathBuf>,
+    pub is_ffmpeg: fn(&Path) -> bool,
+    /// The Discogs token, and whether it is in the user environment (removable here).
+    pub read_token: fn() -> (Option<String>, bool),
+    pub save_token: fn(&str) -> Result<(), String>,
+    pub remove_token: fn() -> Result<(), String>,
+}
+
+impl System {
+    pub fn real() -> Self {
+        Self {
+            pick_folder: || rfd::FileDialog::new().set_title("Target folder for the tracks").pick_folder(),
+            pick_ffmpeg: || rfd::FileDialog::new().set_title("Choose ffmpeg").add_filter("ffmpeg", &["exe"]).pick_file(),
+            is_ffmpeg: crate::ffmpeg::works,
+            read_token: || (discogs::env_token(), discogs::user_token().is_some()),
+            save_token: discogs::save_token,
+            remove_token: discogs::remove_token,
+        }
+    }
+
+    /// For tests: no native dialog, and the token of the person is neither read nor
+    /// written.
+    pub fn none() -> Self {
+        Self {
+            pick_folder: || None,
+            pick_ffmpeg: || None,
+            is_ffmpeg: |_| true,
+            read_token: || (None, false),
+            save_token: |_| Ok(()),
+            remove_token: || Ok(()),
+        }
+    }
 }
 
 /// The answer to a question of two or three buttons.
@@ -25,29 +88,226 @@ enum Answer {
     Cancel,
 }
 
+/// The primary button of a dialog, named after its action, and Cancel beside it.
+fn action_row(ui: &mut Ui, action: &str, tip: &str, why: Option<&str>) -> Option<Answer> {
+    let yes = w::button(ui, Kind::Primary, action, tip, why).clicked();
+    let no = w::button(ui, Kind::Secondary, "Cancel", "", None).clicked();
+    if yes { Some(Answer::Yes) } else { no.then_some(Answer::Cancel) }
+}
+
 impl SlicerApp {
     pub(super) fn dialog_window(&mut self, ctx: &egui::Context) {
+        // A draft lasts as long as its dialog.
+        if self.dialog != Some(Dialog::Settings) {
+            self.settings_draft = None;
+            self.settings_error = None;
+        }
         let Some(dialog) = self.dialog.clone() else { return };
-        let closed = match &dialog {
-            Dialog::Export => w::dialog(ctx, "Export", |ui| self.save_section(ui)),
-            Dialog::Settings => w::dialog(ctx, "Settings", |ui| {
-                self.token_ui(ui);
-                w::section(ui, false, Some("Updates"), |ui| self.updates_section(ui));
-            }),
-            Dialog::Replace { files, then } => {
-                self.replace_dialog(ctx, files, then);
-                false
-            }
-            Dialog::Unsaved(to) => {
-                self.unsaved_dialog(ctx, to);
-                false
-            }
-        };
-        // Not when what it holds has opened another dialog.
-        if closed && self.dialog.as_ref() == Some(&dialog) {
-            self.dialog = None;
+        match &dialog {
+            Dialog::Export => self.export_dialog(ctx),
+            Dialog::Settings => self.settings_dialog(ctx),
+            Dialog::Replace { files, then } => self.replace_dialog(ctx, files, then),
+            Dialog::Unsaved(to) => self.unsaved_dialog(ctx, to),
+            Dialog::CancelExport => self.cancel_export_dialog(ctx),
         }
     }
+
+    // ------------------------------------------------------------------ export
+
+    /// Why Export is off.
+    fn export_why(&self) -> Option<&'static str> {
+        let Some(a) = &self.audio else { return Some("Open a side first") };
+        if self.export_job.is_some() {
+            return Some("One export at a time");
+        }
+        match self.format {
+            Format::Copy if self.ffmpeg.is_none() => Some("Choose ffmpeg in Settings first"),
+            Format::Copy if a.path.is_none() => Some("The demo side has no file to cut"),
+            _ => None,
+        }
+    }
+
+    fn export_dialog(&mut self, ctx: &egui::Context) {
+        let why = self.export_why();
+        let (answer, left) = w::modal(
+            ctx,
+            "Export",
+            |ui| self.export_options(ui),
+            |ui| action_row(ui, "Export", "One file per track; asks before replacing files", why),
+        );
+        // Not when what it holds has opened another dialog.
+        if self.dialog != Some(Dialog::Export) {
+            return;
+        }
+        match answer.or(left.then_some(Answer::Cancel)) {
+            Some(Answer::Yes) => self.start_export(ctx, &[]),
+            Some(_) => self.dialog = None,
+            None => {}
+        }
+    }
+
+    fn export_options(&mut self, ui: &mut Ui) {
+        let path = self.side_path();
+        let original_off = if self.ffmpeg.is_none() {
+            Some("Choose ffmpeg in Settings first")
+        } else {
+            path.is_none().then_some("The demo side has no file to cut")
+        };
+        let formats = [
+            (Format::Flac, "FLAC", "Lossless, compressed"),
+            (Format::Wav, "WAV", "Lossless, uncompressed"),
+            (Format::Copy, "Original", "Same format, not re-encoded"),
+        ];
+        w::segmented_gated(ui, "Format", &mut self.format, &formats, original_off.map(|why| (Format::Copy, why)));
+
+        let name = self.out_dir.as_ref().map(|d| d.file_name().unwrap_or(d.as_os_str()).to_string_lossy().into_owned());
+        let full = self.out_dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default();
+        let name = name.unwrap_or_else(|| "Not chosen".into());
+        if w::action_row(ui, "Folder", &name, &full, "Change…", "Choose the folder for the tracks") {
+            if let Some(d) = (self.system.pick_folder)() {
+                self.out_dir = Some(d);
+                self.out_dir_chosen = true;
+            }
+        }
+
+        let original = self.format == Format::Copy;
+        let out = self.faults.iter().filter(|f| f.remove).count();
+        let why = original.then_some("Original cuts without fades");
+        w::checkbox(ui, &mut self.fades, "Fade cuts, 10 ms", "Prevents audible clicks right at the cut", why);
+        let why = if original { Some("Original keeps the marked faults") } else { (out == 0).then_some("Mark a fault first") };
+        w::checkbox(ui, &mut self.export_without_faults, "Leave out faults", "Cut marked faults from the tracks; the side is kept", why);
+        let why = (!self.discogs.as_ref().is_some_and(|d| d.side.is_some())).then_some("Load a release first");
+        w::checkbox(ui, &mut self.discogs_tag, "Discogs tags and names", "Tag the track files and name them from Discogs", why);
+        w::checkbox(ui, &mut self.album_folder, "Album folder", "Artist \\ Artist - Year - Album", why);
+
+        if original && out > 0 {
+            let s = if out == 1 { "" } else { "s" };
+            w::note(ui, &format!("Original keeps the marked fault{s}."));
+        } else if !original && is_lossy(path.as_deref()) {
+            w::note(ui, "Lossy source: FLAC and WAV only make bigger files.");
+        }
+    }
+
+    // ------------------------------------------------------------------ settings
+
+    fn settings_dialog(&mut self, ctx: &egui::Context) {
+        let daily = self.updates.prefs.auto;
+        let mut draft = self.settings_draft.take().unwrap_or(SettingsDraft { daily, ..Default::default() });
+        let (answer, left) = w::modal(
+            ctx,
+            "Settings",
+            |ui| {
+                self.token_row(ui, &mut draft);
+                self.ffmpeg_row(ui, &mut draft);
+                w::section(ui, false, Some("Updates"), |ui| self.updates_section(ui, &mut draft.daily));
+                if let Some((what, cause)) = &self.settings_error {
+                    w::problem_with(ui, what, "Try again.", cause);
+                }
+            },
+            |ui| action_row(ui, "Save settings", "", None),
+        );
+        match answer.or(left.then_some(Answer::Cancel)) {
+            Some(Answer::Yes) => {
+                if !self.save_settings(&mut draft) {
+                    self.settings_draft = Some(draft);
+                }
+            }
+            Some(_) => self.dialog = None,
+            None => self.settings_draft = Some(draft),
+        }
+    }
+
+    /// The Discogs token: saved in the Windows user environment (DISCOGS_TOKEN), the same
+    /// place vinylpipe reads it from. The one that is there is never shown.
+    fn token_row(&mut self, ui: &mut Ui, draft: &mut SettingsDraft) {
+        let present = self.token.is_some();
+        let outside = present && !self.token_in_user_env;
+        let hint = match (present, draft.remove_token) {
+            _ if outside => "Set outside this program",
+            (_, true) => "Removed when you save",
+            (true, false) => "Saved, type to replace",
+            (false, false) => "Paste token",
+        };
+        let mut text = draft.token.clone().unwrap_or_default();
+        let why = outside.then_some("Set outside this program");
+        w::secret_row(ui, "Discogs token", "Without a token Discogs answers more slowly", hint, &mut text, why);
+        draft.token = (!text.is_empty()).then_some(text);
+        draft.remove_token &= draft.token.is_none();
+        if !present {
+            if w::button(ui, Kind::Quiet, "Get a token", "Open the Discogs developer page", None).clicked() {
+                self.open_link(DEVELOPER_PAGE);
+            }
+        } else if !outside {
+            let (label, tip) = if draft.remove_token {
+                ("Keep token", "")
+            } else {
+                ("Remove token", "Delete it from your Windows user environment")
+            };
+            if w::button(ui, Kind::Secondary, label, tip, None).clicked() {
+                draft.remove_token = !draft.remove_token;
+                draft.token = None;
+            }
+        }
+    }
+
+    fn ffmpeg_row(&mut self, ui: &mut Ui, draft: &mut SettingsDraft) {
+        let path = draft.ffmpeg.as_ref().or(self.ffmpeg.as_ref());
+        let name = path.map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned());
+        let full = path.map(|p| p.display().to_string()).unwrap_or_default();
+        let name = name.unwrap_or_else(|| "Not found".into());
+        if w::action_row(ui, "ffmpeg", &name, &full, "Choose…", "For Original export, Opus and WMA") {
+            if let Some(p) = (self.system.pick_ffmpeg)() {
+                if (self.system.is_ffmpeg)(&p) {
+                    draft.ffmpeg = Some(p);
+                    self.settings_error = None;
+                } else {
+                    self.settings_error = Some(("This is not ffmpeg".into(), p.display().to_string()));
+                }
+            }
+        }
+    }
+
+    /// Applies the draft. False when a part could not be saved: the dialog stays with what
+    /// went wrong.
+    fn save_settings(&mut self, draft: &mut SettingsDraft) -> bool {
+        let typed = draft.token.as_deref().map(str::trim).filter(|t| !t.is_empty());
+        let mut changed = false;
+        let token = if let Some(t) = typed {
+            changed = true;
+            (self.system.save_token)(t).map_err(|e| ("Token not saved", e))
+        } else if draft.remove_token {
+            changed = true;
+            (self.system.remove_token)().map_err(|e| ("Token not removed", e))
+        } else {
+            Ok(())
+        };
+        if token.is_ok() {
+            draft.token = None;
+            draft.remove_token = false;
+        }
+        (self.token, self.token_in_user_env) = (self.system.read_token)();
+        if let Some(p) = draft.ffmpeg.take() {
+            changed = true;
+            crate::ffmpeg::remember(&p);
+            self.ffmpeg = Some(p);
+        }
+        if draft.daily != self.updates.prefs.auto {
+            changed = true;
+            self.updates.prefs.auto = draft.daily;
+            self.updates.prefs.save();
+        }
+        if let Err((what, cause)) = token {
+            self.settings_error = Some((what.into(), cause));
+            return false;
+        }
+        self.dialog = None;
+        if changed {
+            self.toast("Settings saved");
+        }
+        true
+    }
+
+    // ------------------------------------------------------------------ questions
 
     fn replace_dialog(&mut self, ctx: &egui::Context, files: &[String], then: &Then) {
         let s = if files.len() == 1 { "" } else { "s" };
@@ -56,11 +316,7 @@ impl SlicerApp {
             ctx,
             &title,
             |ui| files.iter().for_each(|f| w::line(ui, f, false)),
-            |ui| {
-                let yes = w::button(ui, Kind::Primary, "Replace", "", None).clicked();
-                let no = w::button(ui, Kind::Secondary, "Cancel", "", None).clicked();
-                if yes { Some(Answer::Yes) } else { no.then_some(Answer::Cancel) }
-            },
+            |ui| action_row(ui, "Replace", "", None),
         );
         match answer.or(left.then_some(Answer::Cancel)) {
             Some(Answer::Yes) => self.replace(ctx, files, then.clone()),
@@ -81,7 +337,7 @@ impl SlicerApp {
             }
             Then::Export => {
                 self.dialog = Some(Dialog::Export);
-                self.start_export(files);
+                self.start_export(ctx, files);
             }
         }
     }
@@ -105,5 +361,47 @@ impl SlicerApp {
             Some(Answer::Cancel) => self.stay(),
             None => {}
         }
+    }
+
+    fn cancel_export_dialog(&mut self, ctx: &egui::Context) {
+        let (answer, left) = w::modal(
+            ctx,
+            "Cancel the export?",
+            |_| {},
+            |ui| {
+                let yes = w::button(ui, Kind::Primary, "Cancel export", "", None).clicked();
+                let keep = w::button(ui, Kind::Secondary, "Keep exporting", "", None).clicked();
+                if yes { Some(Answer::Yes) } else { keep.then_some(Answer::Cancel) }
+            },
+        );
+        match answer.or(left.then_some(Answer::Cancel)) {
+            Some(Answer::Yes) => {
+                self.cancel_export();
+                self.dialog = None;
+                // On with closing; unsaved changes are asked about next.
+                self.leave(ctx, Leave::Close);
+            }
+            Some(_) => self.dialog = None,
+            None => {}
+        }
+    }
+
+    pub(super) fn cancel_export(&mut self) {
+        if let Some(job) = &self.export_job {
+            job.lock().unwrap().cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// An outline over the whole window while files are dragged over it.
+    pub(super) fn drop_overlay(&self, ctx: &egui::Context) {
+        if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+            w::drop_outline(ctx, &icons::label(icons::OPEN, "Drop to open the side"));
+        }
+    }
+
+    /// Reports why nothing was exported.
+    pub(super) fn export_refused(&mut self, what: &str, fix: &str) {
+        self.dialog = None;
+        self.report(About::Export, what, fix);
     }
 }

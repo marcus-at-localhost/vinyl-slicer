@@ -1,6 +1,7 @@
 //! Writing slices (FLAC/WAV), the iZotope RX marker list and a CUE sheet.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::audio::AudioData;
 use crate::faults::Removal;
@@ -107,6 +108,18 @@ fn vorbis_comment(tags: &[(&str, String)]) -> Vec<u8> {
     b
 }
 
+/// Why a track file was not written.
+#[derive(Debug, PartialEq)]
+pub enum Stop {
+    Canceled,
+    Failed(String),
+}
+
+fn failed(e: impl std::fmt::Display) -> Stop {
+    Stop::Failed(e.to_string())
+}
+
+/// Writes the file of one track, whole or not at all.
 #[allow(clippy::too_many_arguments)]
 pub fn write_slice(
     a: &AudioData,
@@ -119,65 +132,178 @@ pub fn write_slice(
     path: &Path,
     removals: &[Removal],
 ) -> Result<(), String> {
+    let never = AtomicBool::new(false);
+    write_track(a, slice, nr, total, fmt, fade_s, tags, path, removals, None, &never).map_err(|e| match e {
+        Stop::Failed(e) => e,
+        // Nothing cancels it.
+        Stop::Canceled => "Canceled".into(),
+    })
+}
+
+/// `write_slice` that stops when `cancel` is set, also within a long track. The track is
+/// written to a file of its own beside `path` and renamed over it once it is complete, so
+/// a file that is there stays whole until then. `ffmpeg` is the program that cuts
+/// `Format::Copy`; without one it is looked for.
+#[allow(clippy::too_many_arguments)]
+pub fn write_track(
+    a: &AudioData,
+    slice: &Slice,
+    nr: usize,
+    total: usize,
+    fmt: Format,
+    fade_s: f64,
+    tags: Option<&crate::discogs::Tags>,
+    path: &Path,
+    removals: &[Removal],
+    ffmpeg: Option<&Path>,
+    cancel: &AtomicBool,
+) -> Result<(), Stop> {
+    let canceled = || if cancel.load(Ordering::Relaxed) { Err(Stop::Canceled) } else { Ok(()) };
+    canceled()?;
+    // The extension stays the last one: ffmpeg picks the container by it.
+    let suffix = path.extension().map(|e| format!("tmp.{}", e.to_string_lossy())).unwrap_or_else(|| "tmp".into());
     if fmt == Format::Copy {
-        let src = a.path.as_deref().ok_or("Cutting without re-encoding needs an audio file (not the demo side)")?;
-        let exe = crate::ffmpeg::find().ok_or("Cutting without re-encoding needs ffmpeg, which was not found")?;
-        return crate::ffmpeg::copy_slice(&exe, src, slice.start, slice.end, &slice.title, tags, path);
+        let src = a.path.as_deref().ok_or_else(|| failed("Cutting without re-encoding needs an audio file (not the demo side)"))?;
+        if same_file(src, path) {
+            return Err(failed("This file is the side itself"));
+        }
+        let exe = match ffmpeg {
+            Some(exe) => exe.to_path_buf(),
+            None => crate::ffmpeg::find().ok_or_else(|| failed("Cutting without re-encoding needs ffmpeg, which was not found"))?,
+        };
+        return whole_file(path, &suffix, failed, |temp| {
+            let done = crate::ffmpeg::copy_slice(&exe, src, slice.start, slice.end, &slice.title, tags, temp, cancel).map_err(Stop::Failed)?;
+            if done { canceled() } else { Err(Stop::Canceled) }
+        });
     }
     let bits = a.export_bits();
     let ints = to_ints(a, slice.start, slice.end, bits, fade_s, removals);
-    match fmt {
-        Format::Copy => unreachable!(),
-        Format::Wav => {
-            let spec = hound::WavSpec {
-                channels: a.channels as u16,
-                sample_rate: a.rate,
-                bits_per_sample: bits as u16,
-                sample_format: hound::SampleFormat::Int,
-            };
-            let mut w = hound::WavWriter::create(path, spec).map_err(|e| e.to_string())?;
-            for v in ints {
-                w.write_sample(v).map_err(|e| e.to_string())?;
-            }
-            w.finalize().map_err(|e| e.to_string())?;
-        }
-        Format::Flac => {
-            use flacenc::component::BitRepr;
-            use flacenc::error::Verify;
-            let config = flacenc::config::Encoder::default()
-                .into_verified()
-                .map_err(|e| format!("{e:?}"))?;
-            let source = flacenc::source::MemSource::from_samples(
-                &ints,
-                a.channels,
-                bits as usize,
-                a.rate as usize,
-            );
-            let mut stream =
-                flacenc::encode_with_fixed_block_size(&config, source, config.block_size)
-                    .map_err(|e| format!("Can't encode FLAC: {e:?}"))?;
-            let tags = match tags {
-                // Discogs tags: multi-values become repeated fields.
-                Some(t) => {
-                    let flat: Vec<(&str, String)> =
-                        t.iter().flat_map(|(k, vs)| vs.iter().map(move |v| (k.as_str(), v.clone()))).collect();
-                    vorbis_comment(&flat)
+    whole_file(path, &suffix, failed, |temp| {
+        match fmt {
+            Format::Copy => unreachable!(),
+            Format::Wav => {
+                let spec = hound::WavSpec {
+                    channels: a.channels as u16,
+                    sample_rate: a.rate,
+                    bits_per_sample: bits as u16,
+                    sample_format: hound::SampleFormat::Int,
+                };
+                let mut w = hound::WavWriter::create(temp, spec).map_err(failed)?;
+                for chunk in ints.chunks(1 << 16) {
+                    canceled()?;
+                    for &v in chunk {
+                        w.write_sample(v).map_err(failed)?;
+                    }
                 }
-                None => vorbis_comment(&[
-                    ("TITLE", slice.title.clone()),
-                    ("TRACKNUMBER", nr.to_string()),
-                    ("TRACKTOTAL", total.to_string()),
-                ]),
-            };
-            if let Ok(block) = flacenc::component::MetadataBlockData::new_unknown(4, &tags) {
-                stream.add_metadata_block(block);
+                w.finalize().map_err(failed)?;
             }
-            let mut sink = flacenc::bitsink::ByteSink::new();
-            stream.write(&mut sink).map_err(|e| format!("{e:?}"))?;
-            std::fs::write(path, sink.as_slice()).map_err(|e| e.to_string())?;
+            Format::Flac => {
+                use flacenc::component::BitRepr;
+                use flacenc::error::Verify;
+                let config = flacenc::config::Encoder::default()
+                    .into_verified()
+                    .map_err(|e| failed(format!("{e:?}")))?;
+                let source = Stoppable {
+                    source: flacenc::source::MemSource::from_samples(&ints, a.channels, bits as usize, a.rate as usize),
+                    cancel,
+                };
+                let mut stream =
+                    flacenc::encode_with_fixed_block_size(&config, source, config.block_size)
+                        .map_err(|e| failed(format!("Can't encode FLAC: {e:?}")))?;
+                // What the encoder got is only a part of the track.
+                canceled()?;
+                let tags = match tags {
+                    // Discogs tags: multi-values become repeated fields.
+                    Some(t) => {
+                        let flat: Vec<(&str, String)> =
+                            t.iter().flat_map(|(k, vs)| vs.iter().map(move |v| (k.as_str(), v.clone()))).collect();
+                        vorbis_comment(&flat)
+                    }
+                    None => vorbis_comment(&[
+                        ("TITLE", slice.title.clone()),
+                        ("TRACKNUMBER", nr.to_string()),
+                        ("TRACKTOTAL", total.to_string()),
+                    ]),
+                };
+                if let Ok(block) = flacenc::component::MetadataBlockData::new_unknown(4, &tags) {
+                    stream.add_metadata_block(block);
+                }
+                let mut sink = flacenc::bitsink::ByteSink::new();
+                stream.write(&mut sink).map_err(|e| failed(format!("{e:?}")))?;
+                std::fs::write(temp, sink.as_slice()).map_err(failed)?;
+            }
         }
+        canceled()
+    })
+}
+
+/// The samples for the FLAC encoder, which end early when the export is canceled. (An
+/// error would leave the threads of the encoder waiting for ever.)
+struct Stoppable<'a> {
+    source: flacenc::source::MemSource,
+    cancel: &'a AtomicBool,
+}
+
+impl flacenc::source::Source for Stoppable<'_> {
+    fn channels(&self) -> usize {
+        self.source.channels()
     }
-    Ok(())
+    fn bits_per_sample(&self) -> usize {
+        self.source.bits_per_sample()
+    }
+    fn sample_rate(&self) -> usize {
+        self.source.sample_rate()
+    }
+    fn read_samples<F: flacenc::source::Fill>(&mut self, block_size: usize, dest: &mut F) -> Result<usize, flacenc::error::SourceError> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Ok(0);
+        }
+        self.source.read_samples(block_size, dest)
+    }
+    fn len_hint(&self) -> Option<usize> {
+        self.source.len_hint()
+    }
+}
+
+/// Whether both paths name one file that is there.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Lets `write` fill a file of its own beside `path`, ending in `suffix`, and renames that
+/// over `path`. A failure removes it again, so that there is neither half a file nor the
+/// old one destroyed. `io` turns what the system says about the file into the error.
+pub fn whole_file<E>(
+    path: &Path,
+    suffix: &str,
+    io: impl Fn(std::io::Error) -> E,
+    write: impl FnOnce(&Path) -> Result<(), E>,
+) -> Result<(), E> {
+    // Into the file a link points to, so that the link stays.
+    let linked = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+    let target: PathBuf = if linked { std::fs::canonicalize(path).map_err(&io)? } else { path.to_path_buf() };
+    let dir = target.parent().unwrap_or(Path::new(""));
+    let mut n = 0;
+    let temp = loop {
+        let temp = dir.join(format!("vinyl-slicer-{}-{n}.{suffix}", std::process::id()));
+        match std::fs::File::create_new(&temp) {
+            Ok(_) => break temp,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => n += 1,
+            Err(e) => return Err(io(e)),
+        }
+    };
+    let done = write(&temp).and_then(|()| {
+        // On the disk before it takes the place of anything.
+        std::fs::File::options().write(true).open(&temp).and_then(|f| f.sync_all()).map_err(&io)?;
+        std::fs::rename(&temp, &target).map_err(&io)
+    });
+    if done.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    done
 }
 
 // ------------------------------------------------------------------ RX marker list
@@ -366,31 +492,16 @@ pub fn sidecar_texts(audio: &Path, name: &str, slices: &[Slice], c: SidecarChoic
     texts
 }
 
-/// Writes `data` to a file of its own beside `path` and renames that over `path`, so that a
-/// failure leaves neither half a file nor the old one destroyed.
+/// Fails when no file can be made in `dir`.
+pub fn probe_folder(dir: &Path) -> std::io::Result<()> {
+    let probe = dir.join(format!("vinyl-slicer-{}-probe.tmp", std::process::id()));
+    std::fs::File::create(&probe)?;
+    std::fs::remove_file(&probe)
+}
+
+/// Writes `data` to `path`, whole or not at all (see `whole_file`).
 pub fn replace_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    // Into the file a link points to, so that the link stays.
-    let linked = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
-    let target = if linked { std::fs::canonicalize(path)? } else { path.to_path_buf() };
-    let path = target.as_path();
-    let dir = path.parent().unwrap_or(Path::new(""));
-    let mut n = 0;
-    let (temp, mut file) = loop {
-        let temp = dir.join(format!("vinyl-slicer-{}-{n}.tmp", std::process::id()));
-        match std::fs::File::create_new(&temp) {
-            Ok(file) => break (temp, file),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => n += 1,
-            Err(e) => return Err(e),
-        }
-    };
-    let written = file.write_all(data).and_then(|()| file.sync_all());
-    drop(file);
-    let done = written.and_then(|()| std::fs::rename(&temp, path));
-    if done.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    done
+    whole_file(path, "tmp", |e| e, |temp| std::fs::write(temp, data))
 }
 
 /// Writes the chosen cut lists beside the side. `name` is "<Artist> - <Album>".
@@ -474,6 +585,72 @@ pub fn write_track_names(path: &Path, titles: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    fn folder(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("vinyl-slicer-export-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn a_canceled_track_leaves_no_file_and_keeps_the_one_to_replace() {
+        let dir = folder("canceled");
+        let a = crate::audio::demo();
+        let slice = Slice { start: 10.0, end: 20.0, title: "T".into() };
+        let cancel = AtomicBool::new(true);
+        for (format, name) in [(Format::Wav, "a.wav"), (Format::Flac, "a.flac")] {
+            let path = dir.join(name);
+            let r = write_track(&a, &slice, 1, 1, format, 0.01, None, &path, &[], None, &cancel);
+            assert_eq!(r, Err(Stop::Canceled), "{name}");
+            assert!(names(&dir).is_empty(), "{:?}", names(&dir));
+            std::fs::write(&path, "the old one").unwrap();
+            let r = write_track(&a, &slice, 1, 1, format, 0.01, None, &path, &[], None, &cancel);
+            assert_eq!(r, Err(Stop::Canceled), "{name}");
+            assert_eq!(std::fs::read(&path).unwrap(), b"the old one");
+            assert_eq!(names(&dir), [name]);
+            std::fs::remove_file(&path).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_track_that_fails_keeps_the_file_to_replace() {
+        let dir = folder("failed");
+        let mut a = crate::audio::demo();
+        a.path = Some(dir.join("source.wav"));
+        let path = dir.join("01 - T.wav");
+        std::fs::write(&path, "the old one").unwrap();
+        let slice = Slice { start: 1.0, end: 2.0, title: "T".into() };
+        let none = dir.join("no-ffmpeg-here");
+        let r = write_track(&a, &slice, 1, 1, Format::Copy, 0.0, None, &path, &[], Some(&none), &AtomicBool::new(false));
+        assert!(matches!(&r, Err(Stop::Failed(e)) if e.starts_with("ffmpeg: ")), "{r:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"the old one");
+        assert_eq!(names(&dir), ["01 - T.wav"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Without this the temporary name would take the side itself away, where ffmpeg
+    /// refused to write over what it reads.
+    #[test]
+    fn a_copy_never_replaces_the_side_it_reads() {
+        let dir = folder("source");
+        let mut a = crate::audio::demo();
+        let side = dir.join("01 - T.wav");
+        std::fs::write(&side, "the side").unwrap();
+        a.path = Some(side.clone());
+        let slice = Slice { start: 1.0, end: 2.0, title: "T".into() };
+        let none = dir.join("no-ffmpeg-here");
+        let r = write_track(&a, &slice, 1, 1, Format::Copy, 0.0, None, &side, &[], Some(&none), &AtomicBool::new(false));
+        assert_eq!(r, Err(Stop::Failed("This file is the side itself".into())));
+        assert_eq!(std::fs::read(&side).unwrap(), b"the side");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn an_unreadable_marker_time_is_reported_in_english() {

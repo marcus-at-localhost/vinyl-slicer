@@ -5,9 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 version numbers [Semantic Versioning](https://semver.org/): the third number for a
 fix, the second for a new feature or a new look.
 
-The section of a version becomes the text of its GitHub release, and the program
-shows it under Updates ("What changed"). Write it for the person using the program,
-not for developers.
+The section of a version becomes the text of its GitHub release. Write it for the
+person using the program, not for developers.
 
 ## [Unreleased]
 
@@ -22,6 +21,8 @@ not for developers.
 - Opening a side can be canceled.
 - Looking for skips can be canceled.
 - Loading a release from Discogs can be canceled.
+- An export can be canceled; the files of the tracks already written stay. Its
+  progress is in the top bar, and closing the window asks first.
 - Reset in the Split panel brings all split settings back to their defaults,
   the track count too.
 
@@ -59,6 +60,12 @@ not for developers.
   "Discogs tags and names" and "Album folder" are in the Export dialog. "Your
   own tags" can be typed only when they are written: with a release and with
   Discogs tags on.
+- New Export and Settings dialogs. Export shows the format, the folder by its
+  name and what goes into the files; without ffmpeg, "Original" says where to
+  choose it. In Settings nothing changes before "Save settings", and the Discogs
+  token is never shown. The new version is named with "Download" and "Skip";
+  what changed is on its release page, no longer in the program. The buttons
+  "All changes" and "Releases" are gone.
 - File info shows the format, the folder (the path is in its tooltip), where the
   titles are from, and the levels of groove noise, music and threshold.
 - What is switched on, such as Bypass or the open tool, has a blue frame, so it
@@ -82,7 +89,12 @@ not for developers.
 - Splitting again no longer loses titles you typed: they stay with the track that
   starts at the same place, and names from the names file keep winning over a
   release.
-- A file that cannot be written completely leaves the old one as it was.
+- A file that cannot be written completely leaves the old one as it was, the
+  track files of an export too.
+- An export can no longer replace the file of the side it is cut from.
+- An export into a folder you chose that has since gone says so, instead of
+  making the folder again.
+- In a very narrow or zoomed window the times no longer run into Undo.
 - Track names that start with a number or a dash, end with a comma or are empty
   come back from the names file as typed, also from the command line.
 - A cut can be moved earlier into the track before, by dragging or typing, also a

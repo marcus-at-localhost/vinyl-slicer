@@ -5,13 +5,12 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, RichText, Ui};
+use eframe::egui::{self, Ui};
 
 use super::SlicerApp;
 use super::frame::About;
-use crate::ui::theme::{self, color, metric, space};
-use crate::ui::widgets::{self as w, Kind, Tone};
-use crate::update::{self, Found, NoteLine, Prefs};
+use crate::ui::widgets::{self as w, Kind};
+use crate::update::{self, Found, Prefs};
 
 pub(super) type UpdateSlot = Arc<Mutex<Option<update::Checked>>>;
 
@@ -30,6 +29,8 @@ pub(super) struct Updates {
     pub manual_done: bool,
     /// No network at all (the `--screenshot` check).
     pub offline: bool,
+    /// Asks for the releases; a test puts a stand-in here.
+    pub check: fn(&str, bool) -> update::Checked,
     /// The automatic check does not try again before this moment.
     pub next_auto: Instant,
 }
@@ -37,7 +38,7 @@ pub(super) struct Updates {
 impl Updates {
     pub fn new(offline: bool) -> Self {
         let (prefs, found) = if offline { (Prefs::default(), None) } else { (Prefs::load(), update::cached()) };
-        Self { prefs, found, job: None, error: None, manual_done: false, offline, next_auto: Instant::now() }
+        Self { prefs, found, job: None, error: None, manual_done: false, offline, check: update::check, next_auto: Instant::now() }
     }
 
     /// The newer version to announce on Settings (not one the person skipped).
@@ -56,8 +57,9 @@ impl SlicerApp {
         let out = slot.clone();
         let etag = self.updates.prefs.etag.clone();
         let ctx = ctx.clone();
+        let check = self.updates.check;
         std::thread::spawn(move || {
-            let r = update::check(&etag, manual);
+            let r = check(&etag, manual);
             *out.lock().unwrap() = Some(r);
             ctx.request_repaint();
         });
@@ -108,115 +110,57 @@ impl SlicerApp {
         }
     }
 
-    pub(super) fn updates_section(&mut self, ui: &mut Ui) {
-        let busy = self.updates.job.is_some();
-        w::property(ui, "This version", None, |ui| {
-            ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).font(theme::body()).color(color::TEXT));
-        });
-        let why = busy.then_some("A check is running");
-        if w::button_wide(ui, Kind::Secondary, "Check for updates", "Ask GitHub now for a newer version", why).clicked() {
-            let ctx = ui.ctx().clone();
-            self.start_update_check(&ctx, true);
-        }
-        let mut auto = self.updates.prefs.auto;
-        let tip = "Only the program's version number is sent";
-        if w::checkbox(ui, &mut auto, "Check automatically (once a day)", tip, None).changed() {
-            self.updates.prefs.auto = auto;
-            self.updates.prefs.save();
-        }
-        if busy {
-            w::busy(ui, "Asking GitHub …");
-        } else if let Some(e) = self.updates.error.clone() {
-            w::problem(ui, &e, "");
-        }
-        let last = self.updates.prefs.last_check;
-        if last > 0 {
-            w::note(ui, &format!("Last checked {}", fmt_local(last)));
-        }
-
-        let Some(found) = self.updates.found.clone() else {
-            if !busy && self.updates.error.is_none() {
-                w::note(ui, "Not checked yet.");
+    /// The Updates part of Settings. `Check now` and `Skip` act at once: they are no
+    /// settings of the draft, which holds only `daily`.
+    pub(super) fn updates_section(&mut self, ui: &mut Ui, daily: &mut bool) {
+        w::value_row(ui, "This version", &format!("v{}", env!("CARGO_PKG_VERSION")), "");
+        let newest = self.updates.found.as_ref().and_then(|f| f.newest()).cloned();
+        if self.updates.job.is_some() {
+            if w::progress(ui, None, "Asking GitHub") {
+                // Its answer goes nowhere.
+                self.updates.job = None;
             }
-            return;
-        };
-        ui.add_space(space::XS);
-        match found.newest() {
-            None => {
-                if self.updates.manual_done || last > 0 {
-                    w::message(ui, Tone::Success, "You have the newest version.");
-                }
-                if let Some(this) = &found.this {
-                    if !update::note_lines(&this.notes).is_empty() {
-                        w::subheading(ui, &format!("What's new in v{}", this.version));
-                        notes(ui, std::slice::from_ref(this));
-                    }
-                }
-            }
-            Some(newest) => {
-                let newest = newest.clone();
-                let more = found.newer.len() - 1;
-                let text = if more > 0 {
-                    format!("Version {} is available ({} newer versions since yours).", newest.version, found.newer.len())
-                } else {
-                    format!("Version {} is available.", newest.version)
-                };
-                w::message(ui, Tone::Update, &text);
-                let text = format!("Download v{}…", newest.version);
-                if w::button_wide(ui, Kind::Secondary, &text, "Open the release page in your browser", None).clicked() {
+        } else if let Some(newest) = newest {
+            w::value_row(ui, "New version", &format!("v{}", newest.version), "");
+            ui.horizontal(|ui| {
+                if w::button(ui, Kind::Secondary, "Download", "Open the release page in your browser", None).clicked() {
                     self.open_link(&newest.url);
                 }
-                let skipped = !self.updates.prefs.announces(&newest);
-                ui.horizontal_wrapped(|ui| {
-                    if skipped {
-                        w::note(ui, "Skipped: not announced on Settings.");
-                        if w::button(ui, Kind::Secondary, "Remind me again", "", None).clicked() {
-                            self.updates.prefs.skip.clear();
-                            self.updates.prefs.save();
-                        }
-                    } else if w::button(ui, Kind::Secondary, "Skip this version", "Stay quiet until a newer one is out", None).clicked() {
+                if self.updates.prefs.announces(&newest) {
+                    if w::button(ui, Kind::Secondary, "Skip", "Stay quiet until a newer one is out", None).clicked() {
                         self.updates.prefs.skip = newest.version.to_string();
                         self.updates.prefs.save();
                     }
-                });
-                w::subheading(ui, "What changed");
-                notes(ui, &found.newer);
+                } else if w::button(ui, Kind::Secondary, "Remind me", "Announce this version again", None).clicked() {
+                    self.updates.prefs.skip.clear();
+                    self.updates.prefs.save();
+                }
+            });
+        } else {
+            let state = if self.updates.found.is_some() { "Up to date" } else { "Not checked yet" };
+            let last = self.updates.prefs.last_check;
+            let last = if last > 0 { format!("Last checked {}", fmt_local(last)) } else { String::new() };
+            if w::action_row(ui, state, "", &last, "Check now", "Ask GitHub for a newer version") {
+                let ctx = ui.ctx().clone();
+                self.start_update_check(&ctx, true);
             }
         }
-        ui.add_space(space::XS);
-        ui.horizontal_wrapped(|ui| {
-            if w::button(ui, Kind::Secondary, "All changes", "The complete change log on GitHub", None).clicked() {
-                self.open_link(update::CHANGELOG_PAGE);
-            }
-            if w::button(ui, Kind::Secondary, "Releases", "Every published version on GitHub", None).clicked() {
-                self.open_link(update::RELEASES_PAGE);
-            }
-        });
+        if let Some(e) = &self.updates.error {
+            w::problem(ui, e, "");
+        }
+        w::checkbox(ui, daily, "Check daily", "Only the program's version number is sent", None);
     }
 
     /// Opens a web address in the browser; a failure is a problem.
     pub(super) fn open_link(&mut self, url: &str) {
+        // A test never starts a browser; it looks at the address.
+        #[cfg(test)]
+        if url.starts_with("https://") {
+            self.opened.push(url.into());
+            return;
+        }
         if let Err(e) = update::open_in_browser(url) {
             self.report(About::Browser, "Can't open the browser", "Check the default browser, then try again.").cause = e;
-        }
-    }
-
-    /// egui's own links (`hyperlink_to`) send their address to the window, which this
-    /// build does not open by itself; they are opened here instead.
-    pub(super) fn route_links(&mut self, ctx: &egui::Context) {
-        let urls: Vec<String> = ctx.output_mut(|o| {
-            let mut urls = Vec::new();
-            o.commands.retain(|c| match c {
-                egui::OutputCommand::OpenUrl(u) => {
-                    urls.push(u.url.clone());
-                    false
-                }
-                _ => true,
-            });
-            urls
-        });
-        for u in urls {
-            self.open_link(&u);
         }
     }
 }
@@ -237,51 +181,6 @@ pub(super) fn demo_found() -> Found {
         }],
         this: None,
     }
-}
-
-/// The release notes of one or more versions, newest first, in a framed box.
-fn notes(ui: &mut Ui, releases: &[update::Release]) {
-    egui::Frame::new()
-        .fill(color::FIELD)
-        .stroke(egui::Stroke::new(1.0, color::LINE))
-        .corner_radius(egui::CornerRadius::same(metric::RADIUS))
-        .inner_margin(egui::Margin::same(space::S as i8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            // The dialog scrolls; the five newest versions are enough to read here.
-            for (i, r) in releases.iter().take(5).enumerate() {
-                if i > 0 {
-                    ui.add_space(space::S);
-                }
-                let date = if r.date.is_empty() { String::new() } else { format!("  ·  {}", r.date) };
-                ui.label(RichText::new(format!("v{}{date}", r.version)).strong().color(color::TEXT));
-                let lines = update::note_lines(&r.notes);
-                if lines.is_empty() {
-                    w::note(ui, "No notes for this version.");
-                }
-                for l in lines {
-                    match l {
-                        NoteLine::Heading(h) => {
-                            ui.add_space(2.0);
-                            ui.label(RichText::new(h).font(theme::small()).color(color::DIM));
-                        }
-                        NoteLine::Bullet(b) => {
-                            ui.horizontal_top(|ui| {
-                                ui.spacing_mut().item_spacing.x = space::XS;
-                                ui.label(RichText::new("•").color(color::DIM));
-                                ui.add(egui::Label::new(RichText::new(b).color(color::TEXT)).wrap());
-                            });
-                        }
-                        NoteLine::Text(t) => {
-                            ui.add(egui::Label::new(RichText::new(t).color(color::TEXT)).wrap());
-                        }
-                    }
-                }
-            }
-            if releases.len() > 5 {
-                w::note(ui, &format!("… and {} older versions under All changes.", releases.len() - 5));
-            }
-        });
 }
 
 /// A Unix time as local "YYYY-MM-DD HH:MM".

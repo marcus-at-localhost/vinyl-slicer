@@ -1,6 +1,5 @@
 //! The shared controls, one per job (docs/DESIGN.md, "Controls"). Feature panels compose
-//! these and never style a widget of their own. The "old helpers" at the end belong to the
-//! layout up to 0.7.0 and go away with the task of the redesign named beside each.
+//! these and never style a widget of their own.
 //!
 //! `why` disables a control and becomes its tooltip. Under test every control checks
 //! that its tooltip is short enough.
@@ -261,15 +260,31 @@ pub fn side_name(ui: &mut Ui, name: &str) {
         .on_hover_text(RichText::new(name).font(theme::small()));
 }
 
-/// The playhead and, dimmed, the length behind it, centered in `width`.
+/// How wide `time_display` draws its times, the one below the other.
+pub fn stacked_time_width(ui: &Ui, position: &str, length: &str) -> f32 {
+    text_width(ui, position).max(text_width(ui, &format!("/ {length}")))
+}
+
+/// The playhead and, dimmed, the length behind it, centered in `width`; in a width too
+/// small for one line the length goes below.
 pub fn time_display(ui: &mut Ui, position: &str, length: &str, width: f32) {
     let layout = |ui: &Ui, text: String| ui.painter().layout_no_wrap(text, theme::body(), Color32::PLACEHOLDER);
-    let (a, b) = (layout(ui, position.to_owned()), layout(ui, format!(" / {length}")));
-    let all = a.size().x + b.size().x;
-    let (rect, r) = ui.allocate_exact_size(Vec2::new(width.max(all), metric::BUTTON_H), Sense::hover());
+    let (a, mut b) = (layout(ui, position.to_owned()), layout(ui, format!(" / {length}")));
+    let stacked = width < a.size().x + b.size().x;
+    if stacked {
+        b = layout(ui, format!("/ {length}"));
+    }
+    let all = if stacked { a.size().x.max(b.size().x) } else { a.size().x + b.size().x };
+    let height = if stacked { metric::BUTTON_L } else { metric::BUTTON_H };
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(width.max(all), height), Sense::hover());
     r.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, format!("{position} / {length}")));
-    let at = egui::pos2(rect.center().x - all / 2.0, rect.center().y - a.size().y / 2.0);
-    let second = at + Vec2::new(a.size().x, 0.0);
+    let (at, second) = if stacked {
+        let x = |w: f32| rect.center().x - w / 2.0;
+        (egui::pos2(x(a.size().x), rect.center().y - a.size().y), egui::pos2(x(b.size().x), rect.center().y))
+    } else {
+        let at = egui::pos2(rect.center().x - all / 2.0, rect.center().y - a.size().y / 2.0);
+        (at, at + Vec2::new(a.size().x, 0.0))
+    };
     let p = painter(ui);
     p.galley(at, a, color::TEXT);
     p.galley(second, b, color::DIM);
@@ -390,12 +405,6 @@ pub fn modal<R>(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui), bu
     (modal.inner, left)
 }
 
-/// A dialog with a title, its content and Close. True when it is to be closed.
-pub fn dialog(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui)) -> bool {
-    let (closed, left) = modal(ctx, title, body, |ui| button(ui, Kind::Secondary, "Close", "", None).clicked());
-    closed || left
-}
-
 /// An on/off icon of a bar or panel header; `name` is its accessible name, `tip` starts with it.
 pub fn icon_toggle(ui: &mut Ui, on: &mut bool, icon: &str, name: &str, tip: &str, why: Option<&str>) -> Response {
     let mut r = gated(ui, why, |ui| square_button(ui, icon, name, Some(*on)));
@@ -475,6 +484,17 @@ pub fn checkbox(ui: &mut Ui, on: &mut bool, text: &str, tip: &str, why: Option<&
 /// One choice out of two to four, side by side over the whole width, under `label` if
 /// there is one. Each option is (value, name, tooltip). True when the value changed.
 pub fn segmented<T: PartialEq + Clone>(ui: &mut Ui, label: &str, value: &mut T, options: &[(T, &str, &str)]) -> bool {
+    segmented_gated(ui, label, value, options, None)
+}
+
+/// `segmented` with one option that cannot be chosen, and why.
+pub fn segmented_gated<T: PartialEq + Clone>(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut T,
+    options: &[(T, &str, &str)],
+    off: Option<(T, &str)>,
+) -> bool {
     const PAD: f32 = 2.0;
     let mut changed = false;
     ui.scope(|ui| {
@@ -490,7 +510,9 @@ pub fn segmented<T: PartialEq + Clone>(ui: &mut Ui, label: &str, value: &mut T, 
         for (i, (v, name, tip)) in options.iter().enumerate() {
             let min = egui::pos2(rect.left() + PAD + i as f32 * (w + PAD), rect.top() + PAD);
             let cell = Rect::from_min_size(min, Vec2::new(w, rect.height() - 2.0 * PAD));
-            let r = ui.interact(cell, ui.scope_id().with(("segment", label, i)), Sense::click());
+            let why = off.as_ref().filter(|o| o.0 == *v).map(|o| o.1);
+            let id = ui.scope_id().with(("segment", label, i));
+            let r = ui.add_enabled_ui(why.is_none(), |ui| ui.interact(cell, id, Sense::click())).inner;
             if r.clicked() && *value != *v {
                 *value = v.clone();
                 changed = true;
@@ -511,7 +533,7 @@ pub fn segmented<T: PartialEq + Clone>(ui: &mut Ui, label: &str, value: &mut T, 
             if focused {
                 focused_at = Some(cell);
             }
-            tooltip(r, tip, None);
+            tooltip(r, tip, why);
         }
         // Over all segments, so that no neighbor covers it.
         if let Some(cell) = focused_at {
@@ -861,15 +883,82 @@ pub fn value_row_full(ui: &mut Ui, label: &str, value: &str, full: &str) {
     });
 }
 
+/// A label, a value beside it and, on the right, a button that changes it. A long value
+/// is cut with `…`; `full` is the tooltip of label and value. True when clicked.
+pub fn action_row(ui: &mut Ui, label: &str, value: &str, full: &str, button_text: &str, tip: &str) -> bool {
+    let mut clicked = false;
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), metric::BUTTON_H), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_height(metric::BUTTON_H);
+        let explained = |r: Response| {
+            if !full.is_empty() {
+                r.on_hover_text(RichText::new(full).font(theme::small()));
+            }
+        };
+        explained(ui.add(Label::new(RichText::new(label).color(color::LABEL))));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            clicked = button(ui, Kind::Secondary, button_text, tip, None).clicked();
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let shown = Label::new(RichText::new(value).color(color::TEXT)).truncate().show_tooltip_when_elided(false);
+                explained(ui.add(shown));
+            });
+        });
+    });
+    clicked
+}
+
+/// A running task in a bar, added from the right: the button that stops it (an icon named
+/// `cancel`), how far it is where there is room (`share`), and what it does. True when the
+/// button was clicked.
+pub fn bar_progress(ui: &mut Ui, text: &str, tip: &str, share: Option<f32>, cancel: &str, why: Option<&str>) -> bool {
+    limit("tooltip", tip);
+    let clicked = icon_button(ui, icons::CLOSE, cancel, cancel, why).clicked();
+    if let Some(share) = share {
+        let (rect, r) = ui.allocate_exact_size(Vec2::new(64.0, 4.0), Sense::hover());
+        r.widget_info(|| {
+            let mut info = WidgetInfo::labeled(egui::Role::ProgressIndicator, true, "Progress");
+            info.value = Some(f64::from(share));
+            info
+        });
+        let p = painter(ui);
+        p.rect_filled(rect, corner(2), color::TRACK);
+        let to = rect.left() + rect.width() * share.clamp(0.0, 1.0);
+        p.rect_filled(Rect::from_x_y_ranges(rect.left()..=to, rect.y_range()), corner(2), color::ACCENT);
+    }
+    ui.add(Label::new(RichText::new(text).font(theme::small()).color(color::LABEL)).extend())
+        .on_hover_text(RichText::new(tip).font(theme::small()));
+    clicked
+}
+
+/// An outline over the whole window with `text` in its middle.
+pub fn drop_outline(ctx: &egui::Context, text: &str) {
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("drop_overlay")));
+    let rect = ctx.content_rect().shrink(6.0);
+    let radius = corner(metric::RADIUS_POPUP);
+    painter.rect_filled(rect, radius, theme::alpha(color::CANVAS, 0.75));
+    painter.rect_stroke(rect, radius, Stroke::new(2.0, color::ACCENT), egui::StrokeKind::Inside);
+    painter.text(rect.center(), egui::Align2::CENTER_CENTER, text, theme::title(), color::TEXT);
+}
+
 /// A text the person types: label above, the field over the whole width. A text too long
 /// for it ends in `…` and is whole in the tooltip. `label` is its accessible name.
 pub fn text_row(ui: &mut Ui, label: &str, tip: &str, hint: &str, text: &mut String, why: Option<&str>) -> Response {
+    labeled_field(ui, label, tip, hint, text, why, false)
+}
+
+/// `text_row` for a secret: it shows dots only, also to a screen reader.
+pub fn secret_row(ui: &mut Ui, label: &str, tip: &str, hint: &str, text: &mut String, why: Option<&str>) -> Response {
+    labeled_field(ui, label, tip, hint, text, why, true)
+}
+
+fn labeled_field(ui: &mut Ui, label: &str, tip: &str, hint: &str, text: &mut String, why: Option<&str>, secret: bool) -> Response {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::XS;
         let ink = if ui.is_enabled() { color::LABEL } else { color::OFF };
         tooltip(ui.add(Label::new(RichText::new(label).color(ink))), tip, why);
         let (cell, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), metric::BUTTON_H), Sense::hover());
-        let field = boxed_field(ui, cell, Id::unique(("text_row", label)), label, hint, text, true);
+        let mut add = |ui: &mut Ui| boxed_field(ui, cell, Id::unique(("text_row", label)), label, hint, text, true, secret);
+        // A secret is switched off with its field; a text stays readable.
+        let field = if secret { ui.add_enabled_ui(why.is_none(), add).inner } else { add(ui) };
         match why {
             Some(why) => field.on_disabled_hover_text(RichText::new(why).font(theme::small())),
             None => field,
@@ -1193,10 +1282,11 @@ pub fn cell_text(ui: &Ui, cell: Rect, text: &str, quiet: bool, selected: bool, e
 /// its text stays where it is either way. A text too long for it ends in `…` until the
 /// field has the focus. `name` is its accessible name.
 pub fn cell_field(ui: &mut Ui, cell: Rect, id: Id, name: &str, text: &mut String, framed: bool) -> Response {
-    boxed_field(ui, cell, id, name, "", text, framed)
+    boxed_field(ui, cell, id, name, "", text, framed, false)
 }
 
-fn boxed_field(ui: &mut Ui, cell: Rect, id: Id, name: &str, hint: &str, text: &mut String, framed: bool) -> Response {
+#[allow(clippy::too_many_arguments)]
+fn boxed_field(ui: &mut Ui, cell: Rect, id: Id, name: &str, hint: &str, text: &mut String, framed: bool, secret: bool) -> Response {
     let focused = ui.memory(|m| m.has_focus(id));
     let shown = framed || focused;
     let edge = if shown { color::EDGE } else { color::CLEAR };
@@ -1224,11 +1314,13 @@ fn boxed_field(ui: &mut Ui, cell: Rect, id: Id, name: &str, hint: &str, text: &m
                 .text_color(color::TEXT)
                 .desired_width(cell.width())
                 .min_size(cell.size())
-                .align(egui::Align2::LEFT_CENTER);
+                .align(egui::Align2::LEFT_CENTER)
+                .password(secret);
             if !hint.is_empty() {
                 edit = edit.hint_text(hint);
             }
-            if !focused {
+            // A layouter of our own would draw a secret as it is.
+            if !focused && !secret {
                 edit = edit.layouter(&mut cut_short);
             }
             ui.put(cell, edit)
@@ -1273,77 +1365,6 @@ pub fn check_mark(ui: &mut Ui, cell: Rect, text: &str, name: &str, tip: &str, ic
     }
     let tip = if icon_only { format!("{text}\n{tip}") } else { tip.to_owned() };
     tooltip(r, &tip, None)
-}
-
-// ------------------------------------------------------------------ old helpers
-// The layout up to 0.7.0 still uses these; they have no counterpart above. Each goes
-// away with the task of the redesign that rebuilds its last user.
-
-/// Meaning of a status: decides color and symbol together, so a status is never
-/// shown by color alone.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Tone {
-    Neutral,
-    Success,
-    /// A newer version of the program is available (accent, download symbol).
-    Update,
-}
-
-impl Tone {
-    pub fn color(self) -> Color32 {
-        match self {
-            Tone::Neutral => color::DIM,
-            Tone::Success => color::OK,
-            Tone::Update => color::ACCENT,
-        }
-    }
-
-    pub fn icon(self) -> &'static str {
-        match self {
-            Tone::Neutral => icons::INFO,
-            Tone::Success => icons::OK,
-            Tone::Update => icons::EXPORT,
-        }
-    }
-}
-
-/// A small uppercase label inside a section. Goes with the panels (Tasks 8 to 11).
-pub fn subheading(ui: &mut Ui, text: &str) {
-    ui.add_space(space::XS);
-    ui.label(RichText::new(text.to_uppercase()).font(theme::small()).color(color::DIM).extra_letter_spacing(0.6));
-}
-
-/// A labelled row: fixed-width label column, then the control(s). Goes with the
-/// panels (Tasks 8 to 11).
-pub fn property<R>(ui: &mut Ui, label: &str, tip: Option<&str>, add: impl FnOnce(&mut Ui) -> R) -> R {
-    ui.horizontal(|ui| {
-        let r = ui
-            .allocate_ui_with_layout(Vec2::new(metric::LABEL_W, metric::BUTTON_H), Layout::left_to_right(Align::Center), |ui| {
-                ui.set_min_size(Vec2::new(metric::LABEL_W, metric::BUTTON_H));
-                ui.add(Label::new(RichText::new(label).color(color::LABEL)).truncate())
-            })
-            .inner;
-        if let Some(t) = tip {
-            r.on_hover_text(t);
-        }
-        add(ui)
-    })
-    .inner
-}
-
-/// A wrapped result message with the tone's symbol. Goes with the panels (Tasks 8 to
-/// 11), when results become toasts.
-pub fn message(ui: &mut Ui, tone: Tone, text: &str) -> Response {
-    ui.add(Label::new(RichText::new(icons::label(tone.icon(), text)).color(tone.color())).wrap())
-}
-
-/// A spinner beside the operation that is running. Goes with the Settings dialog
-/// (Task 11).
-pub fn busy(ui: &mut Ui, text: &str) {
-    ui.horizontal(|ui| {
-        ui.add(egui::Spinner::new().size(16.0).color(color::ACCENT));
-        ui.label(RichText::new(text).color(color::DIM));
-    });
 }
 
 #[cfg(test)]
