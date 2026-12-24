@@ -80,6 +80,11 @@ pub mod metric {
     /// Height of the track table in a window under `LOW_WINDOW` high.
     pub const TABLE_H_LOW: f32 = 180.0;
     pub const LOW_WINDOW: f32 = 760.0;
+    /// Under this window height, as at a large zoom, the table shows two rows only and
+    /// the waveform gives up margins.
+    pub const TINY_WINDOW: f32 = 500.0;
+    /// The table there: margin, actions, head and two rows, 2 apart.
+    pub const TABLE_H_TINY: f32 = 122.0;
     /// Under this window height a panel pins its last section at the bottom.
     pub const SHORT_WINDOW: f32 = 900.0;
     /// A window narrower than this drops the format from the footer.

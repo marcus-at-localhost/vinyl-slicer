@@ -74,8 +74,13 @@ person using the program, not for developers.
   token is never shown. The new version is named with "Download" and "Skip";
   what changed is on its release page, no longer in the program. The buttons
   "All changes" and "Releases" are gone.
-- File info shows the format, the folder (the path is in its tooltip), where the
-  titles are from, and the levels of groove noise, music and threshold.
+- In a small or zoomed window the waveform keeps its height: at a large zoom the
+  track table shows two rows and scrolls. The side name shows enough to be read or
+  is left out, and it is also in File info. Dialogs keep their buttons in view.
+- Selecting a track, by click or key, brings its whole row into view.
+- File info shows the side's name, the format, the folder (the path is in its
+  tooltip), where the titles are from, and the levels of groove noise, music and
+  threshold.
 - What is switched on, such as Bypass or the open tool, has a blue frame, so it
   no longer looks like what the mouse is merely over.
 - A time typed wrongly changes nothing and says what to type.
@@ -106,7 +111,9 @@ person using the program, not for developers.
   cannot be remembered says so.
 - An export into a folder you chose that has since gone says so, instead of
   making the folder again.
-- In a very narrow or zoomed window the times no longer run into Undo.
+- In a very narrow or zoomed window the times no longer run into Undo, and the
+  unsaved list in the footer no longer runs into the view controls.
+- A drag still held while another side opens no longer changes the new side.
 - Track names that start with a number or a dash, end with a comma or are empty
   come back from the names file as typed, also from the command line.
 - A cut can be moved earlier into the track before, by dragging or typing, also a

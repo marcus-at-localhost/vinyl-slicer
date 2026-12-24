@@ -127,6 +127,7 @@ The smallest window is 960 × 600. A panel fits a 900-high window without scroll
 | --- | --- |
 | Window under 900 high | The panel scrolls; its last section, with the main action, stays pinned at the bottom |
 | Window under 760 high | The table is 180 high and scrolls |
+| Window under 500 high (a large zoom) | The table shows its head and two rows, and the waveform gives up margins, so that the wave stays 120 high |
 | Window under 1200 wide | The footer drops the format (it is in File info) and export progress drops its bar |
 | Waveform area under 800 wide | Table columns narrow, and `Check start` shows only its icon with the text as tooltip and accessible name |
 

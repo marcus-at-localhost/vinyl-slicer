@@ -6,7 +6,7 @@ use eframe::egui::{Id, Rect, ScrollArea, Ui, UiBuilder, Vec2};
 
 use super::{SlicerApp, fmt_time};
 use crate::ui::icons;
-use crate::ui::theme::space;
+use crate::ui::theme::{metric, space};
 use crate::ui::widgets as w;
 
 /// The room left of the table inside the waveform area; on the right the table keeps
@@ -60,6 +60,9 @@ impl SlicerApp {
         let gutter = space::S;
         let width = ui.available_width() - gutter;
         let narrow = ui.available_width() + MARGIN_LEFT < NARROW_AREA;
+        if ui.ctx().content_rect().height() < metric::TINY_WINDOW {
+            ui.spacing_mut().item_spacing.y = 2.0;
+        }
         let slices = self.slices();
         let widest = |times: &mut dyn Iterator<Item = f64>| times.map(|t| w::text_width(ui, &fmt_time(t))).fold(0.0, f32::max).ceil();
         let time = widest(&mut slices.iter().flat_map(|r| [r.0, r.1])) + 2.0 * w::CELL_PAD + 1.0;
@@ -84,7 +87,10 @@ impl SlicerApp {
         let scroll_to = self.scroll_table_to.take();
         let focus_title = std::mem::take(&mut self.focus_title_once);
 
-        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        // Whole rows only: scrolled to the end, none is cut through under the head and
+        // the last one stays clear of the footer.
+        let rows = (ui.available_height() / metric::ROW_H + 0.01).floor().max(1.0) * metric::ROW_H;
+        ScrollArea::vertical().max_height(rows).min_scrolled_height(rows).auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for (i, (s, e)) in slices.iter().copied().enumerate() {
                 let n = i + 1;

@@ -71,17 +71,19 @@ Preserve the CLI as an independent, supported way to use the same engine.
   chosen. The chosen side is part of the history, so Undo keeps it and the titles in
   step. "Read from file" looks for the names file when the side opens and when the
   window comes back.
-- **File info** (`src/app/info.rs`): Format, Folder (name; path in the tooltip), Titles
+- **File info** (`src/app/info.rs`): Side (the whole name in the tooltip), Format, Folder (name; path in the tooltip), Titles
   from (Discogs, Names file, Typed by hand, Not named); "Levels" with Groove noise,
   Music and Threshold.
 - **Workspace**: overview of the whole side with the visible range, time ruler, flag
   strip and waveform lane; the track table below, 244 high (180 in a window under
-  760). Track titles are in the table only.
+  760, two rows under 500, where the overview is 24 high and the margins around it
+  are small). Track titles are in the table only. A drag still held when another side
+  opens is dropped.
 - **Track table** (`src/app/table.rs`): a title bar with Play track, Play transition,
   Show track, Split at playhead and Join with previous, all for the selected track; then
   column names and one row per track (number, title, start, end, length, check). The
-  rows scroll under the other two; a selection made in the waveform or by key scrolls
-  its row into view once. Only an unclear start is marked, `Check start` (a click shows
+  rows scroll under the other two, in a height of whole rows; every selection, by
+  click or key, in the table or the waveform, scrolls its row fully into view once. Only an unclear start is marked, `Check start` (a click shows
   the transition); a start set by hand says `Set by hand` in its tooltip. In a waveform
   area under 800 the columns narrow and the mark is its icon.
 - **Footer** (36): format (not in a window under 1200), output meter and clip light;
@@ -343,6 +345,10 @@ changed titles or starts in between; nothing of a drag is used after it ends.
 - Minimum window 960 x 600, normal 1440 x 900, enlarged UI zoom: in the top bar the
   side name gives way (and where that is not enough, the length goes below the
   playhead), the footer drops the format and narrows the meter and the slider, the panel scrolls, and the track table narrows its columns, the title first.
+  A name is never cut down to `…`: the side name shows at least 8 characters or is
+  left out (its place keeps the tooltip), and a table cell too narrow for one
+  character stays empty. A footer list of unsaved parts that does not fit becomes
+  `Unsaved`, with the list as tooltip. A dialog scrolls its body and keeps its buttons.
 
 ## Implementation boundary
 
@@ -370,7 +376,10 @@ changed titles or starts in between; nothing of a drag is used after it ends.
 ## Review screenshots
 
 `vinyl-slicer --screenshot FILE.png` opens the window without taking focus, draws the
-demo side with track 3 selected and saves the picture (1440 x 900). For design review
+demo side with track 3 selected and saves the picture (1440 x 900). The states
+`titles`, `tags`, `info`, `export-dialog`, `settings` and `unsaved` show it as a
+filled-in case for the README: a made-up release and file name, which is never read
+or written. For design review
 these environment variables select other states, without which nothing changes:
 
 - `VINYL_SLICER_SHOT_SIZE=960x600` (minimum window)
@@ -380,7 +389,8 @@ these environment variables select other states, without which nothing changes:
 - `VINYL_SLICER_SHOT_STATE` (comma separated): `empty`, `loading`, `error`, `none`
   (no selection), `gap` (timeline zoomed onto the longest pause, playhead in the
   gap, the track after it selected), `detection` (Split panel; level curve and
-  blended spectrogram, which is the standard view), `export` (Export dialog),
+  blended spectrogram, which is the standard view), `export` (Export dialog of the
+  plain demo side), `export-dialog` (the same filled in),
   `original` (Export as Original with a fault left out), `exporting` (progress in the
   top bar), `closing` (the question on closing during an export), `settings`,
   `changed` (the demo
@@ -394,7 +404,7 @@ these environment variables select other states, without which nothing changes:
   repair section),
   `faults` (a skip left out and selected, a part only marked; the Repair panel with
   the selected fault),
-  `titles` (the Titles panel), `release` (a made-up release, side A as long as the demo
+  `titles` (the Titles panel with the release), `release` (a made-up release, side A as long as the demo
   side), `count` (the same with one track more), `tags` (the fold "Your own tags"
   open), `info` (the File info panel),
   `update` (a made-up newer version: the dot on Settings and the Settings dialog; no

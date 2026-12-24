@@ -291,11 +291,29 @@ pub fn save_button(ui: &mut Ui, text: &str, tip: &str, arrow: &str, why: Option<
     (tooltip(main_r, tip, why), tooltip(side_r, arrow, arrow_why))
 }
 
-/// The name of the opened side in the room that is left, the full one as tooltip.
+/// The fewest characters of a cut name that still say something.
+const NAME_CHARS: usize = 8;
+
+/// The room `side_name` needs to show `name`: all of it, or its first characters.
+pub fn side_name_room(ui: &Ui, name: &str) -> f32 {
+    let width = |t: &str| ui.painter().layout_no_wrap(t.to_owned(), theme::heading(), Color32::PLACEHOLDER).size().x;
+    let head: String = name.chars().take(NAME_CHARS).chain(['…']).collect();
+    width(name).min(width(&head)).ceil()
+}
+
+/// The name of the opened side in the room that is left, the full one as tooltip. Where
+/// too little of it would show, it is left out and its place keeps the tooltip.
 pub fn side_name(ui: &mut Ui, name: &str) {
-    let text = RichText::new(name).font(theme::heading()).color(color::TEXT);
-    ui.add(Label::new(text).truncate().show_tooltip_when_elided(false))
-        .on_hover_text(RichText::new(name).font(theme::small()));
+    let room = ui.available_width();
+    let r = if room >= side_name_room(ui, name) {
+        let text = RichText::new(name).font(theme::heading()).color(color::TEXT);
+        ui.add(Label::new(text).truncate().show_tooltip_when_elided(false))
+    } else {
+        let (_, r) = ui.allocate_exact_size(Vec2::new(room.max(0.0), metric::BUTTON_H), Sense::hover());
+        r.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, name));
+        r
+    };
+    r.on_hover_text(RichText::new(name).font(theme::small()));
 }
 
 /// How wide `time_display` draws its times, the one below the other.
@@ -335,8 +353,8 @@ pub fn footer_width(ui: &Ui, text: &str) -> f32 {
 }
 
 /// A state shown in the footer.
-pub fn footer_text(ui: &mut Ui, text: &str) {
-    ui.add(Label::new(RichText::new(text).font(theme::small()).color(color::DIM)).extend());
+pub fn footer_text(ui: &mut Ui, text: &str) -> Response {
+    ui.add(Label::new(RichText::new(text).font(theme::small()).color(color::DIM)).extend())
 }
 
 /// The same in a field of fixed width, so that nothing moves when it changes.
@@ -1408,8 +1426,12 @@ fn boxed_field(ui: &mut Ui, cell: Rect, id: Id, name: &str, hint: &str, text: &m
     let mut cut_short = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
         let mut job = egui::text::LayoutJob::simple_singleline(text.as_str().to_owned(), theme::body(), color::TEXT);
         job.wrap = egui::text::TextWrapping::truncate_at_width(width);
-        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        let mut galley = ui.fonts_mut(|f| f.layout_job(job));
         elided = galley.elided;
+        // An `…` alone says nothing: a cell that narrow stays empty.
+        if elided && galley.rows.iter().map(|r| r.glyphs.len()).sum::<usize>() <= 1 {
+            galley = ui.fonts_mut(|f| f.layout_no_wrap(String::new(), theme::body(), color::TEXT));
+        }
         galley
     };
     let r = ui
@@ -1866,5 +1888,32 @@ mod tests {
     #[should_panic(expected = "This panel note is much too long")]
     fn a_long_note_is_named_by_the_test() {
         harness((), |ui, _| note(ui, "This panel note is much too long to be one short sentence, so it fails"));
+    }
+
+    /// What a cell of `width` paints of a long title.
+    fn painted_in_a_cell(width: f32) -> String {
+        let mut w = harness("Donaudampfschiff".to_string(), move |ui, text| {
+            let cell = Rect::from_min_size(egui::pos2(10.0, 10.0), Vec2::new(width, metric::ROW_H));
+            cell_field(ui, cell, Id::unique("cell"), "Title", text, false);
+        });
+        w.run_steps(3);
+        w.output()
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(t.galley.rows.iter().flat_map(|r| r.glyphs.iter().map(|g| g.chr)).collect::<String>()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_cell_never_shows_an_ellipsis_alone() {
+        let cut = painted_in_a_cell(60.0);
+        assert!(cut.starts_with('D') && cut.ends_with('…'), "{cut}");
+        for width in [14.0, 18.0, 22.0, 26.0] {
+            let shown = painted_in_a_cell(width);
+            assert!(shown != "…", "{width}: {shown}");
+        }
     }
 }

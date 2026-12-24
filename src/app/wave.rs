@@ -23,6 +23,8 @@ pub(super) fn wave_id() -> Id {
 }
 
 const OVERVIEW_H: f32 = 34.0;
+/// In a window under `metric::TINY_WINDOW` high.
+const OVERVIEW_H_TINY: f32 = 24.0;
 const RULER_H: f32 = 18.0;
 const FLAG_STRIP_H: f32 = 22.0;
 /// The least grab width of a flag; a wider one is grabbed over all of it.
@@ -177,9 +179,12 @@ impl SlicerApp {
         let painter = ui.painter_at(full);
         painter.rect_filled(full, CornerRadius::ZERO, color::CANVAS);
 
-        let inner = full.shrink2(Vec2::new(12.0, 10.0));
-        let overview = Rect::from_min_size(inner.min, Vec2::new(inner.width(), OVERVIEW_H));
-        let ruler = Rect::from_min_size(Pos2::new(inner.left(), overview.bottom() + 8.0), Vec2::new(inner.width(), RULER_H));
+        // A very low window leaves the wave its height: less room around the rest.
+        let tiny = ui.ctx().content_rect().height() < metric::TINY_WINDOW;
+        let (margin, overview_h, gap) = if tiny { (2.0, OVERVIEW_H_TINY, 2.0) } else { (10.0, OVERVIEW_H, 8.0) };
+        let inner = full.shrink2(Vec2::new(12.0, margin));
+        let overview = Rect::from_min_size(inner.min, Vec2::new(inner.width(), overview_h));
+        let ruler = Rect::from_min_size(Pos2::new(inner.left(), overview.bottom() + gap), Vec2::new(inner.width(), RULER_H));
         let flags = Rect::from_min_size(Pos2::new(inner.left(), ruler.bottom()), Vec2::new(inner.width(), FLAG_STRIP_H));
         let lane = Rect::from_min_max(Pos2::new(inner.left(), flags.bottom()), inner.max);
 

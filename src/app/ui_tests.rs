@@ -1649,7 +1649,7 @@ fn the_texts_of_a_row_share_a_line_and_stay_while_it_is_edited() {
 fn nothing_in_the_table_is_cut_off_in_a_small_window() {
     for size in [[960.0, 600.0], [640.0, 400.0]] {
         let mut app = demo_app();
-        app.cuts[1].confidence = 0.4;
+        app.cuts[0].confidence = 0.4;
         app.titles[1] = "A title that is far too long for any column of this table, and longer still".into();
         app.selected = Some(2);
         app.spectro_mix = 0.0;
@@ -1677,7 +1677,7 @@ fn nothing_in_the_table_is_cut_off_in_a_small_window() {
             assert!(field.contains_rect(text), "{name} at {size:?}: {text:?} in {field:?}");
         }
         // The mark of an unclear start is only its icon here; its name stays.
-        let mark = w.get_by_label("Check start of track 3").rect();
+        let mark = w.get_by_label("Check start of track 2").rect();
         assert!(shown.contains_rect(mark) && mark.width() <= 28.0, "{size:?}: {mark:?}");
         let title = w.get_by_label("Title of track 2").rect();
         assert!(title.right() <= w.get_by_label("Start of track 2").rect().left(), "{size:?}");
@@ -6496,4 +6496,450 @@ fn open_applies_what_is_half_typed_first() {
         assert_eq!(loading(w.state()), None, "{field}");
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// ------------------------------------------------------------------ small windows
+
+/// The smallest window, and the same at 150 % zoom.
+const SMALL: [[f32; 2]; 2] = [[960.0, 600.0], [640.0, 400.0]];
+/// The test window has a margin of 8 points around it that the program has not.
+const EDGE_PAD: f32 = 8.0;
+
+/// 120 characters without a space.
+fn long_word() -> String {
+    "Donaudampfschifffahrtsgesellschaftskapitänsmützenhalterung".repeat(3).chars().take(120).collect()
+}
+
+/// `app` as a file of this name, which is never read or written.
+fn as_file(app: &mut SlicerApp, stem: &str) {
+    let mut a = audio::demo();
+    a.name = format!("{stem}.flac");
+    a.path = Some(std::env::temp_dir().join("vinyl-slicer-no-such-folder").join(&a.name));
+    app.audio = Some(Arc::new(a));
+}
+
+/// A side with a very long file name, 25 tracks with a long title and umlauts, a
+/// release with long names, 40 faults and everything unsaved.
+fn crowded_app() -> SlicerApp {
+    let mut app = demo_app();
+    as_file(&mut app, &long_word());
+    app.mark_saved();
+    let (start, step) = (app.side_start, (app.side_end - app.side_start) / 25.0);
+    app.cuts = (1..25).map(|i| start + step * f64::from(i)).map(|t| super::Cut { pos: t, pause: None, confidence: 0.4, manual: false }).collect();
+    app.titles = (0..25).map(super::save::placeholder).collect();
+    let mut release = super::titles::demo_release(&[25]);
+    release.json["title"] = long_word().into();
+    release.json["artists"][0]["name"] = "Björn Öhlschläger und die Überflüssigen".into();
+    release.json["labels"][0]["name"] = long_word().into();
+    release.json["tracklist"][0]["title"] = long_word().into();
+    release.json["tracklist"][1]["title"] = "Über den Wölken, früh um fünf".into();
+    app.set_release(release);
+    app.faults = (0..40).map(|i| faults::Fault::manual(f64::from(i) * 4.0 + 1.0, f64::from(i) * 4.0 + 1.2)).collect();
+    app.selected = Some(0);
+    app.selected_fault = Some(0);
+    app
+}
+
+/// Every painted text with its place and the rectangle it is clipped to.
+fn texts(w: &Side) -> Vec<(Arc<egui::Galley>, egui::Rect, egui::Rect)> {
+    fn add(s: &egui::Shape, clip: egui::Rect, into: &mut Vec<(Arc<egui::Galley>, egui::Rect, egui::Rect)>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| add(s, clip, into)),
+            egui::Shape::Text(t) => into.push((t.galley.clone(), t.galley.rect.translate(t.pos.to_vec2()), clip)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    w.output().shapes.iter().for_each(|c| add(&c.shape, c.clip_rect, &mut out));
+    out
+}
+
+/// The characters of a text that are painted.
+fn glyphs(galley: &egui::Galley) -> String {
+    galley.rows.iter().flat_map(|r| r.glyphs.iter().map(|g| g.chr)).collect()
+}
+
+/// No text is cut off at the side without an `…`, and none is an `…` alone. The
+/// waveform clips its flags and labels at its edges on purpose.
+#[track_caller]
+fn texts_are_whole(w: &Side, what: &str) {
+    let wave = w.query_by_label("Waveform").map(|n| n.rect().expand(16.0));
+    for (galley, at, clip) in texts(w) {
+        let shown = at.intersect(clip);
+        if !shown.is_positive() || wave.is_some_and(|a| a.contains(at.center())) || galley.text().is_empty() {
+            continue;
+        }
+        assert!(at.left() >= clip.left() - 1.0 && at.right() <= clip.right() + 1.0, "{what}: {:?} cut off, {at:?} in {clip:?}", galley.text());
+        assert!(!galley.elided || glyphs(&galley).chars().any(|c| c != '…'), "{what}: only … of {:?}", galley.text());
+    }
+}
+
+/// Every control is inside the window sideways; one above or below what shows lies in
+/// the panel or the table, which scroll.
+#[track_caller]
+fn controls_are_inside(w: &Side, size: [f32; 2], what: &str) {
+    use egui::accesskit::Role;
+    let roles = [Role::Button, Role::CheckBox, Role::Slider, Role::TextInput, Role::ComboBox, Role::ProgressIndicator];
+    let bottom = size[1] - EDGE_PAD - 36.0;
+    let table_top = w.get_by_label("Play track").rect().top();
+    for n in w.root().children_recursive() {
+        let node = n.accesskit_node();
+        if !roles.contains(&node.role()) || node.is_hidden() || node.label().as_deref() == Some("Waveform") {
+            continue;
+        }
+        let r = n.rect();
+        assert!(r.left() >= 0.0 && r.right() <= size[0], "{what}: {:?} {r:?}", node.label());
+        let in_panel = r.left() >= size[0] - 328.0 && r.right() <= size[0] - 48.0;
+        let in_table = r.right() <= size[0] - 328.0 && r.top() >= table_top;
+        // The footer is below the panel and the table.
+        let in_footer = r.top() >= bottom;
+        if r.bottom() > size[1] - EDGE_PAD || (r.bottom() > bottom && !in_footer) {
+            assert!(in_panel || in_table, "{what}: {:?} {r:?}", node.label());
+        }
+    }
+}
+
+/// The app of a window, to draw it in another one: a side is slow to analyse.
+fn taken(mut w: Side) -> SlicerApp {
+    std::mem::replace(w.state_mut(), SlicerApp::fresh(None))
+}
+
+#[test]
+fn everything_stays_inside_at_960_by_600() {
+    let mut app = crowded_app();
+    for size in SMALL {
+        for (tool, action) in [(Tool::Split, Some("Split again")), (Tool::Repair, Some("Find skips")), (Tool::Titles, Some("Load release")), (Tool::Info, None)] {
+            app.tool = Some(tool);
+            let w = drawn(app, size);
+            let what = format!("{tool:?} at {size:?}");
+            controls_are_inside(&w, size, &what);
+            texts_are_whole(&w, &what);
+            let fixed = ["Open…", "Play", "Undo", "Redo", "Settings", "Save", "Save options", "Export…", "Wave", "Spectrum", "Zoom in", "Fit side", "Output level", "Clip", "Play track", "Join with previous"];
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
+            let rects: Vec<_> = fixed.iter().copied().chain(action).map(|n| (n, w.get_by_role_and_label(if n == "Output level" { egui::accesskit::Role::ProgressIndicator } else { egui::accesskit::Role::Button }, n).rect())).collect();
+            for (i, (name, r)) in rects.iter().enumerate() {
+                assert!(window.contains_rect(*r), "{what}: {name} {r:?}");
+                for (other, o) in &rects[i + 1..] {
+                    assert!(!r.shrink(0.5).intersects(o.shrink(0.5)), "{what}: {name} {r:?} over {other} {o:?}");
+                }
+            }
+            // The footer's words stand beside its controls, not over them.
+            let state = texts(&w).into_iter().find(|t| t.0.text().starts_with("Unsaved")).unwrap_or_else(|| panic!("{what}: no save state")).1;
+            for (name, r) in &rects {
+                assert!(!state.shrink(0.5).intersects(r.shrink(0.5)), "{what}: {state:?} over {name} {r:?}");
+            }
+            // The long names are cut with `…`.
+            let start: String = long_word().chars().take(12).collect();
+            let cut = texts(&w).iter().filter(|(g, ..)| g.text().contains(&start) && g.elided).count();
+            assert!(cut >= 1, "{what}: no long name is cut");
+            app = taken(w);
+        }
+    }
+}
+
+/// The height of the track table: from the waveform's lower margin to the footer.
+fn table_height(w: &Side, height: f32) -> f32 {
+    let margin = if height < 500.0 { 2.0 } else { 10.0 };
+    height - EDGE_PAD - 36.0 - (w.get_by_label("Waveform").rect().bottom() + margin)
+}
+
+#[test]
+fn a_low_window_has_a_low_table() {
+    for (height, table) in [(759.0, 180.0), (760.0, 244.0), (500.0, 180.0)] {
+        let w = drawn(demo_app(), [1440.0, height]);
+        let shown = table_height(&w, height);
+        assert!((shown - table).abs() < 1.5, "{height}: {shown}");
+    }
+}
+
+#[test]
+fn the_waveform_stays_usable_at_150_percent() {
+    // 640 by 400 inside the margin of the test window.
+    let size = [640.0 + 2.0 * EDGE_PAD, 400.0 + 2.0 * EDGE_PAD];
+    let mut app = crowded_app();
+    for tool in [Some(Tool::Split), Some(Tool::Repair), Some(Tool::Titles), Some(Tool::Info), None] {
+        app.tool = tool;
+        let w = drawn(app, size);
+        // The stop covers the flags, 22 high, and the wave below them.
+        let wave = w.get_by_label("Waveform").rect().height() - 22.0;
+        assert!(wave >= 120.0, "{tool:?}: {wave}");
+        // The head of the table and two whole rows.
+        let bottom = size[1] - EDGE_PAD - 36.0;
+        for n in [1, 2] {
+            let r = w.get_by_label(&format!("Track {n}")).rect();
+            assert!(r.bottom() <= bottom + 0.5, "{tool:?}: row {n} {r:?}");
+        }
+        assert!(w.get_by_label("Track 3").rect().bottom() > bottom - 1.0, "{tool:?}: it scrolls");
+        app = taken(w);
+    }
+}
+
+/// The name in the top bar, as painted there.
+fn top_name(w: &Side, name: &str) -> Option<String> {
+    texts(w).into_iter().find(|(g, at, _)| g.text() == name && at.center().y < 44.0 + EDGE_PAD).map(|(g, ..)| glyphs(&g))
+}
+
+#[test]
+fn the_side_name_is_never_only_dots() {
+    let mut app = demo_app();
+    as_file(&mut app, &long_word());
+    let name = app.audio.as_ref().unwrap().name.clone();
+    for (size, exporting) in [[1440.0, 900.0], [960.0, 600.0], [720.0, 450.0], [656.0, 416.0], [640.0, 400.0]].into_iter().flat_map(|s| [(s, false), (s, true)]) {
+        app.export_job = exporting.then(|| Arc::new(Mutex::new(ExportStatus { done: 1, total: 5, ..Default::default() })));
+        let w = drawn(app, size);
+        texts_are_whole(&w, &format!("{size:?} {exporting}"));
+        if let Some(shown) = top_name(&w, &name) {
+            assert!(shown.chars().filter(|c| *c != '…').count() >= 8, "{size:?} {exporting}: {shown}");
+        }
+        // At 150 % there is room for it while nothing is exported.
+        if !exporting {
+            assert!(top_name(&w, &name).is_some(), "{size:?}: left out");
+        }
+        app = taken(w);
+    }
+}
+
+#[test]
+fn file_info_names_the_side() {
+    let mut app = demo_app();
+    as_file(&mut app, "Björn Öhlschläger - Überall - Side A");
+    app.tool = Some(Tool::Info);
+    let w = drawn(app, [1440.0, 900.0]);
+    assert!(w.query_by_label("Side").is_some());
+    assert!(texts(&w).iter().any(|(g, at, _)| g.text() == "Björn Öhlschläger - Überall - Side A.flac" && at.center().y > 80.0));
+}
+
+/// The top edge of the rows of the table, while it is scrolled to its start.
+fn rows_top(w: &Side) -> f32 {
+    w.get_by_label("Track 1").rect().top()
+}
+
+/// Row `n` is whole, and no row is cut through under the head of the table.
+#[track_caller]
+fn row_is_whole(w: &Side, n: usize, top: f32) {
+    let bottom = w.ctx.content_rect().height() - EDGE_PAD - 36.0;
+    let r = w.get_by_label(&format!("Track {n}")).rect();
+    assert!(r.top() >= top - 0.5 && r.bottom() <= bottom + 0.5, "row {n}: {r:?} in {top}..{bottom}");
+}
+
+fn wheel(w: &mut Side, at: egui::Pos2, dy: f32) {
+    w.hover_at(at);
+    w.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, dy), modifiers: egui::Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel });
+    w.run_steps(20);
+}
+
+#[test]
+fn selecting_a_track_by_key_or_click_shows_its_row_whole() {
+    let mut app = crowded_app();
+    for size in [[960.0, 600.0], [656.0, 416.0], [1440.0, 900.0]] {
+        app.selected = None;
+        let mut w = drawn(app, size);
+        let top = rows_top(&w);
+        // By key, down to the last track.
+        for _ in 0..25 {
+            w.key_press(egui::Key::ArrowDown);
+            w.run_steps(2);
+        }
+        w.run_steps(20);
+        assert_eq!(w.state().selected, Some(24));
+        row_is_whole(&w, 25, top);
+        // No row is cut through under the head, and the last one stays off the footer.
+        for n in 1..=25 {
+            let r = w.get_by_label(&format!("Track {n}")).rect();
+            assert!(!(r.top() < top - 0.5 && r.bottom() > top + 0.5), "{size:?}: row {n} cut: {r:?} at {top}");
+        }
+        // Scrolled by part of a row, then the cut row is clicked.
+        let row = w.get_by_label("Track 25").rect();
+        wheel(&mut w, row.center(), 14.0);
+        let n = (1..=25).find(|n| w.get_by_label(&format!("Track {n}")).rect().bottom() > top + 6.0).unwrap();
+        let r = w.get_by_label(&format!("Track {n}")).rect();
+        assert!(r.top() < top - 0.5, "{size:?}: row {n} is not cut: {r:?} at {top}");
+        click(&mut w, egui::pos2(r.left() + 10.0, r.bottom() - 3.0), egui::PointerButton::Primary);
+        w.run_steps(20);
+        assert_eq!(w.state().selected, Some(n - 1), "{size:?}");
+        row_is_whole(&w, n, top);
+        app = taken(w);
+    }
+}
+
+#[test]
+fn a_narrow_window_drops_the_format() {
+    const FORMAT: &str = "44.1 kHz, 16-bit, stereo";
+    for (width, wide) in [(1199.0, false), (1200.0, true)] {
+        let mut app = demo_app();
+        app.export_job = Some(Arc::new(Mutex::new(ExportStatus { done: 1, total: 5, ..Default::default() })));
+        let w = drawn(app, [width, 900.0]);
+        assert_eq!(texts(&w).iter().any(|t| t.0.text() == FORMAT), wide, "{width}");
+        assert!(w.query_by_label("Exporting 2 of 5").is_some(), "{width}");
+        let bars = w.query_all_by_role(egui::accesskit::Role::ProgressIndicator).filter(|n| n.accesskit_node().label().as_deref() != Some("Output level")).count();
+        assert_eq!(bars, usize::from(wide), "{width}");
+    }
+}
+
+#[test]
+fn check_start_becomes_an_icon() {
+    // A waveform area just below and just above 800 points.
+    for (width, words) in [(1142.0, false), (1146.0, true)] {
+        let mut app = demo_app();
+        app.cuts[1].confidence = 0.4;
+        let w = drawn(app, [width, 900.0]);
+        assert_eq!(texts(&w).iter().any(|t| t.0.text() == "Check start"), words, "{width}");
+        let name = w.get_by_label("Check start of track 3").accesskit_node().label().unwrap();
+        assert!(name.starts_with("Check start"), "{name}");
+    }
+}
+
+#[test]
+fn a_footer_list_without_room_becomes_one_word_with_the_list_as_tooltip() {
+    let mut app = demo_app();
+    as_file(&mut app, "Side A");
+    app.mark_saved();
+    app.titles[0] = "Über den Wölken".into();
+    app.add_cut(41.3);
+    app.faults = vec![faults::Fault::manual(60.0, 61.0)];
+    let mut w = drawn(app, [640.0, 400.0]);
+    assert!(texts(&w).iter().any(|t| t.0.text() == "Unsaved"));
+    w.hover_at(texts(&w).iter().find(|t| t.0.text() == "Unsaved").unwrap().1.center());
+    w.run_steps(20);
+    assert!(texts(&w).iter().any(|t| t.0.text() == "Unsaved: tracks, titles, faults"));
+}
+
+// ------------------------------------------------------------------ dialogs and menus in a low window
+
+#[test]
+fn dialogs_keep_their_buttons_in_a_low_window() {
+    let many: Vec<String> = (0..40).map(|i| format!("{} {i}.cue", long_word())).collect();
+    let mut app = released_app();
+    app.updates.found = Some(super::updates::demo_found());
+    app.out_dir = Some(std::env::temp_dir().join(long_word()));
+    app.ffmpeg = Some(std::env::temp_dir().join(long_word()));
+    for size in SMALL {
+        for (dialog, buttons, last) in [
+            (Dialog::Export, ["Cancel", "Export"], Some("Album folder")),
+            (Dialog::Settings, ["Cancel", "Save settings"], Some("Download")),
+            (Dialog::Replace { files: many.clone(), then: super::save::Then::Save(None) }, ["Cancel", "Replace"], None),
+            (Dialog::Unsaved(Leave::Close), ["Don't save", "Save"], None),
+            (Dialog::CancelExport, ["Keep exporting", "Cancel export"], None),
+        ] {
+            let what = format!("{dialog:?} at {size:?}");
+            app.dialog = Some(dialog);
+            let mut w = drawn(app, size);
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
+            // The buttons of the dialog are the lowest of their name.
+            let find = |w: &Side, name: &str| {
+                w.query_all_by_role_and_label(egui::accesskit::Role::Button, name).map(|n| n.rect()).max_by(|a, b| a.top().total_cmp(&b.top())).unwrap_or_else(|| panic!("{what}: {name}"))
+            };
+            for name in buttons {
+                assert!(window.contains_rect(find(&w, name)), "{what}: {name} {:?}", find(&w, name));
+            }
+            if let Some(last) = last {
+                let row = find(&w, buttons[1]);
+                wheel(&mut w, egui::pos2(size[0] / 2.0, size[1] / 2.0), -4000.0);
+                assert_eq!(find(&w, buttons[1]), row, "{what}: the buttons stay");
+                let r = w.query_all_by_label_contains(last).last().unwrap_or_else(|| panic!("{what}: {last}")).rect();
+                assert!(r.bottom() <= row.top() && window.contains_rect(r), "{what}: {last} {r:?} / {row:?}");
+            }
+            app = taken(w);
+        }
+    }
+}
+
+#[test]
+fn menus_and_drop_downs_stay_inside_the_window() {
+    let mut app = demo_app();
+    as_file(&mut app, "Side A");
+    app.tool = Some(Tool::Titles);
+    app.set_release(super::titles::demo_release(&[5, 4, 4, 4, 4, 4]));
+    for size in SMALL {
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
+        let mut w = drawn(app, size);
+        button(&w, "Save options").click();
+        w.run_steps(4);
+        for name in ["CUE sheet", "RX marker list", "LosslessCut project", "Fault list"] {
+            let r = w.get_by_label(name).rect();
+            assert!(window.contains_rect(r), "{name} at {size:?}: {r:?}");
+        }
+
+        let mut w = drawn(taken(w), size);
+        let list = |w: &Side| w.get_by_role(egui::accesskit::Role::ComboBox).rect();
+        // At the lower edge of what scrolls, where a list has the least room below.
+        let edge = button(&w, "Load release").rect().top() - 20.0;
+        let below = list(&w).bottom() - edge;
+        if below > 0.0 {
+            wheel(&mut w, egui::pos2(size[0] - 150.0, 150.0), -below);
+        }
+        assert!(list(&w).bottom() <= edge + 1.0, "{size:?}: {:?}", list(&w));
+        w.get_by_role(egui::accesskit::Role::ComboBox).click();
+        w.run_steps(6);
+        // The list scrolls inside itself: its first choices show, all within the window.
+        for name in ["A, 5 tracks", "B, 4 tracks", "C, 4 tracks"] {
+            let r = w.get_by_label(name).rect();
+            assert!(window.contains_rect(r), "{name} at {size:?}: {r:?}");
+        }
+        texts_are_whole(&w, "drop-down");
+        app = taken(w);
+    }
+}
+
+// ------------------------------------------------------------------ a drag and another side
+
+fn arrive_under_a_drag(w: &mut Side) -> Vec<(f64, f64)> {
+    let a = audio::demo();
+    let spectro = Spectro::build(&a);
+    w.state_mut().set_loaded(Loaded { peaks: Peaks::build(&a), analysis: detect::analyse(&a), spectro, audio: a });
+    w.run_steps(2);
+    w.state().slices()
+}
+
+#[test]
+fn a_flag_drag_is_over_when_another_side_loads() {
+    let mut w = side();
+    let start = w.state().slices()[1].0;
+    let from = at(&w, start, true) + egui::vec2(3.0, 0.0);
+    drag(&mut w, from, from + egui::vec2(30.0, 0.0));
+    assert!(w.state().slices()[1].0 > start, "dragging");
+    let loaded = arrive_under_a_drag(&mut w);
+    assert!(w.state().drag.is_none());
+    w.hover_at(from + egui::vec2(60.0, 0.0));
+    w.run_steps(2);
+    release(&mut w, from + egui::vec2(60.0, 0.0));
+    assert_eq!(w.state().slices(), loaded);
+    assert!(!w.state().history.can_undo() && !w.state().edited);
+}
+
+#[test]
+fn a_new_fault_drag_is_over_when_another_side_loads() {
+    let mut w = side();
+    let (from, to) = (at(&w, 50.0, false), at(&w, 55.0, false));
+    w.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    drag(&mut w, from, to);
+    assert!(matches!(w.state().drag, Some(super::Drag::NewFault { .. })), "dragging");
+    arrive_under_a_drag(&mut w);
+    release(&mut w, to);
+    assert!(w.state().faults.is_empty());
+    assert!(!w.state().history.can_undo());
+}
+
+// ------------------------------------------------------------------ review pictures
+
+#[test]
+fn the_pictures_of_panels_and_dialogs_show_a_filled_in_side() {
+    for (state, tool, dialog) in [
+        ("titles", Tool::Titles, None),
+        ("info", Tool::Info, None),
+        ("export-dialog", Tool::Split, Some(Dialog::Export)),
+        ("settings", Tool::Split, Some(Dialog::Settings)),
+        ("unsaved", Tool::Split, Some(Dialog::Unsaved(Leave::Close))),
+    ] {
+        let mut app = SlicerApp::fresh(Some(PathBuf::from("never-written.png")));
+        app.show_states(state);
+        assert_eq!((app.tool, &app.dialog), (Some(tool), &dialog), "{state}");
+        let name = &app.audio.as_ref().unwrap().name;
+        assert!(name.ends_with("Harbour Lights - Side A.flac"), "{state}: {name}");
+        assert_eq!(app.titles[0], "Lantern Quay", "{state}");
+        assert_eq!(app.slices().len(), 5, "{state}");
+        assert!(app.discogs.as_ref().is_some_and(|d| d.side.as_deref() == Some("A")), "{state}");
+        assert!(app.token.is_none(), "{state}");
+        assert_eq!(!app.unsaved().is_empty(), state == "unsaved", "{state}");
+    }
 }

@@ -264,11 +264,13 @@ impl SlicerApp {
         };
         // Where even a short name leaves too little room, the length goes below the
         // playhead and the name can give all of its room.
-        let tight = right_edge - space::M - (2.0 * (metric::BUTTON_L + space::XS) + TIME_W) < bar.left() + LEFT_MIN;
+        let name_w = self.audio.as_ref().map_or(0.0, |a| w::side_name_room(ui, &a.name));
+        let wanted = LEFT_MIN.max(OPEN_W + space::S + name_w + space::M);
+        let tight = right_edge - space::M - (2.0 * (metric::BUTTON_L + space::XS) + TIME_W) < bar.left() + wanted;
         let (time_w, left_min) = if tight {
             (w::stacked_time_width(ui, &position, &length) + space::XS, OPEN_W)
         } else {
-            (TIME_W, LEFT_MIN)
+            (TIME_W, wanted)
         };
         let transport_w = 2.0 * (metric::BUTTON_L + space::XS) + time_w;
         let x = (bar.center().x - transport_w / 2.0).min(right_edge - space::M - transport_w).max(bar.left() + left_min);
@@ -518,7 +520,14 @@ impl SlicerApp {
                 w::footer_text(ui, &text);
             });
         }
-        let state = self.save_state();
+        let mut state = self.save_state();
+        // Where the list of what is unsaved would run into the view controls, it moves
+        // to the tooltip.
+        let mut listed = String::new();
+        let free = room.width() - format_w - BESIDE_METER - 48.0;
+        if state.starts_with("Unsaved") && w::footer_width(&left, &state) > free {
+            listed = std::mem::replace(&mut state, "Unsaved".into());
+        }
         let state_w = w::footer_width(&left, &state).max(80.0);
         let width = (room.width() - format_w - BESIDE_METER - state_w).clamp(48.0, 192.0);
         w::meter(&mut left, self.meter.db, METER_FLOOR_DB, width);
@@ -532,7 +541,10 @@ impl SlicerApp {
             // In the middle of the window, or of what is left of it.
             let at = if rest.contains_rect(middle) { middle } else { rest };
             let mut ui = ui.new_child(UiBuilder::new().id_salt("foot_state").max_rect(at).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
-            w::footer_text(&mut ui, &state);
+            let shown = w::footer_text(&mut ui, &state);
+            if !listed.is_empty() {
+                w::pointer_tip(shown, &listed);
+            }
         }
 
         let views = Rect::from_min_max(egui::pos2(right_edge, bar.top()), bar.max);

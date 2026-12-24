@@ -704,16 +704,25 @@ impl SlicerApp {
 
     /// The demo state that `--screenshot` captures. For design review,
     /// VINYL_SLICER_SHOT_STATE picks other states (comma separated: empty, loading,
-    /// error, none, gap, detection, export, original, exporting,
+    /// error, none, gap, detection, export, export-dialog, original, exporting,
     /// closing, settings, focus, titles, release, count, tags,
     /// info, changed, unsaved, replace, menu), VINYL_SLICER_SHOT_ZOOM an
     /// enlarged UI scale and VINYL_SLICER_SHOT_MIX the Wave to Spectrum slider (0 to 1); see docs/ui-design.md. Without them nothing changes.
     fn screenshot_state(&mut self, ctx: &egui::Context) {
         let states = std::env::var("VINYL_SLICER_SHOT_STATE").unwrap_or_default().to_ascii_lowercase();
-        let has = |s: &str| states.split(',').any(|x| x.trim() == s);
         if let Some(z) = std::env::var("VINYL_SLICER_SHOT_ZOOM").ok().and_then(|z| z.trim().parse::<f32>().ok()) {
             ctx.set_zoom_factor(z.clamp(0.5, 3.0));
         }
+        self.show_states(&states);
+        // Last, so that it wins over what the states set. Nothing saves it.
+        if let Some(mix) = shot_mix(std::env::var("VINYL_SLICER_SHOT_MIX").ok().as_deref()) {
+            self.spectro_mix = mix;
+        }
+    }
+
+    /// Sets up the demo side as the comma separated `states` ask.
+    fn show_states(&mut self, states: &str) {
+        let has = |s: &str| states.split(',').any(|x| x.trim() == s);
         if has("empty") {
             return;
         }
@@ -743,7 +752,7 @@ impl SlicerApp {
         self.redetect("Detected again");
         self.player.seek(41.3);
         if !has("none") {
-            self.selected = Some(2);
+            self.select_track(Some(2), false);
         }
         if has("gap") {
             // The timeline is zoomed onto the longest pause, with music on both
@@ -772,7 +781,23 @@ impl SlicerApp {
             self.level_on = true;
             self.spectro_mix = 0.5;
         }
-        if has("export") {
+        // A side that looks like a real one, with a made-up release (no network): the
+        // pictures of the panels and dialogs. Its file is never read or written.
+        let filled = ["titles", "tags", "info", "export-dialog", "settings", "unsaved"].into_iter().any(has);
+        if filled {
+            let name = "Nora Vale Quartet - Harbour Lights - Side A.flac";
+            let path = std::env::temp_dir().join("vinyl-slicer-shot").join("Records").join(name);
+            if let Some(a) = self.audio.as_mut().and_then(Arc::get_mut) {
+                a.name = name.into();
+                a.path = Some(path.clone());
+            }
+            self.out_dir = Some(path.with_extension(""));
+            self.set_release(titles::demo_release(&[5, 4]));
+            self.discogs_ref = "1234567".into();
+            self.history.reset(self.doc());
+            self.mark_saved();
+        }
+        if has("export") || has("export-dialog") {
             self.dialog = Some(Dialog::Export);
         }
         if has("exporting") {
@@ -853,14 +878,17 @@ impl SlicerApp {
         }
         if ["changed", "unsaved", "replace", "menu"].into_iter().any(has) {
             // The demo side as if it had a file, which is never read or written.
-            if let Some(a) = self.audio.as_mut().and_then(Arc::get_mut) {
+            if let Some(a) = self.audio.as_mut().and_then(Arc::get_mut).filter(|_| !filled) {
                 a.path = Some(std::env::temp_dir().join("vinyl-slicer-shot").join("Side A.flac"));
             }
             self.mark_saved();
             if has("menu") {
                 self.open_save_menu = true;
             } else {
-                self.add_cut(41.3);
+                // A filled-in side keeps the tracks of its release.
+                if !filled {
+                    self.add_cut(41.3);
+                }
                 self.faults = vec![Fault::manual(60.95, 61.32)];
                 self.record("Fault marked");
             }
@@ -871,10 +899,6 @@ impl SlicerApp {
                 let files = vec!["Side A.cue".into(), "Side A.txt".into()];
                 self.dialog = Some(Dialog::Replace { files, then: Then::Save(None) });
             }
-        }
-        // Last, so that it wins over what the states above set. Nothing saves it.
-        if let Some(mix) = shot_mix(std::env::var("VINYL_SLICER_SHOT_MIX").ok().as_deref()) {
-            self.spectro_mix = mix;
         }
     }
 
@@ -932,6 +956,8 @@ impl SlicerApp {
     fn set_loaded(&mut self, l: Loaded) {
         // Another side ends what was about the one before: its dialogs and problems.
         self.dialog = None;
+        // A drag still held belongs to it: the release does nothing to the new one.
+        self.drag = None;
         self.problem.take_if(|p| {
             matches!(p.about, About::Open | About::Time | About::Repeat { .. } | About::Export | About::Save | About::Faults | About::Names | About::Release)
         });
@@ -1747,13 +1773,14 @@ impl SlicerApp {
         (self.cuts.len() + 1 - unsure - manual, unsure, manual)
     }
 
-    /// Selects a track everywhere (waveform and table). From the table the
-    /// waveform follows if the track start is out of view; from the waveform the
-    /// table scrolls to the row.
+    /// Selects a track everywhere (waveform and table) and scrolls the table to its
+    /// row. From the table the waveform follows if the track start is out of view.
     fn select_track(&mut self, i: Option<usize>, from_table: bool) {
         let n = self.cuts.len() + 1;
         self.selected = i.filter(|i| *i < n);
         let Some(i) = self.selected else { return };
+        // Its row is shown whole, wherever the selection came from.
+        self.scroll_table_to = Some(i);
         if from_table {
             if let Some((s, _)) = self.slices().get(i).copied() {
                 if s < self.view_start || s > self.view_start + self.view_len {
@@ -1761,8 +1788,6 @@ impl SlicerApp {
                     self.clamp_view();
                 }
             }
-        } else {
-            self.scroll_table_to = Some(i);
         }
     }
 
@@ -1977,12 +2002,10 @@ impl SlicerApp {
         if up {
             let i = self.selected.map(|i| i.saturating_sub(1)).unwrap_or(0);
             self.select_track(Some(i), true);
-            self.scroll_table_to = Some(i);
         }
         if down {
             let i = self.selected.map(|i| (i + 1).min(n - 1)).unwrap_or(0);
             self.select_track(Some(i), true);
-            self.scroll_table_to = Some(i);
         }
     }
 
@@ -2135,12 +2158,19 @@ impl SlicerApp {
                 self.wave_stop(ui);
             }
             if self.audio.is_some() {
-                let low = ctx.content_rect().height() < metric::LOW_WINDOW;
+                let window = ctx.content_rect().height();
+                let (height, top) = if window < metric::TINY_WINDOW {
+                    (metric::TABLE_H_TINY, 2)
+                } else if window < metric::LOW_WINDOW {
+                    (metric::TABLE_H_LOW, space::S as i8)
+                } else {
+                    (metric::TABLE_H, space::S as i8)
+                };
                 // The table keeps its own room on the right, for its scrollbar.
-                let margin = egui::Margin { left: table::MARGIN_LEFT as i8, right: 0, top: space::S as i8, bottom: 0 };
+                let margin = egui::Margin { left: table::MARGIN_LEFT as i8, right: 0, top, bottom: 0 };
                 egui::Panel::bottom("tracks")
                     .resizable(false)
-                    .exact_size(if low { metric::TABLE_H_LOW } else { metric::TABLE_H })
+                    .exact_size(height)
                     .frame(theme::chrome(margin))
                     .show(ui, |ui| {
                         if self.loading.is_some() {

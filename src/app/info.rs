@@ -16,6 +16,8 @@ impl SlicerApp {
     pub(super) fn info_panel(&mut self, ui: &mut Ui) {
         let Some(a) = self.audio.clone() else { return };
         w::section(ui, true, None, |ui| {
+            // Also here, because the top bar may have too little room for it.
+            w::value_row_full(ui, "Side", &a.name, &a.name);
             w::value_row(ui, "Format", &format_text(a.rate, a.bits, a.channels), "");
             // The folder's own name; where it is stands in the tooltip.
             let folder = a.path.as_deref().and_then(|p| p.parent()).filter(|d| !d.as_os_str().is_empty());
