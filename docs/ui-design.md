@@ -263,6 +263,8 @@ changed titles or starts in between; nothing of a drag is used after it ends.
     Delete and Esc act once.
   - A shortcut takes exactly its modifiers: with an extra Alt, Ctrl or Shift it is
     another key. While something is dragged, Ctrl+Z, Ctrl+Y, Delete and M do nothing.
+    A running drag is the exception for Esc: it is canceled with any modifier.
+  - Enter or Esc in a slider's value field gives the focus to its slider.
   - Only text entry counts as a field being typed in (Save and the close question wait
     for it). A button or the waveform keeps the focus through Esc, and after Enter in a
     field the next Tab goes on from that field.

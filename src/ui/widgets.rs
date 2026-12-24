@@ -843,6 +843,10 @@ pub fn slider(ui: &mut Ui, spec: &SliderSpec, value: &mut f64, why: Option<&str>
                 }
             }
             ui.data_mut(|d| d.remove::<Typing>(edit_id));
+            // The value field is gone: the keyboard goes on from its slider.
+            if ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Escape)) {
+                r.request_focus();
+            }
         }
     } else {
         let v = part.interact(value_rect, id.with("value"), Sense::click());

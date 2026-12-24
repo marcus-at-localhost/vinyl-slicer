@@ -1910,7 +1910,9 @@ impl SlicerApp {
         if self.audio.is_none() {
             return;
         }
-        if esc {
+        // A running drag is over with any Esc, as egui ends its own: Shift may well be
+        // held from marking a fault.
+        if esc || (cleared && self.drag.is_some()) {
             self.escape(ctx);
         }
         if space {
@@ -1947,7 +1949,9 @@ impl SlicerApp {
         }
         // Nothing edits a side while another one is opening, or under a drag: it could
         // then hold another cut.
-        let open = self.loading.is_none() && matches!(self.drag, None | Some(Drag::Pan { .. }));
+        // Without the button nothing is dragged, whatever was left behind.
+        let dragging = !matches!(self.drag, None | Some(Drag::Pan { .. })) && ctx.input(|i| i.pointer.any_down() || i.pointer.any_released());
+        let open = self.loading.is_none() && !dragging;
         let (undo, redo, del, m) = (undo && open, redo && open, del && open, m && open);
         if undo {
             self.undo();

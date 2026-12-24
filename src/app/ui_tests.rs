@@ -6309,3 +6309,191 @@ fn fit_side_ends_at_the_right_padding_of_the_footer() {
         assert_eq!(width - end, crate::ui::theme::space::L, "{width}");
     }
 }
+
+// ------------------------------------------------------------------ Esc under a drag
+
+/// What a drag could change, and whether there is a step to take back.
+fn draggable(w: &Side) -> impl PartialEq + std::fmt::Debug + use<> {
+    let app = w.state();
+    let faults: Vec<(f64, f64, f32)> = app.faults.iter().map(|f| (f.start, f.end, f.xfade_ms)).collect();
+    (app.slices(), faults, app.settings.sensitivity, app.spectro_mix, app.view_start, app.history.can_undo())
+}
+
+/// A side with one fault, zoomed or not, and its history starting there.
+fn to_drag(tool: Tool, close: bool) -> Side {
+    let mut app = demo_app();
+    app.spectro_mix = 0.0;
+    app.add_fault(20.0, 21.0);
+    app.history.reset(app.doc());
+    app.tool = Some(tool);
+    app.selected_fault = Some(0);
+    if close {
+        app.close_up(0);
+    }
+    drawn(app, [1440.0, 900.0])
+}
+
+/// Drags from `from` to `to`, presses Esc with `modifiers` and lets go: nothing has
+/// changed.
+#[track_caller]
+fn cancels(w: &mut Side, what: &str, from: egui::Pos2, to: egui::Pos2, modifiers: egui::Modifiers) {
+    let before = draggable(w);
+    drag(w, from, to);
+    assert_ne!(draggable(w), before, "{what}: the drag does something");
+    w.key_press_modifiers(modifiers, egui::Key::Escape);
+    w.run_steps(3);
+    release(w, to);
+    w.run_steps(12);
+    assert_eq!(draggable(w), before, "{what}");
+}
+
+#[test]
+fn escape_cancels_every_drag_whatever_the_modifiers() {
+    use egui::{Modifiers, vec2};
+    // One window for each kind: a canceled drag leaves it as it was.
+    const ALL: [Modifiers; 4] = [Modifiers::SHIFT, Modifiers::COMMAND, Modifiers::ALT, Modifiers::NONE];
+    let what = |name: &str, modifiers: Modifiers| format!("{name} with {modifiers:?}");
+
+    for (name, end) in [("start flag", false), ("end flag", true)] {
+        let mut w = to_drag(Tool::Split, false);
+        let slice = w.state().slices()[1];
+        let t = if end { slice.1 } else { slice.0 };
+        let inward = vec2(if end { -6.0 } else { 6.0 }, 0.0);
+        for m in ALL {
+            let (from, to) = (at(&w, t, true) + inward, at(&w, t - 3.0, true) + inward);
+            cancels(&mut w, &what(name, m), from, to, m);
+        }
+    }
+
+    for (name, close, by) in [("bracket", false, 5.0), ("bracket in the close-up", true, 0.3)] {
+        let mut w = to_drag(Tool::Repair, close);
+        for m in ALL {
+            let (from, to) = (at(&w, 21.0, false), at(&w, 21.0 + by, false));
+            cancels(&mut w, &what(name, m), from, to, m);
+        }
+    }
+
+    // Shift is down while a fault is marked.
+    let mut w = to_drag(Tool::Repair, false);
+    for m in ALL {
+        let (from, to) = (at(&w, 50.0, false), at(&w, 60.0, false));
+        let before = draggable(&w);
+        w.event(egui::Event::ModifiersChanged(Modifiers::SHIFT));
+        drag(&mut w, from, to);
+        assert!(matches!(w.state().drag, Some(super::Drag::NewFault { .. })));
+        w.key_press_modifiers(m, egui::Key::Escape);
+        w.run_steps(3);
+        release(&mut w, to);
+        w.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+        w.run_steps(12);
+        assert_eq!(draggable(&w), before, "{}", what("new fault", m));
+    }
+
+    // What only moves the view: the waveform and the overview bar.
+    let mut w = to_drag(Tool::Repair, true);
+    for m in ALL {
+        let lane = w.get_by_label("Waveform").rect();
+        cancels(&mut w, &what("pan", m), lane.center(), lane.center() + vec2(200.0, 0.0), m);
+        let bar = w.get_by_label("Overview").rect();
+        cancels(&mut w, &what("overview", m), bar.center(), egui::pos2(bar.right() - 40.0, bar.center().y), m);
+    }
+
+    for (name, slider, tool) in
+        [("slider", "Sensitivity", Tool::Split), ("crossfade", "Crossfade", Tool::Repair), ("view slider", "Wave to Spectrum", Tool::Split)]
+    {
+        let mut w = to_drag(tool, false);
+        for m in ALL {
+            let r = w.get_by_label(slider).rect();
+            cancels(&mut w, &what(name, m), r.center(), egui::pos2(r.right() - 4.0, r.center().y), m);
+        }
+    }
+}
+
+#[test]
+fn keys_act_again_after_a_drag_that_was_released_or_canceled() {
+    for cancel in [false, true] {
+        let mut app = demo_app();
+        app.spectro_mix = 0.0;
+        app.add_cut(second_track_middle(&app));
+        let mut w = drawn(app, [1440.0, 900.0]);
+        let start = w.state().slices()[3].0;
+        let (from, to) = (at(&w, start, true) + egui::vec2(6.0, 0.0), at(&w, start + 2.0, true) + egui::vec2(6.0, 0.0));
+        drag(&mut w, from, to);
+        if cancel {
+            press(&mut w, egui::Key::Escape);
+        }
+        release(&mut w, to);
+        let steps = w.state().history.can_undo();
+        assert!(steps);
+        let cuts = w.state().cuts.len();
+        w.state_mut().selected = Some(2);
+        press(&mut w, egui::Key::Delete);
+        assert_eq!(w.state().cuts.len(), cuts - 1, "Delete, canceled: {cancel}");
+        ctrl(&mut w, egui::Key::Z);
+        assert_eq!(w.state().cuts.len(), cuts, "Ctrl+Z, canceled: {cancel}");
+        let middle = w.state().slices()[0];
+        w.state_mut().player.seek((middle.0 + middle.1) / 2.0);
+        press(&mut w, egui::Key::M);
+        assert_eq!(w.state().cuts.len(), cuts + 1, "M, canceled: {cancel}");
+    }
+}
+
+#[test]
+fn a_drag_without_a_button_holds_nothing_back() {
+    // As left over by a side that arrived under a drag: no waveform saw it end.
+    let mut w = drawn(app_with_a_step(), [1440.0, 900.0]);
+    w.state_mut().drag = Some(super::Drag::Handle(super::Handle::Start(1)));
+    let cuts = w.state().cuts.len();
+    ctrl(&mut w, egui::Key::Z);
+    assert_eq!(w.state().cuts.len(), cuts - 1);
+}
+
+#[test]
+fn enter_or_escape_in_a_value_field_returns_to_its_slider() {
+    for key in [egui::Key::Enter, egui::Key::Escape] {
+        let mut w = drawn(demo_app(), [1440.0, 900.0]);
+        focus(&mut w, "Sensitivity, type a value");
+        press(&mut w, egui::Key::Enter);
+        assert!(w.ctx.text_edit_focused(), "{key:?}");
+        press(&mut w, key);
+        assert!(has_focus(&w, "Sensitivity"), "{key:?}: {:?}", focused(&w));
+        assert!(!w.ctx.text_edit_focused());
+        assert_eq!(w.state().tool, Some(Tool::Split), "{key:?}");
+        press(&mut w, egui::Key::Tab);
+        assert!(has_focus(&w, "Sensitivity, type a value"), "{key:?}: {:?}", focused(&w));
+    }
+}
+
+#[test]
+fn open_applies_what_is_half_typed_first() {
+    let dir = settings_folder("focus-open");
+    // A title is in the side as it is typed; a time only once its field is left. Each is
+    // the only change, so that only it can bring up the question.
+    for title in [true, false] {
+        let mut app = saving_app(&dir);
+        app.pick_side = || Some(PathBuf::from("Picked.wav"));
+        let mut w = drawn(app, [1440.0, 900.0]);
+        let end = w.state().slices()[1].1;
+        let (field, text) = if title { ("Title of track 2", "x".to_string()) } else { ("End of track 2", format!("{}", end - 1.0)) };
+        typed_field(&w, field).click();
+        w.run_steps(3);
+        if !title {
+            w.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        }
+        typed_field(&w, field).type_text(&text);
+        w.run_steps(3);
+        assert_eq!(w.state().slices()[1].1, end, "not applied yet");
+        // What Open… does, without the pointer: a click would leave the field first.
+        let ctx = w.ctx.clone();
+        w.state_mut().leave(&ctx, Leave::Pick);
+        w.run_steps(5);
+        if title {
+            assert_eq!(w.state().titles[1], "Track 02x");
+        } else {
+            assert!((w.state().slices()[1].1 - (end - 1.0)).abs() < 0.01);
+        }
+        assert_eq!(w.state().dialog, Some(Dialog::Unsaved(Leave::Pick)), "{field}");
+        assert_eq!(loading(w.state()), None, "{field}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
