@@ -735,14 +735,18 @@ impl SlicerApp {
     /// VINYL_SLICER_SHOT_STATE picks other states (comma separated: empty, loading,
     /// error, none, gap, detection, export, export-dialog, original, exporting,
     /// closing, settings, focus, titles, release, count, tags,
-    /// info, changed, unsaved, replace, menu), VINYL_SLICER_SHOT_ZOOM an
-    /// enlarged UI scale and VINYL_SLICER_SHOT_MIX the Wave to Spectrum slider (0 to 1); see docs/ui-design.md. Without them nothing changes.
+    /// info, changed, unsaved, replace, menu, fade), VINYL_SLICER_SHOT_ZOOM an
+    /// enlarged UI scale and VINYL_SLICER_SHOT_MIX the Wave to Spectrum slider (0 to 1); see docs/ui-code.md. Without them nothing changes.
     fn screenshot_state(&mut self, ctx: &egui::Context) {
         let states = std::env::var("VINYL_SLICER_SHOT_STATE").unwrap_or_default().to_ascii_lowercase();
         if let Some(z) = std::env::var("VINYL_SLICER_SHOT_ZOOM").ok().and_then(|z| z.trim().parse::<f32>().ok()) {
             ctx.set_zoom_factor(z.clamp(0.5, 3.0));
         }
         self.show_states(&states);
+        // The toast about the side just set up would lie over the picture.
+        if !states.contains("history") {
+            self.toast = None;
+        }
         // Last, so that it wins over what the states set. Nothing saves it.
         if let Some(mix) = shot_mix(std::env::var("VINYL_SLICER_SHOT_MIX").ok().as_deref()) {
             self.spectro_mix = mix;
@@ -793,6 +797,14 @@ impl SlicerApp {
                 self.selected = Some(i + 1);
             }
         }
+        if has("fade") {
+            // The long fade-out of track 04 and the pause after it, with nothing on top:
+            // the README shows it at three positions of the Wave to Spectrum slider.
+            self.tool = None;
+            self.selected = None;
+            self.player.seek(0.0);
+            self.show_range(118.0, 131.0);
+        }
         if has("history") {
             // A moved start flag, taken back: a toast says so and both
             // steps of the top bar are available.
@@ -801,11 +813,6 @@ impl SlicerApp {
             self.edited = true;
             self.record("Start flag of track 03 moved");
             self.undo();
-        }
-        if has("detection") {
-            self.tool = Some(frame::Tool::Split);
-            self.level_on = true;
-            self.spectro_mix = 0.5;
         }
         // A side that looks like a real one, with a made-up release (no network): the
         // pictures of the panels and dialogs. Its file is never read or written.
@@ -817,7 +824,7 @@ impl SlicerApp {
                 a.name = name.into();
                 a.path = Some(path.clone());
             }
-            self.out_dir = Some(path.with_extension(""));
+            self.out_dir = Some(path.with_file_name("Harbour Lights"));
             // `titles` shows what stands after `Load release`, with its titles not yet
             // written; the other states show a release that is saved.
             let just_loaded = has("titles");
@@ -859,6 +866,8 @@ impl SlicerApp {
             ];
             self.history.reset(self.doc());
             self.select_fault(Some(0), true);
+            // Both parts in view.
+            self.show_range(50.0, 63.0);
         }
         if has("titles") || has("tags") {
             self.tool = Some(frame::Tool::Titles);
@@ -878,6 +887,12 @@ impl SlicerApp {
         }
         if has("info") {
             self.tool = Some(frame::Tool::Info);
+        }
+        // After the panels of a filled-in side, so that the README can show it with Split.
+        if has("detection") {
+            self.tool = Some(frame::Tool::Split);
+            self.level_on = true;
+            self.spectro_mix = 0.5;
         }
         if damaged {
             // Explained in the README: what "Find skips" marked on a damaged demo side, in
@@ -2109,6 +2124,14 @@ impl SlicerApp {
 }
 
 impl eframe::App for SlicerApp {
+    /// A check picture must not show what the pointer happens to be over.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        use egui::Event;
+        if self.shot.is_some() {
+            input.events.retain(|e| !matches!(e, Event::PointerMoved(_) | Event::PointerButton { .. } | Event::MouseWheel { .. }));
+        }
+    }
+
     /// Also called while the window is minimized, when `ui` is not.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.guard_close(ctx);
