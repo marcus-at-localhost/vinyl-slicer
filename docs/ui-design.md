@@ -96,6 +96,8 @@ Preserve the CLI as an independent, supported way to use the same engine.
   `Replace 2 files?` (Replace, Cancel), `Save changes to this side?` (Save, Don't save,
   Cancel) and `Cancel the export?` (Cancel export, Keep exporting). Esc, a click outside
   or Cancel leaves; Tab stays in the dialog; the editing keys do nothing meanwhile.
+  A dialog takes the focus (its first field, in a question the safe button: Cancel or
+  Keep exporting) and gives it back to the control that opened it.
 - **Export** dialog: Format (FLAC, WAV, Original; Original is off without ffmpeg or a
   file, with the reason), Folder (name; path in the tooltip) with "Change…", "Fade
   cuts, 10 ms", "Leave out faults", "Discogs tags and names", "Album folder" (each off
@@ -246,13 +248,32 @@ changed titles or starts in between; nothing of a drag is used after it ends.
 
 ## Interaction rules
 
-- Shortcuts stay as before; the README lists them all and the tooltip of a button names
-  its own: Space, Home, M, Delete, Up / Down, Esc, Ctrl+Z (undo) and Ctrl+Y /
-  Ctrl+Shift+Z (redo). With a fault selected, Delete removes that fault's mark (like
-  Esc, the fault selection comes first). `handle_input` ignores them while a text field has the focus
-  or a dialog is open.
-  Keyboard focus is drawn with the accent outline on text fields and the pressed /
-  focused widget stroke on buttons and headers.
+- The README lists the shortcuts and the tooltip of a button names its own: Space, Home,
+  M, Delete, Up / Down, Esc, Ctrl+Z (undo) and Ctrl+Y / Ctrl+Shift+Z (redo). With a
+  fault selected, Delete removes that fault's mark. `SlicerApp::keys` (`app.rs`) takes
+  them before anything is drawn:
+  - **Space** has one rule: it plays or pauses once, whatever has the focus (button,
+    checkbox, tile, segment, slider, closed drop-down), in a menu and in a dialog too.
+    Only a text field or a slider's value field being typed in gets it as text. What
+    has the focus is pressed with **Enter**, checkboxes in dialogs included.
+  - While a field is typed in, every key is the field's (Ctrl+Z undoes the text). With
+    a menu, a drop-down or a dialog, only Space and Esc are shortcuts. Up / Down move
+    between tracks only while no control has the focus.
+  - Held down, only the arrows and Ctrl+Z / Ctrl+Y go on; Space, Enter, Home, M,
+    Delete and Esc act once.
+  - **Esc** closes one thing per press: a running drag (flag, line, bracket, view,
+    slider), else the topmost of menu, dialog, fault selection, panel. In a field it
+    first ends typing and applies nothing. In a question it means Cancel, in
+    `Cancel the export?` Keep exporting.
+- Tab order is the reading order: top bar, table, panel, tool strip, footer (the
+  waveform and the overview take no focus; their actions are in the time fields, "Split
+  at playhead" and "Mark at playhead"). `draw` builds the regions in that order into
+  rectangles it computes first, and a panel with a pinned action draws the body before
+  it. The focus ring (`widgets::ring`) is on every focusable control, and a control
+  that gets the focus scrolls into view. A control that disappears leaves the focus to
+  the next Tab; a dialog returns it to its opener.
+- Every control has an accessible name that starts with its visible label and a click
+  target of at least 24 by 24. The waveform says the playhead and the selected track.
 - Every change to the cut list is one step of the edit history (`src/history.rs`):
   a drag of a flag records its step when the drag ends (putting it back is no step; a
   pause that a start was dragged past is where it was again),

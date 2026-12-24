@@ -12,6 +12,11 @@ person using the program, not for developers.
 
 ### Added
 
+- Every action works from the keyboard: Tab goes through the window in reading
+  order, a dialog takes the focus and gives it back, and screen readers get a name
+  for each control. Space plays or pauses also while a button or checkbox has the
+  focus (Enter presses those), held keys act once, and Esc closes one thing per
+  press.
 - One **Save** for cut lists, track names and the fault list; the arrow beside it
   picks the file types.
 - A question before unsaved changes are lost: when you open another side or the

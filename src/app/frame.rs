@@ -228,54 +228,33 @@ impl SlicerApp {
         let opening = self.loading.is_some().then_some("A side is opening");
         let held = closed.or(opening);
 
-        let mut right = ui.new_child(UiBuilder::new().id_salt("top_right").max_rect(bar).layout(Layout::right_to_left(Align::Center)));
-        right.spacing_mut().item_spacing.x = space::XS;
-        let no_file = held.or((self.side_path().is_none()).then_some("The demo side can't be saved"));
-        let why = no_file.or(self.no_kind());
-        let (save, options) = w::save_button(&mut right, "Save", "Save cut lists, titles and fault list", "Save options", why, no_file);
-        if save.clicked() {
-            self.save(right.ctx(), None);
-        }
-        let open = std::mem::take(&mut self.open_save_menu).then_some(egui::SetOpenCommand::Bool(true));
-        let mut menu = egui::Popup::menu(&options).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        if open.is_some() {
-            menu = menu.open_memory(open);
-        }
-        menu.show(|ui| self.save_menu(ui));
-        right.add_space(space::S);
-        let (name, dot) = match self.updates.announced() {
-            Some(r) => (format!("Settings, version {} available", r.version), Some(Dot::Changed)),
-            None => ("Settings".to_string(), None),
+        // The right group: its places are taken from the right edge, but the buttons are
+        // drawn in reading order, which is the order of Tab.
+        let narrow = ui.ctx().content_rect().width() < metric::NARROW_WINDOW;
+        let export = self.export_job.as_ref().map(|job| {
+            let job = job.lock().unwrap();
+            let text = format!("Exporting {} of {}", (job.done + 1).min(job.total), job.total);
+            let share = (!narrow).then(|| job.done as f32 / job.total.max(1) as f32);
+            (text, share, job.cancel.load(Ordering::Relaxed))
+        });
+        let export_w = match &export {
+            Some((text, share, _)) => w::bar_progress_width(ui, text, share.is_some()),
+            None => w::button_width(ui, "Export…"),
         };
-        if w::dot_button(&mut right, icons::SETTINGS, &name, dot, None).clicked() {
-            self.dialog = Some(Dialog::Settings);
-        }
-        // A running export stands where it was started.
-        if let Some(job) = &self.export_job {
-            let (done, total, canceled) = {
-                let job = job.lock().unwrap();
-                (job.done, job.total, job.cancel.load(Ordering::Relaxed))
-            };
-            let text = format!("Exporting {} of {total}", (done + 1).min(total));
-            let narrow = right.ctx().content_rect().width() < metric::NARROW_WINDOW;
-            let share = (!narrow).then(|| done as f32 / total.max(1) as f32);
-            let why = canceled.then_some("The export is stopping");
-            if w::bar_progress(&mut right, &text, "One export at a time", share, "Cancel export", why) {
-                self.cancel_export();
-            }
-        } else if w::button(&mut right, Kind::Secondary, "Export…", "Export one file per track", held).clicked() {
-            self.dialog = Some(Dialog::Export);
-        }
-        right.add_space(if right.ctx().content_rect().width() < TIGHT_W { space::XS } else { space::L });
-        let why = held.or((!self.history.can_redo()).then_some("Nothing to redo"));
-        if w::icon_button(&mut right, icons::REDO_STEP, "Redo", "Redo (Ctrl+Y)", why).clicked() {
-            self.redo();
-        }
-        let why = held.or((!self.history.can_undo()).then_some("Nothing to undo"));
-        if w::icon_button(&mut right, icons::UNDO, "Undo", "Undo (Ctrl+Z)", why).clicked() {
-            self.undo();
-        }
-        let right_edge = right.min_rect().left();
+        let before_undo = if ui.ctx().content_rect().width() < TIGHT_W { space::XS } else { space::L };
+        let mut end = bar.right();
+        let mut slot = |width: f32, gap: f32| {
+            end -= gap;
+            let rect = Rect::from_min_max(egui::pos2(end - width, bar.top()), egui::pos2(end, bar.bottom()));
+            end -= width;
+            rect
+        };
+        let save_at = slot(w::save_button_width(ui, "Save"), 0.0);
+        let settings_at = slot(metric::BUTTON_L, space::XS + space::S);
+        let export_at = slot(export_w, space::XS);
+        let redo_at = slot(metric::BUTTON_L, space::XS + before_undo);
+        let undo_at = slot(metric::BUTTON_L, space::XS);
+        let right_edge = undo_at.left();
 
         // The transport is in the middle of the window as long as there is room.
         let (position, length) = if has {
@@ -294,6 +273,16 @@ impl SlicerApp {
         let transport_w = 2.0 * (metric::BUTTON_L + space::XS) + time_w;
         let x = (bar.center().x - transport_w / 2.0).min(right_edge - space::M - transport_w).max(bar.left() + left_min);
         let middle = Rect::from_min_max(egui::pos2(x, bar.top()), egui::pos2(x + transport_w, bar.bottom()));
+        let room = Rect::from_min_max(bar.min, egui::pos2(x - space::M, bar.bottom()));
+        // Drawn first: `Open…` leads the reading order.
+        let mut left = ui.new_child(UiBuilder::new().id_salt("top_left").max_rect(room).layout(Layout::left_to_right(Align::Center)));
+        if w::button(&mut left, Kind::Secondary, "Open…", "Open a vinyl side", None).clicked() {
+            self.leave(left.ctx(), Leave::Pick);
+        }
+        let name_fits = room.width() - OPEN_W >= 16.0;
+        if let Some(a) = self.audio.as_ref().filter(|_| name_fits) {
+            w::side_name(&mut left, &a.name);
+        }
         let mut transport = ui.new_child(UiBuilder::new().id_salt("top_transport").max_rect(middle).layout(Layout::left_to_right(Align::Center)));
         transport.spacing_mut().item_spacing.x = space::XS;
         if w::icon_button(&mut transport, icons::TO_START, "Go to music start", "Go to music start (Home)", closed).clicked() {
@@ -305,15 +294,48 @@ impl SlicerApp {
         }
         w::time_display(&mut transport, &position, &length, time_w);
 
-        let room = Rect::from_min_max(bar.min, egui::pos2(x - space::M, bar.bottom()));
-        let mut left = ui.new_child(UiBuilder::new().id_salt("top_left").max_rect(room).layout(Layout::left_to_right(Align::Center)));
-        if w::button(&mut left, Kind::Secondary, "Open…", "Open a vinyl side", None).clicked() {
-            self.leave(left.ctx(), Leave::Pick);
+        let part = |ui: &mut Ui, name: &str, rect: Rect| {
+            ui.new_child(UiBuilder::new().scope_id(egui::Id::unique(("top", name))).max_rect(rect).layout(Layout::right_to_left(Align::Center)))
+        };
+        let why = held.or((!self.history.can_undo()).then_some("Nothing to undo"));
+        if w::icon_button(&mut part(ui, "undo", undo_at), icons::UNDO, "Undo", "Undo (Ctrl+Z)", why).clicked() {
+            self.undo();
         }
-        let name_fits = room.width() - OPEN_W >= 16.0;
-        if let Some(a) = self.audio.as_ref().filter(|_| name_fits) {
-            w::side_name(&mut left, &a.name);
+        let why = held.or((!self.history.can_redo()).then_some("Nothing to redo"));
+        if w::icon_button(&mut part(ui, "redo", redo_at), icons::REDO_STEP, "Redo", "Redo (Ctrl+Y)", why).clicked() {
+            self.redo();
         }
+        // A running export stands where it was started.
+        let mut at = part(ui, "export", export_at);
+        at.spacing_mut().item_spacing.x = space::XS;
+        if let Some((text, share, canceled)) = export {
+            let why = canceled.then_some("The export is stopping");
+            if w::bar_progress(&mut at, &text, "One export at a time", share, "Cancel export", why) {
+                self.cancel_export();
+            }
+        } else if w::button(&mut at, Kind::Secondary, "Export…", "Export one file per track", held).clicked() {
+            self.dialog = Some(Dialog::Export);
+        }
+        let (name, dot) = match self.updates.announced() {
+            Some(r) => (format!("Settings, version {} available", r.version), Some(Dot::Changed)),
+            None => ("Settings".to_string(), None),
+        };
+        if w::dot_button(&mut part(ui, "settings", settings_at), icons::SETTINGS, &name, dot, None).clicked() {
+            self.dialog = Some(Dialog::Settings);
+        }
+        let no_file = held.or((self.side_path().is_none()).then_some("The demo side can't be saved"));
+        let why = no_file.or(self.no_kind());
+        let mut at = part(ui, "save", save_at);
+        let (save, options) = w::save_button(&mut at, "Save", "Save cut lists, titles and fault list", "Save options", why, no_file);
+        if save.clicked() {
+            self.save(at.ctx(), None);
+        }
+        let open = std::mem::take(&mut self.open_save_menu).then_some(egui::SetOpenCommand::Bool(true));
+        let mut menu = egui::Popup::menu(&options).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        if open.is_some() {
+            menu = menu.open_memory(open);
+        }
+        menu.show(|ui| self.save_menu(ui));
     }
 
     /// The file types Save writes beside the titles file.
@@ -379,14 +401,14 @@ impl SlicerApp {
         let on = self.audio.is_some() && self.tool == Some(tool);
         let r = w::strip_button(ui, tool.icon(), &name, on, dot, why);
         if r.clicked() {
-            // The panel is drawn once more before it gives way, so that a field being
-            // typed in there is left, not lost.
+            // A field being typed in is left now, not lost with its panel.
             ui.memory_mut(|m| {
                 if let Some(field) = m.focused().filter(|f| *f != r.id) {
                     m.surrender_focus(field);
                 }
             });
             self.tool_clicked = Some(tool);
+            ui.ctx().request_repaint();
         }
     }
 
@@ -430,7 +452,16 @@ impl SlicerApp {
         action: impl FnOnce(&mut Self, &mut Ui),
     ) {
         if ui.ctx().content_rect().height() < metric::SHORT_WINDOW {
-            egui::Panel::bottom(("panel_action", tool))
+            // The body is drawn first, so that Tab reaches it first; the pinned part is
+            // as high as it was in the frame before.
+            let key = egui::Id::unique(("panel_action_h", tool));
+            let height = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(96.0);
+            let mut above = ui.available_rect_before_wrap();
+            above.max.y -= height;
+            scroll_body(&mut ui.new_child(UiBuilder::new().id_salt("panel_body").max_rect(above)), tool, |ui| {
+                body(self, ui);
+            });
+            let pinned = egui::Panel::bottom(("panel_action", tool))
                 .resizable(false)
                 .show_separator_line(false)
                 .frame(egui::Frame::NONE.inner_margin(body_margin(0)))
@@ -438,9 +469,11 @@ impl SlicerApp {
                     ui.set_width(metric::PANEL_W - 2.0 * metric::PANEL_X);
                     ui.push_id(tool, |ui| w::section(ui, false, None, |ui| action(self, ui)));
                 });
-            scroll_body(ui, tool, |ui| {
-                body(self, ui);
-            });
+            let shown = pinned.response.rect.height();
+            if shown != height {
+                ui.data_mut(|d| d.insert_temp(key, shown));
+                ui.ctx().request_discard("the pinned part has another height");
+            }
         } else {
             scroll_body(ui, tool, |ui| {
                 let first = !body(self, ui);
@@ -468,10 +501,10 @@ impl SlicerApp {
         ui.allocate_rect(bar, egui::Sense::hover());
         let narrow = ui.ctx().content_rect().width() < metric::NARROW_WINDOW;
 
-        let mut right = ui.new_child(UiBuilder::new().id_salt("foot_right").max_rect(bar).layout(Layout::right_to_left(Align::Center)));
-        right.spacing_mut().item_spacing.x = space::XS;
-        self.view_controls(&mut right, if narrow { 64.0 } else { 96.0 });
-        let right_edge = right.min_rect().left();
+        // Drawn last, in the order of Tab; its width is known beforehand.
+        let slider_w = if narrow { 64.0 } else { 96.0 };
+        let views_w = w::button_width(ui, "Wave") + slider_w + w::button_width(ui, "Spectrum") + 3.0 * metric::BUTTON_L + 36.0 + space::S + 6.0 * space::XS;
+        let right_edge = bar.right() - views_w;
 
         let room = Rect::from_min_max(bar.min, egui::pos2(right_edge - space::M, bar.bottom()));
         let mut left = ui.new_child(UiBuilder::new().id_salt("foot_left").max_rect(room).layout(Layout::left_to_right(Align::Center)));
@@ -501,6 +534,11 @@ impl SlicerApp {
             let mut ui = ui.new_child(UiBuilder::new().id_salt("foot_state").max_rect(at).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
             w::footer_text(&mut ui, &state);
         }
+
+        let views = Rect::from_min_max(egui::pos2(right_edge, bar.top()), bar.max);
+        let mut right = ui.new_child(UiBuilder::new().id_salt("foot_right").max_rect(views).layout(Layout::left_to_right(Align::Center)));
+        right.spacing_mut().item_spacing.x = space::XS;
+        self.view_controls(&mut right, slider_w);
     }
 
     /// What the footer says about saving. The demo side only knows whether anything was
@@ -520,7 +558,7 @@ impl SlicerApp {
         }
     }
 
-    /// From the right: fit, zoom and the slider from the waveform to the spectrum.
+    /// The slider from the waveform to the spectrum, then zoom and fit.
     fn view_controls(&mut self, ui: &mut Ui, slider_w: f32) {
         let has = self.audio.is_some();
         let dur = self.duration();
@@ -528,21 +566,9 @@ impl SlicerApp {
         let closed = (!has).then_some("Open a side first");
         let out = closed.or(whole.then_some("Whole side is showing"));
         let mid = self.view_start + self.view_len / 2.0;
-        if w::icon_button(ui, icons::FIT, "Fit side", "Fit side to the window", out).clicked() {
-            self.show_range(0.0, dur);
-        }
-        if w::icon_button(ui, icons::ZOOM_IN, "Zoom in", "Zoom in, or use the mouse wheel", closed).clicked() {
-            self.zoom_at(mid, 0.5);
-        }
-        let factor = if has { zoom_text(dur / self.view_len) } else { String::new() };
-        w::footer_value(ui, &factor, 36.0);
-        if w::icon_button(ui, icons::ZOOM_OUT, "Zoom out", "Zoom out, or use the mouse wheel", out).clicked() {
-            self.zoom_at(mid, 2.0);
-        }
-        ui.add_space(space::S);
         ui.add_enabled_ui(has, |ui| {
-            if w::button(ui, Kind::Quiet, "Spectrum", "Spectrum only", None).clicked() {
-                self.spectro_mix = 1.0;
+            if w::button(ui, Kind::Quiet, "Wave", "Waveform only", None).clicked() {
+                self.spectro_mix = 0.0;
                 self.save_window();
             }
             let r = w::mix_slider(ui, &mut self.spectro_mix, slider_w);
@@ -550,11 +576,23 @@ impl SlicerApp {
             if r.drag_stopped() || r.clicked() || (r.changed() && !ui.input(|i| i.pointer.any_down())) {
                 self.save_window();
             }
-            if w::button(ui, Kind::Quiet, "Wave", "Waveform only", None).clicked() {
-                self.spectro_mix = 0.0;
+            if w::button(ui, Kind::Quiet, "Spectrum", "Spectrum only", None).clicked() {
+                self.spectro_mix = 1.0;
                 self.save_window();
             }
         });
+        ui.add_space(space::S);
+        if w::icon_button(ui, icons::ZOOM_OUT, "Zoom out", "Zoom out, or use the mouse wheel", out).clicked() {
+            self.zoom_at(mid, 2.0);
+        }
+        let factor = if has { zoom_text(dur / self.view_len) } else { String::new() };
+        w::footer_value(ui, &factor, 36.0);
+        if w::icon_button(ui, icons::ZOOM_IN, "Zoom in", "Zoom in, or use the mouse wheel", closed).clicked() {
+            self.zoom_at(mid, 0.5);
+        }
+        if w::icon_button(ui, icons::FIT, "Fit side", "Fit side to the window", out).clicked() {
+            self.show_range(0.0, dur);
+        }
     }
 
     // ------------------------------------------------------------------ empty start

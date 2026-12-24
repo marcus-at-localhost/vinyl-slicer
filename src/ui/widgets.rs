@@ -64,9 +64,24 @@ fn corner(radius: u8) -> CornerRadius {
     CornerRadius::same(radius)
 }
 
+fn last_focus() -> Id {
+    Id::unique("last_focus")
+}
+
+/// Notes at the end of a frame what has the focus.
+pub fn remember_focus(ctx: &egui::Context) {
+    let focused = ctx.memory(|m| m.focused());
+    ctx.data_mut(|d| d.insert_temp(last_focus(), focused));
+}
+
 /// The focus ring around `rect`. It may reach a little outside the clip rectangle, so
 /// that a control flush with a scroll area or panel edge keeps its ring in the margin.
 fn ring(ui: &Ui, rect: Rect) {
+    // What has just been reached is scrolled into view.
+    let focused = ui.memory(|m| m.focused());
+    if ui.data(|d| d.get_temp::<Option<Id>>(last_focus())) != Some(focused) {
+        ui.scroll_to_rect(rect.expand(RING + RING_W), None);
+    }
     let mut p = painter(ui);
     p.set_clip_rect(ui.clip_rect().expand(RING + RING_W + 0.5));
     p.rect_stroke(rect.expand(RING), corner(metric::RADIUS + RING as u8), Stroke::new(RING_W, color::FOCUS), StrokeKind::Outside);
@@ -95,6 +110,22 @@ pub enum Kind {
     Secondary,
     /// No fill until hovered.
     Quiet,
+}
+
+/// How wide `button` draws `text`.
+pub fn button_width(ui: &Ui, text: &str) -> f32 {
+    ui.painter().layout_no_wrap(text.to_owned(), theme::heading(), Color32::PLACEHOLDER).size().x + 2.0 * space::M
+}
+
+/// The buttons of a dialog, each (kind, text, tooltip, why it is off). They are given
+/// from left to right, which is the order of Tab, in a row that is filled from the right.
+pub fn button_row(ui: &mut Ui, buttons: &[(Kind, &str, &str, Option<&str>)]) -> Vec<Response> {
+    let gaps = ui.spacing().item_spacing.x * buttons.len().saturating_sub(1) as f32;
+    let width = buttons.iter().map(|b| button_width(ui, b.1)).sum::<f32>() + gaps;
+    ui.allocate_ui_with_layout(Vec2::new(width, metric::BUTTON_H), Layout::left_to_right(Align::Center), |ui| {
+        buttons.iter().map(|&(kind, text, tip, why)| button(ui, kind, text, tip, why)).collect()
+    })
+    .inner
 }
 
 fn text_button(ui: &mut Ui, kind: Kind, text: &str, tip: &str, why: Option<&str>, wide: bool) -> Response {
@@ -216,10 +247,17 @@ pub fn strip_button(ui: &mut Ui, icon: &str, name: &str, on: bool, dot: Option<D
     tooltip(r, name, why)
 }
 
+/// The width of the arrow of `save_button`.
+const ARROW_W: f32 = 24.0;
+
+/// How wide `save_button` draws.
+pub fn save_button_width(ui: &Ui, text: &str) -> f32 {
+    button_width(ui, text) + 1.0 + ARROW_W
+}
+
 /// Save and, beside it, the arrow that picks what it writes, each with its own reason
 /// to be off. Returns both.
 pub fn save_button(ui: &mut Ui, text: &str, tip: &str, arrow: &str, why: Option<&str>, arrow_why: Option<&str>) -> (Response, Response) {
-    const ARROW_W: f32 = 24.0;
     let galley = ui.painter().layout_no_wrap(text.to_owned(), theme::heading(), Color32::PLACEHOLDER);
     let main_w = galley.size().x + 2.0 * space::M;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(main_w + 1.0 + ARROW_W, metric::BUTTON_L), Sense::hover());
@@ -373,13 +411,31 @@ pub fn clip_light(ui: &mut Ui, clipped: bool) -> Response {
 
 /// The slider from the waveform (0) to the spectrum (1); double-click for the middle.
 pub fn mix_slider(ui: &mut Ui, mix: &mut f32, width: f32) -> Response {
-    let r = ui
+    let before = *mix;
+    let mut r = ui
         .scope(|ui| {
             ui.spacing_mut().slider_width = width;
             ui.add(egui::Slider::new(mix, 0.0..=1.0).show_value(false).trailing_fill(false))
         })
         .inner;
+    // Where a drag began, for Esc to go back to.
+    let key = r.id.with("before");
+    if !ui.input(|i| i.pointer.any_down()) {
+        ui.data_mut(|d| d.remove::<f32>(key));
+    } else if ui.input(|i| i.key_pressed(Key::Escape)) {
+        if let Some(start) = ui.data(|d| d.get_temp::<f32>(key)) {
+            *mix = start;
+            r.mark_changed();
+        }
+    } else if r.is_pointer_button_down_on() {
+        ui.data_mut(|d| {
+            d.get_temp_mut_or(key, before);
+        });
+    }
     ui.ctx().accesskit_node_builder(r.id, |node| node.set_label("Wave to Spectrum"));
+    if r.has_focus() {
+        ring(ui, r.rect);
+    }
     let mut r = tooltip(r, "Wave to Spectrum, double-click for both", None);
     if r.double_clicked() {
         *mix = 0.5;
@@ -691,6 +747,12 @@ pub fn slider(ui: &mut Ui, spec: &SliderSpec, value: &mut f64, why: Option<&str>
     }
     let r = part.interact(rail, id.with("rail"), Sense::click_and_drag());
 
+    // Esc cancels a drag, which egui then ends: the value goes back.
+    if let Some(g) = gesture.as_mut().filter(|_| enabled && ui.input(|i| i.key_pressed(Key::Escape) && i.pointer.any_down())) {
+        *value = g.start;
+        g.clicked = None;
+    }
+
     let mut held = false;
     if enabled {
         if r.is_pointer_button_down_on() || r.clicked() {
@@ -929,6 +991,12 @@ pub fn bar_progress(ui: &mut Ui, text: &str, tip: &str, share: Option<f32>, canc
     clicked
 }
 
+/// How wide `bar_progress` draws, with its bar or without.
+pub fn bar_progress_width(ui: &Ui, text: &str, bar: bool) -> f32 {
+    let text = ui.painter().layout_no_wrap(text.to_owned(), theme::small(), Color32::PLACEHOLDER).size().x;
+    metric::BUTTON_L + space::XS + text + if bar { 64.0 + space::XS } else { 0.0 }
+}
+
 /// An outline over the whole window with `text` in its middle.
 pub fn drop_outline(ctx: &egui::Context, text: &str) {
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("drop_overlay")));
@@ -970,7 +1038,15 @@ fn labeled_field(ui: &mut Ui, label: &str, tip: &str, hint: &str, text: &mut Str
 /// Drops what the field of a `text_row` or `secret_row` keeps between frames, the undo
 /// history among it.
 pub fn forget_row(ctx: &egui::Context, label: &str) {
-    ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(row_id(label)));
+    ctx.data_mut(|d| {
+        d.remove::<egui::text_edit::TextEditState>(row_id(label));
+        d.remove::<String>(before_typing(row_id(label)));
+    });
+}
+
+/// Where the text of a field is kept as it was when the field got the focus.
+fn before_typing(id: Id) -> Id {
+    id.with("before")
 }
 
 fn row_id(label: &str) -> Id {
@@ -1002,11 +1078,21 @@ pub fn drop_down(ui: &mut Ui, label: &str, chosen: Option<usize>, options: &[Str
         ui.ctx().accesskit_node_builder(r.id, |node| {
             node.set_label(format!("{label}: {now}"));
         });
+        ui.data_mut(|d| d.insert_temp(r.id, DropDown));
         if r.has_focus() {
             ring(ui, r.rect);
         }
     });
     picked
+}
+
+/// Marks the id of a drop-down.
+#[derive(Clone, Copy)]
+struct DropDown;
+
+/// Whether a drop-down has the focus: it takes its own keys.
+pub fn drop_down_focused(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| m.focused()).is_some_and(|id| ctx.data(|d| d.get_temp::<DropDown>(id)).is_some())
 }
 
 /// A fact: label left, value right. A long value is cut with `…`.
@@ -1054,6 +1140,13 @@ pub fn panel_header(ui: &mut Ui, title: &str, icons: impl FnOnce(&mut Ui)) {
             icons(ui);
         });
     });
+}
+
+/// Icon buttons of a panel header that `add` adds from left to right, in the order of
+/// Tab, where the header fills from the right.
+pub fn icons_in_order(ui: &mut Ui, count: usize, add: impl FnOnce(&mut Ui)) {
+    let width = count as f32 * (metric::BUTTON_L + ui.spacing().item_spacing.x) - ui.spacing().item_spacing.x;
+    ui.allocate_ui_with_layout(Vec2::new(width, metric::BUTTON_L), Layout::left_to_right(Align::Center), add);
 }
 
 /// One step of a panel: divided from the one above by a line, unless it is the first;
@@ -1305,6 +1398,7 @@ fn boxed_field(ui: &mut Ui, cell: Rect, id: Id, name: &str, hint: &str, text: &m
         .stroke(Stroke::new(1.0, edge))
         .corner_radius(corner(metric::RADIUS))
         .inner_margin(Margin::symmetric(CELL_PAD as i8 - 1, 0));
+    let before = text.clone();
     let mut elided = false;
     let mut cut_short = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
         let mut job = egui::text::LayoutJob::simple_singleline(text.as_str().to_owned(), theme::body(), color::TEXT);
@@ -1337,6 +1431,15 @@ fn boxed_field(ui: &mut Ui, cell: Rect, id: Id, name: &str, hint: &str, text: &m
         })
         .inner;
     ui.ctx().accesskit_node_builder(id, |node| node.set_label(name));
+    // Esc ends typing without applying it.
+    if r.gained_focus() {
+        ui.data_mut(|d| d.insert_temp(before_typing(id), before));
+    } else if r.lost_focus() {
+        let kept = ui.data_mut(|d| d.remove_temp::<String>(before_typing(id)));
+        if let Some(kept) = kept.filter(|_| ui.input(|i| i.key_pressed(Key::Escape))) {
+            *text = kept;
+        }
+    }
     if r.has_focus() {
         ring(ui, cell);
     }

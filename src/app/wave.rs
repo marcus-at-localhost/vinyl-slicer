@@ -127,8 +127,16 @@ impl SlicerApp {
 
         // Interaction over flags and lane.
         let area = Rect::from_min_max(flags.min, lane.max);
-        let resp = ui.interact(area, ui.scope_id().with("wave"), Sense::click_and_drag());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Waveform"));
+        // No stop for Tab: what the pointer does here has its keys and fields elsewhere.
+        let resp = ui.interact(area, ui.scope_id().with("wave"), Sense::CLICK | Sense::DRAG);
+        let track = self.selected.filter(|i| *i < slices.len());
+        let track = track.map_or("no track selected".into(), |i| format!("track {} of {} selected", i + 1, slices.len()));
+        let value = format!("Playhead {}, {track}", fmt_time(self.player.position()));
+        resp.widget_info(|| {
+            let mut info = egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Waveform");
+            info.current_text_value = Some(value.clone());
+            info
+        });
         let handles: Vec<(Handle, f64)> = slices.iter().enumerate().flat_map(|(i, r)| [(Handle::Start(i), r.0), (Handle::End(i), r.1)]).collect();
         // Start flags hang right of their line, end flags left, so close markers can
         // each be grabbed by their own flag.
@@ -667,7 +675,7 @@ impl SlicerApp {
         painter.rect_stroke(view, CornerRadius::same(metric::RADIUS), Stroke::new(1.0, color::ACCENT), StrokeKind::Inside);
         let px = x_of(self.player.position());
         outlined_line(&painter, [Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())], Stroke::new(1.0, color::TEXT));
-        let resp = ui.interact(rect, ui.scope_id().with("overview"), Sense::click_and_drag());
+        let resp = ui.interact(rect, ui.scope_id().with("overview"), Sense::CLICK | Sense::DRAG);
         let resp = pointer_tip(resp, "Click or drag to move the view");
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Overview"));
         if resp.clicked() || resp.dragged() {

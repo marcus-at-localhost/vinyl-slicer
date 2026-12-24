@@ -34,9 +34,6 @@ fn toast_text(app: &SlicerApp) -> &str {
 pub(super) fn window(app: SlicerApp, size: [f32; 2]) -> Harness<'static, SlicerApp> {
     Harness::builder()
         .with_size(size)
-        // Off while the text fields have no accessible names (the harness would panic);
-        // Task 12 of the redesign turns it on.
-        .with_accessibility_check(false)
         .with_context_setup(crate::ui::theme::apply)
         .build_ui_state(|ui, app: &mut SlicerApp| app.draw(ui), app)
 }
@@ -5346,5 +5343,590 @@ fn an_export_removes_the_old_temporary_files_of_a_killed_run() {
     wait_export(&mut w);
     assert!(!stale.exists());
     assert_eq!(files_in(&out).len(), 5);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// ------------------------------------------------------------------ keyboard and names
+
+/// Gives the control called `name` the keyboard focus, as a screen reader would.
+fn focus(w: &mut Side, name: &str) {
+    w.get_by_label(name).focus();
+    w.run_steps(3);
+}
+
+/// The names of what has the focus.
+fn focused(w: &Side) -> Vec<String> {
+    w.query_all_by(|n| n.is_focused()).filter_map(|n| n.accesskit_node().label()).collect()
+}
+
+fn has_focus(w: &Side, name: &str) -> bool {
+    focused(w).iter().any(|n| n == name)
+}
+
+fn press(w: &mut Side, key: egui::Key) {
+    w.key_press(key);
+    w.run_steps(3);
+}
+
+fn ctrl(w: &mut Side, key: egui::Key) {
+    w.key_press_modifiers(egui::Modifiers::COMMAND, key);
+    w.run_steps(3);
+}
+
+/// The person holds `key` for a few repeats and lets go.
+fn hold_key(w: &mut Side, key: egui::Key, modifiers: egui::Modifiers) {
+    for _ in 0..4 {
+        w.key_down_modifiers(modifiers, key);
+        w.step();
+    }
+    w.key_up_modifiers(modifiers, key);
+    w.run_steps(3);
+}
+
+/// A side with a step to take back.
+fn app_with_a_step() -> SlicerApp {
+    let mut app = demo_app();
+    app.add_cut(second_track_middle(&app));
+    app
+}
+
+#[test]
+fn space_plays_once_with_a_button_focused() {
+    let app = app_with_a_step();
+    let cuts = app.cuts.len();
+    let mut w = drawn(app, [1440.0, 900.0]);
+    for name in ["Undo", "Level and threshold", "Leave out", "Repair"] {
+        focus(&mut w, name);
+        let (toggles, level, pauses, tool) = (w.state().player.toggles, w.state().level_on, w.state().settings.gapless, w.state().tool);
+        press(&mut w, egui::Key::Space);
+        assert_eq!(w.state().player.toggles, toggles + 1, "{name}");
+        assert_eq!(w.state().cuts.len(), cuts, "{name}: nothing is undone");
+        assert_eq!((w.state().level_on, w.state().settings.gapless, w.state().tool), (level, pauses, tool), "{name} is not pressed");
+    }
+    // Enter presses, and Space does not type it away.
+    focus(&mut w, "Undo");
+    let toggles = w.state().player.toggles;
+    press(&mut w, egui::Key::Enter);
+    assert_eq!((w.state().cuts.len(), w.state().player.toggles), (cuts - 1, toggles));
+}
+
+#[test]
+fn space_types_a_space_in_a_field() {
+    let mut w = drawn(demo_app(), [1440.0, 900.0]);
+    w.get_by_label("Title of track 2").click();
+    w.run_steps(3);
+    ctrl(&mut w, egui::Key::A);
+    w.get_by_label("Title of track 2").type_text("Low");
+    w.run_steps(2);
+    w.key_press(egui::Key::Space);
+    w.get_by_label("Title of track 2").type_text(" ");
+    w.run_steps(3);
+    assert_eq!(w.state().player.toggles, 0);
+    assert_eq!(w.state().titles[1], "Low ");
+}
+
+#[test]
+fn space_plays_in_a_dialog_and_enter_presses_its_checkbox() {
+    let mut app = demo_app();
+    app.dialog = Some(Dialog::Export);
+    let fades = app.fades;
+    let mut w = drawn(app, [1440.0, 900.0]);
+    focus(&mut w, "Fade cuts, 10 ms");
+    press(&mut w, egui::Key::Space);
+    assert_eq!((w.state().player.toggles, w.state().fades), (1, fades));
+    press(&mut w, egui::Key::Enter);
+    assert_eq!((w.state().player.toggles, w.state().fades), (1, !fades));
+}
+
+#[test]
+fn keys_typed_into_a_field_are_no_shortcuts() {
+    let mut app = app_with_a_step();
+    app.add_fault(20.0, 21.0);
+    app.selected = Some(2);
+    let (cuts, faults) = (app.cuts.len(), app.faults.len());
+    let mut w = drawn(app, [1440.0, 900.0]);
+    w.get_by_label("Title of track 2").click();
+    // Long enough for the field to keep what it held.
+    w.run_steps(12);
+    let before = w.state().titles[1].clone();
+    w.get_by_label("Title of track 2").type_text("x");
+    w.run_steps(12);
+    ctrl(&mut w, egui::Key::Z);
+    assert_eq!(w.state().titles[1], before, "the text is undone");
+    assert_eq!((w.state().cuts.len(), w.state().faults.len()), (cuts, faults), "and nothing else");
+    for key in [egui::Key::Delete, egui::Key::M, egui::Key::Home, egui::Key::ArrowUp, egui::Key::ArrowDown] {
+        press(&mut w, key);
+    }
+    assert_eq!((w.state().cuts.len(), w.state().faults.len(), w.state().selected), (cuts, faults, Some(1)));
+}
+
+#[test]
+fn a_drop_down_takes_no_shortcut() {
+    let mut app = titles_app("");
+    app.set_release(super::titles::demo_release(&[3, 3, 3, 3]));
+    app.add_fault(20.0, 21.0);
+    app.tool = Some(Tool::Titles);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    let name = w.get_by_label_contains("Side in file: ").accesskit_node().label().unwrap();
+    focus(&mut w, &name);
+    let (faults, cuts, pos) = (w.state().faults.len(), w.state().cuts.len(), w.state().player.position());
+    for key in [egui::Key::Delete, egui::Key::M, egui::Key::Home] {
+        press(&mut w, key);
+    }
+    assert_eq!((w.state().faults.len(), w.state().cuts.len(), w.state().player.position()), (faults, cuts, pos));
+    press(&mut w, egui::Key::Space);
+    assert_eq!(w.state().player.toggles, 1, "Space has one rule");
+}
+
+#[test]
+fn arrows_belong_to_the_focused_slider() {
+    let mut app = demo_app();
+    app.add_fault(20.0, 21.0);
+    app.selected = Some(2);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    focus(&mut w, "Crossfade");
+    let before = w.state().faults[0].xfade_ms;
+    press(&mut w, egui::Key::ArrowDown);
+    assert!(w.state().faults[0].xfade_ms < before);
+    assert_eq!(w.state().selected, Some(2));
+    assert!(has_focus(&w, "Crossfade"));
+    focus(&mut w, "Zoom in");
+    press(&mut w, egui::Key::ArrowDown);
+    assert_eq!(w.state().selected, Some(2), "a control has the focus");
+}
+
+#[test]
+fn the_shortcuts_work_with_a_button_focused() {
+    let mut app = app_with_a_step();
+    app.player.seek(30.0);
+    let cuts = app.cuts.len();
+    let mut w = drawn(app, [1440.0, 900.0]);
+    focus(&mut w, "Zoom in");
+    press(&mut w, egui::Key::Home);
+    assert!((w.state().player.position() - w.state().side_start).abs() < 0.001);
+    ctrl(&mut w, egui::Key::Z);
+    assert_eq!(w.state().cuts.len(), cuts - 1);
+    ctrl(&mut w, egui::Key::Y);
+    assert_eq!(w.state().cuts.len(), cuts);
+    ctrl(&mut w, egui::Key::Z);
+    w.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z);
+    w.run_steps(3);
+    assert_eq!(w.state().cuts.len(), cuts, "Ctrl+Shift+Z is redo too");
+    w.state_mut().selected = Some(2);
+    press(&mut w, egui::Key::Delete);
+    assert_eq!(w.state().cuts.len(), cuts - 1);
+    let (s, e) = w.state().slices()[1];
+    w.state_mut().player.seek((s + e) / 2.0);
+    press(&mut w, egui::Key::M);
+    assert_eq!(w.state().cuts.len(), cuts);
+}
+
+#[test]
+fn delete_takes_the_fault_first() {
+    let mut app = demo_app();
+    app.add_fault(20.0, 21.0);
+    app.selected = Some(2);
+    let cuts = app.cuts.len();
+    let mut w = drawn(app, [1440.0, 900.0]);
+    press(&mut w, egui::Key::Delete);
+    assert_eq!((w.state().faults.len(), w.state().cuts.len()), (0, cuts));
+    press(&mut w, egui::Key::Delete);
+    assert_eq!(w.state().cuts.len(), cuts - 1);
+}
+
+#[test]
+fn escape_closes_the_topmost_thing() {
+    let dir = settings_folder("esc");
+    let mut app = saving_app(&dir);
+    app.add_fault(20.0, 21.0);
+    app.selected = Some(2);
+    app.tool = Some(Tool::Repair);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(w.state().selected_fault.is_some());
+    let start = w.state().slices()[2].0;
+    let from = at(&w, start, true) + egui::vec2(8.0, 0.0);
+    drag(&mut w, from, from + egui::vec2(60.0, 0.0));
+    assert!(w.state().slices()[2].0 > start);
+    press(&mut w, egui::Key::Escape);
+    assert_eq!(w.state().slices()[2].0, start, "the drag first");
+    assert!(w.state().selected_fault.is_some());
+    release(&mut w, from);
+
+    focus(&mut w, "Save options");
+    press(&mut w, egui::Key::Enter);
+    assert!(w.query_by_label("CUE sheet").is_some(), "the menu is open");
+    press(&mut w, egui::Key::Escape);
+    assert!(w.query_by_label("CUE sheet").is_none());
+    assert!(w.state().selected_fault.is_some() && w.state().tool == Some(Tool::Repair));
+
+    w.state_mut().dialog = Some(Dialog::Export);
+    w.run_steps(3);
+    press(&mut w, egui::Key::Escape);
+    assert_eq!(w.state().dialog, None);
+    assert!(w.state().selected_fault.is_some());
+
+    press(&mut w, egui::Key::Escape);
+    assert_eq!(w.state().selected_fault, None);
+    assert_eq!(w.state().tool, Some(Tool::Repair));
+    press(&mut w, egui::Key::Escape);
+    assert_eq!(w.state().tool, None, "then the panel");
+    assert_eq!(w.state().selected, Some(2));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The field called `name`, not the label above it.
+fn typed_field<'a>(w: &'a Side, name: &'a str) -> egui_kittest::Node<'a> {
+    w.get_by_role_and_label(egui::accesskit::Role::TextInput, name)
+}
+
+#[test]
+fn escape_ends_typing_first_and_applies_nothing() {
+    let mut app = demo_app();
+    app.titles[1] = "Low Water".into();
+    app.history.reset(app.doc());
+    app.tool = Some(Tool::Titles);
+    let album = app.album.clone();
+    let mut w = drawn(app, [1440.0, 900.0]);
+    for name in ["Title of track 2", "Artist - Album", "Start of track 2"] {
+        let start = w.state().slices()[1].0;
+        typed_field(&w, name).click();
+        w.run_steps(3);
+        ctrl(&mut w, egui::Key::A);
+        typed_field(&w, name).type_text("77");
+        w.run_steps(3);
+        press(&mut w, egui::Key::Escape);
+        assert_eq!(w.state().titles[1], "Low Water", "{name}");
+        assert_eq!(w.state().album, album, "{name}");
+        assert_eq!(w.state().slices()[1].0, start, "{name}");
+        assert_eq!(w.state().tool, Some(Tool::Titles), "{name}: one thing per press");
+        assert!(!w.ctx.text_edit_focused(), "{name}");
+    }
+    assert!(!w.state().history.can_undo(), "nothing was a step");
+}
+
+#[test]
+fn escape_cancels_a_slider_drag_and_closes_nothing() {
+    let mut w = drawn(demo_app(), [1440.0, 900.0]);
+    let before = w.state().settings.sensitivity;
+    let r = w.get_by_label("Sensitivity").rect();
+    w.drag_at(r.center());
+    w.run_steps(2);
+    w.hover_at(egui::pos2(r.right() - 10.0, r.center().y));
+    w.run_steps(2);
+    assert_ne!(w.state().settings.sensitivity, before);
+    press(&mut w, egui::Key::Escape);
+    assert_eq!(w.state().settings.sensitivity, before);
+    assert_eq!(w.state().tool, Some(Tool::Split));
+    w.hover_at(egui::pos2(r.left() + 10.0, r.center().y));
+    w.run_steps(2);
+    assert_eq!(w.state().settings.sensitivity, before, "the canceled drag stays canceled");
+    w.drop_at(r.center());
+    w.run_steps(12);
+    assert_eq!(w.state().settings.sensitivity, before);
+    assert!(!w.state().history.can_undo());
+}
+
+#[test]
+fn escape_cancels_a_drag_of_the_view_slider() {
+    let mut w = drawn(demo_app(), [1440.0, 900.0]);
+    let before = w.state().spectro_mix;
+    let r = w.get_by_label("Wave to Spectrum").rect();
+    w.drag_at(r.center());
+    w.run_steps(2);
+    w.hover_at(egui::pos2(r.right() - 2.0, r.center().y));
+    w.run_steps(2);
+    assert_ne!(w.state().spectro_mix, before);
+    press(&mut w, egui::Key::Escape);
+    assert_eq!(w.state().spectro_mix, before);
+    assert_eq!(w.state().tool, Some(Tool::Split));
+    w.drop_at(r.center());
+    w.run_steps(3);
+    assert_eq!(w.state().spectro_mix, before);
+}
+
+#[test]
+fn escape_means_the_safe_answer_in_the_questions() {
+    let dir = settings_folder("esc-questions");
+    let replace = Dialog::Replace { files: vec!["Side A.cue".into()], then: super::save::Then::Save(None) };
+    for dialog in [Dialog::Unsaved(Leave::Close), replace, Dialog::CancelExport] {
+        let mut app = saving_app(&dir);
+        cut_and_mark(&mut app);
+        app.export_job = Some(Arc::new(Mutex::new(ExportStatus { total: 5, ..Default::default() })));
+        app.dialog = Some(dialog.clone());
+        let mut w = drawn(app, [1440.0, 900.0]);
+        let safe = if dialog == Dialog::CancelExport { "Keep exporting" } else { "Cancel" };
+        assert_eq!(focused(&w), [safe], "{dialog:?} starts on the safe button");
+        press(&mut w, egui::Key::Escape);
+        assert_eq!(w.state().dialog, None, "{dialog:?}");
+        assert!(!w.state().closing);
+        assert!(!w.state().export_job.as_ref().unwrap().lock().unwrap().cancel.load(std::sync::atomic::Ordering::Relaxed));
+    }
+    assert!(files_in(&dir).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn keys_do_not_act_behind_a_menu() {
+    let dir = settings_folder("menu-keys");
+    let mut app = saving_app(&dir);
+    cut_and_mark(&mut app);
+    let (cuts, faults) = (app.cuts.len(), app.faults.len());
+    let mut w = drawn(app, [1440.0, 900.0]);
+    focus(&mut w, "Save options");
+    press(&mut w, egui::Key::Enter);
+    for key in [egui::Key::Delete, egui::Key::M, egui::Key::ArrowDown] {
+        press(&mut w, key);
+    }
+    ctrl(&mut w, egui::Key::Z);
+    assert_eq!((w.state().cuts.len(), w.state().faults.len()), (cuts, faults));
+    press(&mut w, egui::Key::Space);
+    assert_eq!(w.state().player.toggles, 1);
+    // Tab goes into the menu, and Esc goes back to its arrow.
+    focus(&mut w, "Save options");
+    press(&mut w, egui::Key::Tab);
+    assert_eq!(focused(&w), ["CUE sheet"]);
+    press(&mut w, egui::Key::Escape);
+    assert_eq!(focused(&w), ["Save options"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_dialog_takes_the_focus_and_gives_it_back() {
+    let dir = settings_folder("focus");
+    for (opener, first) in [("Export…", "FLAC"), ("Settings", "Discogs token")] {
+        let mut app = saving_app(&dir);
+        app.format = Format::Flac;
+        let mut w = drawn(app, [1440.0, 900.0]);
+        focus(&mut w, opener);
+        press(&mut w, egui::Key::Enter);
+        assert!(w.state().dialog.is_some(), "{opener}");
+        assert_eq!(focused(&w), [first], "{opener}");
+        for _ in 0..20 {
+            press(&mut w, egui::Key::Tab);
+            assert!(!has_focus(&w, "Open…") && !has_focus(&w, opener) && focused(&w).len() == 1, "{opener}: {:?}", focused(&w));
+        }
+        answer(&mut w, "Cancel");
+        w.run_steps(3);
+        assert_eq!(w.state().dialog, None);
+        assert_eq!(focused(&w), [opener]);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The names Tab goes through, from the start until it comes round.
+fn tab_order(w: &mut Side) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    for _ in 0..80 {
+        press(w, egui::Key::Tab);
+        let now = focused(w);
+        assert!(now.len() <= 1, "{now:?}");
+        let Some(name) = now.into_iter().next() else { continue };
+        if seen.first() == Some(&name) {
+            break;
+        }
+        seen.push(name);
+    }
+    seen
+}
+
+#[track_caller]
+fn in_order(seen: &[String], names: &[&str]) {
+    let at: Vec<usize> = names.iter().map(|n| seen.iter().position(|s| s == n).unwrap_or_else(|| panic!("{n} is not reached: {seen:?}"))).collect();
+    assert!(at.is_sorted(), "{names:?} not in this order: {seen:?}");
+}
+
+#[test]
+fn tab_follows_the_reading_order() {
+    let dir = settings_folder("tab");
+    for height in [900.0, 700.0] {
+        let mut app = saving_app(&dir);
+        cut_and_mark(&mut app);
+        app.tool = Some(Tool::Split);
+        app.edited = true;
+        app.meter.clipped = true;
+        let mut w = drawn(app, [1440.0, height]);
+        let seen = tab_order(&mut w);
+        in_order(&seen, &[
+            "Open…", "Go to music start", "Play", "Undo", "Export…", "Settings", "Save", "Save options",
+            "Play track", "Join with previous", "Track 1", "Title of track 1", "Start of track 1", "End of track 1", "Track 2",
+            "Reset", "Track count", "Track count, type a value", "Sensitivity", "Level and threshold", "Split again",
+            "Split, changed", "Repair, changed", "Titles", "File info",
+            "Clip, clipped", "Wave", "Wave to Spectrum", "Spectrum", "Zoom in",
+        ]);
+        assert_eq!(seen.first().map(String::as_str), Some("Open…"));
+    }
+    let mut app = saving_app(&dir);
+    app.tool = Some(Tool::Repair);
+    app.add_fault(20.0, 21.0);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    in_order(&tab_order(&mut w), &["End of track 1", "Bypass", "Load fault list…", "Start", "Recorded", "Remove mark", "Mark at playhead", "Find skips"]);
+    w.state_mut().dialog = Some(Dialog::Unsaved(Leave::Close));
+    w.run_steps(3);
+    // It starts on Cancel, so Tab comes round to it last.
+    assert_eq!(tab_order(&mut w), ["Don't save", "Save", "Cancel"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_panel_opened_by_key_keeps_the_focus_on_its_tool() {
+    let mut w = drawn(demo_app(), [1440.0, 900.0]);
+    focus(&mut w, "Repair");
+    press(&mut w, egui::Key::Enter);
+    assert_eq!(w.state().tool, Some(Tool::Repair));
+    assert_eq!(focused(&w), ["Repair"]);
+    press(&mut w, egui::Key::Enter);
+    assert_eq!(w.state().tool, None);
+    assert_eq!(focused(&w), ["Repair"]);
+}
+
+#[test]
+fn a_focused_control_scrolls_into_view() {
+    let mut w = drawn(demo_app(), [960.0, 600.0]);
+    let limit = split_again(&w).top();
+    for _ in 0..80 {
+        press(&mut w, egui::Key::Tab);
+        if has_focus(&w, "Level and threshold") {
+            break;
+        }
+    }
+    let at = w.get_by_label("Level and threshold").rect();
+    assert!(at.bottom() <= limit, "{at:?} is behind the pinned part at {limit}");
+}
+
+#[test]
+fn a_held_key_repeats_only_arrows_and_undo() {
+    let mut app = demo_app();
+    for t in [20.0, 40.0, 60.0] {
+        app.add_fault(t, t + 1.0);
+    }
+    app.select_fault(None, false);
+    app.selected = Some(4);
+    let cuts = app.cuts.len();
+    let mut w = drawn(app, [1440.0, 900.0]);
+    hold_key(&mut w, egui::Key::Space, egui::Modifiers::NONE);
+    assert_eq!(w.state().player.toggles, 1);
+    hold_key(&mut w, egui::Key::Delete, egui::Modifiers::NONE);
+    assert_eq!(w.state().cuts.len(), cuts - 1);
+    let (s, e) = w.state().slices()[0];
+    w.state_mut().player.seek(s + (e - s) / 2.0);
+    hold_key(&mut w, egui::Key::M, egui::Modifiers::NONE);
+    assert_eq!(w.state().cuts.len(), cuts);
+    w.state_mut().selected = Some(4);
+    hold_key(&mut w, egui::Key::ArrowUp, egui::Modifiers::NONE);
+    assert_eq!(w.state().selected, Some(0));
+    ctrl(&mut w, egui::Key::Z);
+    ctrl(&mut w, egui::Key::Z);
+    focus(&mut w, "Redo");
+    // Enter on a button presses it once.
+    let steps = w.state().cuts.len();
+    hold_key(&mut w, egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(w.state().cuts.len().abs_diff(steps), 1);
+    // As in 0.7.0: a held Ctrl+Z goes on.
+    while w.state().history.can_redo() {
+        w.state_mut().redo();
+    }
+    hold_key(&mut w, egui::Key::Z, egui::Modifiers::COMMAND);
+    let mut undone = 0;
+    while w.state().history.can_redo() {
+        w.state_mut().redo();
+        undone += 1;
+    }
+    assert!(undone > 1, "{undone}");
+}
+
+#[test]
+fn the_waveform_says_where_it_is() {
+    let mut app = demo_app();
+    app.selected = Some(2);
+    app.player.seek(41.3);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    let value = |w: &Side| w.get_by_label("Waveform").accesskit_node().value();
+    assert_eq!(value(&w).as_deref(), Some("Playhead 0:41.30, track 3 of 5 selected"));
+    w.state_mut().selected = None;
+    w.run_steps(2);
+    assert_eq!(value(&w).as_deref(), Some("Playhead 0:41.30, no track selected"));
+}
+
+/// Every control of what `app` shows has a name, and what takes a click is at least 24 by
+/// 24. Gives the app back, which is slow to make.
+#[track_caller]
+fn all_named(app: SlicerApp, size: [f32; 2], menu: bool) -> SlicerApp {
+    let mut w = drawn(app, size);
+    if menu {
+        button(&w, "Save options").click();
+        w.run_steps(3);
+    }
+    assert_eq!(w.unnamed_widgets(), Vec::<String>::new());
+    use egui::accesskit::Role;
+    let clickable = [Role::Button, Role::CheckBox, Role::Slider, Role::TextInput, Role::PasswordInput, Role::ComboBox];
+    let small: Vec<String> = w
+        .root()
+        .children_recursive()
+        .filter(|n| clickable.contains(&n.accesskit_node().role()) && !n.accesskit_node().is_hidden())
+        .filter_map(|n| {
+            let r = n.rect();
+            (r.width() < 23.9 || r.height() < 23.9).then(|| format!("{:?} {:?}", n.accesskit_node().label(), r.size()))
+        })
+        .collect();
+    assert_eq!(small, Vec::<String>::new());
+    std::mem::replace(w.state_mut(), SlicerApp::fresh(None))
+}
+
+#[test]
+fn every_control_has_a_name() {
+    let dir = settings_folder("names");
+    let mut app = saving_app(&dir);
+    cut_and_mark(&mut app);
+    app.selected = Some(1);
+    app.meter.clipped = true;
+    for size in [[960.0, 600.0], [1440.0, 2000.0]] {
+        for tool in [Some(Tool::Split), Some(Tool::Repair), Some(Tool::Titles), Some(Tool::Info), None] {
+            app.tool = tool;
+            app = all_named(app, size, false);
+        }
+        app = all_named(app, size, true);
+        app.tool = Some(Tool::Split);
+        app.updates.found = Some(super::updates::demo_found());
+        let replace = Dialog::Replace { files: vec!["Side A.cue".into()], then: super::save::Then::Save(None) };
+        for dialog in [Dialog::Export, Dialog::Settings, Dialog::Unsaved(Leave::Close), replace, Dialog::CancelExport] {
+            app.dialog = Some(dialog);
+            app = all_named(app, size, false);
+        }
+        app.dialog = None;
+        app.updates.found = None;
+    }
+    app.tool = Some(Tool::Repair);
+    app.fault_job = Some(Arc::new(Mutex::new((0.5, None))));
+    app.export_job = Some(Arc::new(Mutex::new(ExportStatus { total: 5, ..Default::default() })));
+    app.report(About::Browser, "Can't open the browser", "Open the page by hand.");
+    all_named(app, [960.0, 600.0], false);
+    let mut released = released_app();
+    released.tool = Some(Tool::Titles);
+    released.open_folds.insert(super::titles::OWN_TAGS.into());
+    all_named(released, [1440.0, 2000.0], false);
+    all_named(SlicerApp::fresh(None), [960.0, 600.0], false);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_saved_token_cannot_be_undone_back_while_the_dialog_stays() {
+    let dir = settings_folder("token-partial");
+    let mut w = drawn(settings_app(&dir), [1440.0, 900.0]);
+    type_fake_token(&mut w);
+    w.get_by_label("Check daily").click();
+    w.run_steps(3);
+    // A folder that is a file: the daily check cannot be written.
+    let blocked = dir.join("blocked");
+    std::fs::write(&blocked, "x").unwrap();
+    crate::prefs::TEST_DIR.set(Some(blocked));
+    answer(&mut w, "Save settings");
+    assert_eq!(w.state().dialog, Some(Dialog::Settings), "it stays with the problem");
+    assert_eq!(stored::tokens().len(), 1, "the token was saved");
+    token_field(&w).click();
+    w.run_steps(3);
+    for key in [egui::Key::Z, egui::Key::Y] {
+        ctrl(&mut w, key);
+        assert_eq!(w.state().settings_draft.as_ref().unwrap().token, None, "{key:?}");
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }

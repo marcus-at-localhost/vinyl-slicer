@@ -31,6 +31,9 @@ pub struct Player {
     shared: Arc<Mutex<Shared>>,
     stream: Option<cpal::Stream>,
     pub error: Option<String>,
+    /// How often `toggle` was called.
+    #[cfg(test)]
+    pub toggles: u32,
     /// Counts the starts, stops and jumps: what was started is over when it moved on.
     run: u64,
 }
@@ -52,6 +55,8 @@ impl Player {
             stream: None,
             error: None,
             run: 0,
+            #[cfg(test)]
+            toggles: 0,
         }
     }
 
@@ -179,6 +184,11 @@ impl Player {
     }
 
     pub fn toggle(&mut self) {
+        // A test machine may have no sound device: the calls are what can be counted.
+        #[cfg(test)]
+        {
+            self.toggles += 1;
+        }
         if self.is_playing() {
             self.stop();
         } else if self.ensure_stream() {

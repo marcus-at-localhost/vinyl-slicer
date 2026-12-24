@@ -346,6 +346,25 @@ struct Shot {
     slot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
 }
 
+/// What the window keeps about the keyboard focus from one frame to the next.
+#[derive(Default)]
+struct Focus {
+    /// A text field had it when the frame before ended.
+    typing: bool,
+    /// The Esc of this frame ended typing, and does nothing else.
+    ended_typing: bool,
+    /// Where it was before a dialog or a menu opened.
+    return_to: Option<egui::Id>,
+    /// A dialog or a menu was open when the frame before ended.
+    covered: bool,
+    /// It goes back to `return_to` at the end of this frame.
+    restore: bool,
+    /// The dialog last drawn.
+    dialog: Option<std::mem::Discriminant<Dialog>>,
+    /// That dialog has yet to take the focus.
+    take: bool,
+}
+
 pub struct SlicerApp {
     audio: Option<Arc<AudioData>>,
     peaks: Option<Peaks>,
@@ -463,6 +482,7 @@ pub struct SlicerApp {
     /// The window closes once the canceled export has stopped.
     close_after_export: bool,
     settings_draft: Option<SettingsDraft>,
+    focus: Focus,
     /// What could not be saved from the Settings dialog, and why.
     settings_error: Option<(String, String)>,
     system: System,
@@ -612,6 +632,7 @@ impl SlicerApp {
             out_dir_chosen: false,
             close_after_export: false,
             settings_draft: None,
+            focus: Focus::default(),
             settings_error: None,
             system,
             #[cfg(test)]
@@ -1814,24 +1835,64 @@ impl SlicerApp {
                 self.leave(ctx, Leave::Open(p));
             }
         }
-        // Never take keys away from a dialog, a text field or another focused control.
-        if self.audio.is_none() || self.dialog.is_some() || ctx.memory(|m| m.focused().is_some()) {
+        self.keys(ctx);
+    }
+
+    /// The shortcuts (docs/DESIGN.md, "Keyboard and accessibility"), taken before anything
+    /// is drawn, so that no focused control sees a key that is one of them.
+    fn keys(&mut self, ctx: &egui::Context) {
+        use egui::{Event, Key, Modifiers};
+        let typing = ctx.text_edit_focused();
+        let (mut space, mut esc, mut del, mut m, mut home) = (false, false, false, false, false);
+        ctx.input_mut(|i| {
+            i.events.retain(|e| {
+                let Event::Key { key, pressed: true, repeat, modifiers, .. } = *e else { return true };
+                let plain = !modifiers.command && !modifiers.ctrl && !modifiers.alt;
+                // Held down, these act once. What a field needs stays with it; Space and,
+                // outside a field, the others never reach a control: Enter presses it.
+                let taken = match key {
+                    Key::Escape => {
+                        esc |= !repeat;
+                        return !repeat;
+                    }
+                    _ if typing => return true,
+                    Key::Enter => return !repeat,
+                    Key::Space => &mut space,
+                    Key::Delete => &mut del,
+                    Key::M => &mut m,
+                    Key::Home => &mut home,
+                    _ => return true,
+                };
+                *taken |= plain && !repeat;
+                false
+            })
+        });
+        // egui has already taken the focus away on Esc: whether a field was typed in is
+        // what the frame before says.
+        self.focus.ended_typing = esc && self.focus.typing;
+        if self.audio.is_none() {
             return;
         }
-        let (space, del, m, home, up, down, esc, undo, redo) = ctx.input(|i| {
-            let z = i.key_pressed(egui::Key::Z);
-            (
-                i.key_pressed(egui::Key::Space),
-                i.key_pressed(egui::Key::Delete),
-                i.key_pressed(egui::Key::M),
-                i.key_pressed(egui::Key::Home),
-                i.key_pressed(egui::Key::ArrowUp),
-                i.key_pressed(egui::Key::ArrowDown),
-                i.key_pressed(egui::Key::Escape),
-                // Ctrl+Z goes back, Ctrl+Y or Ctrl+Shift+Z forward (Cmd on a Mac).
-                i.modifiers.ctrl && z && !i.modifiers.shift,
-                i.modifiers.ctrl && (i.key_pressed(egui::Key::Y) || (z && i.modifiers.shift)),
-            )
+        if esc {
+            self.escape(ctx);
+        }
+        if space {
+            self.player.toggle();
+        }
+        // A menu or a dialog takes only Space and Esc; a drop-down takes its own keys.
+        if typing || self.dialog.is_some() || egui::Popup::is_any_open(ctx) || crate::ui::widgets::drop_down_focused(ctx) {
+            return;
+        }
+        // Up and Down belong to whatever control has the focus.
+        let free = ctx.memory(|m| m.focused().is_none());
+        let (undo, redo, up, down) = ctx.input_mut(|i| {
+            // Ctrl+Z goes back, Ctrl+Y or Ctrl+Shift+Z forward (Cmd on a Mac). Held down,
+            // they go on.
+            let redo = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) | i.consume_key(Modifiers::COMMAND, Key::Y);
+            let undo = i.consume_key(Modifiers::COMMAND, Key::Z);
+            let up = free && i.consume_key(Modifiers::NONE, Key::ArrowUp);
+            let down = free && i.consume_key(Modifiers::NONE, Key::ArrowDown);
+            (undo, redo, up, down)
         });
         // Nothing edits a side while another one is opening.
         let open = self.loading.is_none();
@@ -1841,9 +1902,6 @@ impl SlicerApp {
         }
         if redo {
             self.redo();
-        }
-        if space {
-            self.player.toggle();
         }
         if del {
             // A selected fault comes first (like Esc): Delete removes its mark.
@@ -1870,19 +1928,48 @@ impl SlicerApp {
             self.select_track(Some(i), true);
             self.scroll_table_to = Some(i);
         }
-        if esc {
-            if self.drag.is_some() {
-                // A dragged flag goes back to where it was before the drag.
-                let back = self.history.current().cloned();
-                self.drag = None;
-                if let Some(d) = back {
-                    self.restore(&d);
-                }
-            } else if self.selected_fault.is_some() {
-                self.selected_fault = None;
-            } else {
-                self.selected = None;
+    }
+
+    /// Esc closes one thing: a running drag, else the topmost of menu, dialog, fault
+    /// selection and panel. A field being typed in, a slider drag, a menu and a dialog
+    /// end themselves.
+    fn escape(&mut self, ctx: &egui::Context) {
+        if let Some(drag) = self.drag.take() {
+            // What was dragged goes back to where it was before the drag.
+            if let Drag::Pan { view_start, .. } = drag {
+                self.view_start = view_start;
+                self.clamp_view();
+            } else if let Some(d) = self.history.current().cloned() {
+                self.restore(&d);
             }
+        } else if self.focus.typing || self.dialog.is_some() || ctx.input(|i| i.pointer.any_down()) || egui::Popup::is_any_open(ctx) {
+        } else if self.selected_fault.is_some() {
+            self.selected_fault = None;
+        } else {
+            self.tool = None;
+        }
+    }
+
+    /// Looks after the keyboard focus once everything is drawn: it goes back to where it
+    /// was when a dialog or a menu closes.
+    fn keep_focus(&mut self, ctx: &egui::Context) {
+        let focused = ctx.memory(|m| m.focused());
+        self.focus.typing = ctx.text_edit_focused();
+        crate::ui::widgets::remember_focus(ctx);
+        if self.dialog.is_some() || egui::Popup::is_any_open(ctx) {
+            self.focus.covered = true;
+            self.focus.restore = false;
+        } else if std::mem::take(&mut self.focus.covered) {
+            // In the next frame the closed layer still shuts out what lies below.
+            self.focus.restore = true;
+            ctx.request_repaint();
+        } else if std::mem::take(&mut self.focus.restore) {
+            if let Some(id) = self.focus.return_to.filter(|_| focused.is_none()) {
+                ctx.memory_mut(|m| m.request_focus(id));
+                ctx.request_repaint();
+            }
+        } else {
+            self.focus.return_to = focused;
         }
     }
 
@@ -1963,14 +2050,27 @@ impl SlicerApp {
 
         self.top_bar(ui);
         self.problem_bar(ui);
-        self.footer(ui);
-        self.strip(ui);
-        self.panel(ui);
-        if let Some(clicked) = self.tool_clicked.take() {
-            self.toggle_tool(clicked);
-            ctx.request_repaint();
+        // Tab goes in the order things are drawn: table, panel, strip, footer. So their
+        // places are fixed first. The waveform takes no focus and comes last: a field has
+        // then applied what was typed before a click there moves the rows.
+        let mut rest = ui.available_rect_before_wrap();
+        let foot = cut_bottom(&mut rest, metric::FOOT_H);
+        let strip = cut_right(&mut rest, metric::STRIP_W);
+        let open_panel = self.tool.is_some() && self.audio.is_some();
+        let panel = cut_right(&mut rest, if open_panel { metric::PANEL_W } else { 0.0 });
+        // egui sets a side panel a point to the right of its place: the waveform and the
+        // table reach up to it, over its separator line.
+        if open_panel {
+            rest.max.x += 1.0;
         }
-        egui::CentralPanel::default().frame(theme::canvas()).show(ui, |ui| {
+        let region = |ui: &mut egui::Ui, name: &str, rect| {
+            ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique(("region", name))).max_rect(rect))
+        };
+        // The tool clicked in the frame before: its panel was drawn once more since, so
+        // that a field being typed in there is left, not lost.
+        let clicked = self.tool_clicked.take();
+        let mut lane = rest;
+        egui::CentralPanel::default().frame(theme::canvas()).show(&mut region(ui, "central", rest), |ui| {
             if self.audio.is_some() {
                 let low = ctx.content_rect().height() < metric::LOW_WINDOW;
                 // The table keeps its own room on the right, for its scrollbar.
@@ -1987,14 +2087,22 @@ impl SlicerApp {
                     });
             }
             // What is left is the waveform (or the empty start); the toast floats over it.
-            let lane = ui.available_rect_before_wrap();
-            if self.audio.is_some() && self.loading.is_none() {
-                self.wave_area(ui);
-            } else {
+            lane = ui.available_rect_before_wrap();
+            if self.audio.is_none() || self.loading.is_some() {
                 self.start_screen(ui);
             }
-            self.show_toast(&ctx, lane);
         });
+        self.panel(&mut region(ui, "panel", panel));
+        if let Some(clicked) = clicked {
+            self.toggle_tool(clicked);
+            ctx.request_repaint();
+        }
+        self.strip(&mut region(ui, "strip", strip));
+        self.footer(&mut region(ui, "footer", foot));
+        if self.audio.is_some() && self.loading.is_none() {
+            self.wave_area(&mut region(ui, "wave", lane));
+        }
+        self.show_toast(&ctx, lane);
         self.dialog_window(&ctx);
         match due {
             Some(Pending::Save(then)) => self.save(&ctx, then),
@@ -2009,8 +2117,25 @@ impl SlicerApp {
         if self.tool != tool {
             self.keep_typed_album();
         }
+        self.keep_focus(&ctx);
         self.screenshot_step(&ctx);
     }
+}
+
+/// Takes `height` off the lower edge of `from`.
+fn cut_bottom(from: &mut egui::Rect, height: f32) -> egui::Rect {
+    let mut cut = *from;
+    cut.min.y = from.max.y - height;
+    from.max.y = cut.min.y;
+    cut
+}
+
+/// Takes `width` off the right edge of `from`.
+fn cut_right(from: &mut egui::Rect, width: f32) -> egui::Rect {
+    let mut cut = *from;
+    cut.min.x = from.max.x - width;
+    from.max.x = cut.min.x;
+    cut
 }
 
 fn save_png(path: &Path, img: &egui::ColorImage) -> Result<(), String> {

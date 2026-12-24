@@ -120,7 +120,10 @@ vinyl-slicer "Artist - Album - Side B.flac" --discogs 25004809 --split tracks
 
 ### Keyboard and mouse shortcuts
 
-Keyboard shortcuts apply whenever no text input field is focused:
+Everything works from the keyboard. `Tab` and `Shift+Tab` move through the window in
+reading order, `Enter` presses the focused button, checkbox or choice, and the arrows
+change the focused slider. Shortcuts do nothing while you type in a field; with a menu
+or a dialog open only `Space` and `Esc` work.
 
 | Action | Shortcut / gesture |
 | --- | --- |
@@ -130,7 +133,7 @@ Keyboard shortcuts apply whenever no text input field is focused:
 | Fit a track into the waveform | Double-click its row, or **Show track** |
 | Split track | `M` at the playhead, or double-click inside a track |
 | Move track boundary | Drag a start (teal) or end (orange) flag, or type a time and press `Enter` |
-| Cancel flag drag / clear selection | `Esc` |
+| Cancel a drag, else close the menu or dialog, clear the fault selection, close the panel (one per press) | `Esc` |
 | Join with previous track | `Delete`, right-click the track's start flag, or **Join with previous** |
 | Audition transition | **Play transition** (plays from 4 s before to 4 s after the track start) |
 | Zoom / pan timeline | Mouse wheel to zoom; drag the waveform, `Shift` + wheel, horizontal scroll, or the overview bar to pan |

@@ -91,9 +91,23 @@ enum Answer {
 
 /// The primary button of a dialog, named after its action, and Cancel beside it.
 fn action_row(ui: &mut Ui, action: &str, tip: &str, why: Option<&str>) -> Option<Answer> {
-    let yes = w::button(ui, Kind::Primary, action, tip, why).clicked();
-    let no = w::button(ui, Kind::Secondary, "Cancel", "", None).clicked();
-    if yes { Some(Answer::Yes) } else { no.then_some(Answer::Cancel) }
+    let r = w::button_row(ui, &[(Kind::Secondary, "Cancel", "", None), (Kind::Primary, action, tip, why)]);
+    if r[1].clicked() { Some(Answer::Yes) } else { r[0].clicked().then_some(Answer::Cancel) }
+}
+
+/// Gives a dialog that has just opened the focus, on its first control: called before
+/// that is drawn.
+fn focus_first(ctx: &egui::Context, take: bool) {
+    if take && ctx.memory(|m| m.focused().is_none()) {
+        ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::Next));
+    }
+}
+
+/// Gives a question that has just been asked the focus, on the button that loses nothing.
+fn focus_safe(safe: &egui::Response, take: bool) {
+    if take {
+        safe.request_focus();
+    }
 }
 
 impl SlicerApp {
@@ -105,13 +119,33 @@ impl SlicerApp {
             // A typed token does not stay in the undo history of its field.
             w::forget_row(ctx, TOKEN_LABEL);
         }
+        let kind = self.dialog.as_ref().map(std::mem::discriminant);
+        // A new dialog takes the focus from the next frame on: the key that opened it
+        // must not press anything in it.
+        let mut take = self.focus.take;
+        if kind != self.focus.dialog {
+            self.focus.dialog = kind;
+            self.focus.take = kind.is_some();
+            take = false;
+            if kind.is_some() {
+                ctx.memory_mut(|m| {
+                    if let Some(id) = m.focused() {
+                        m.surrender_focus(id);
+                    }
+                });
+                ctx.request_repaint();
+            }
+        }
         let Some(dialog) = self.dialog.clone() else { return };
         match &dialog {
-            Dialog::Export => self.export_dialog(ctx),
-            Dialog::Settings => self.settings_dialog(ctx),
-            Dialog::Replace { files, then } => self.replace_dialog(ctx, files, then),
-            Dialog::Unsaved(to) => self.unsaved_dialog(ctx, to),
-            Dialog::CancelExport => self.cancel_export_dialog(ctx),
+            Dialog::Export => self.export_dialog(ctx, take),
+            Dialog::Settings => self.settings_dialog(ctx, take),
+            Dialog::Replace { files, then } => self.replace_dialog(ctx, files, then, take),
+            Dialog::Unsaved(to) => self.unsaved_dialog(ctx, to, take),
+            Dialog::CancelExport => self.cancel_export_dialog(ctx, take),
+        }
+        if take && ctx.memory(|m| m.focused().is_some()) {
+            self.focus.take = false;
         }
     }
 
@@ -130,19 +164,22 @@ impl SlicerApp {
         }
     }
 
-    fn export_dialog(&mut self, ctx: &egui::Context) {
+    fn export_dialog(&mut self, ctx: &egui::Context, take: bool) {
         let why = self.export_why();
         let (answer, left) = w::modal(
             ctx,
             "Export",
-            |ui| self.export_options(ui),
+            |ui| {
+                focus_first(ui.ctx(), take);
+                self.export_options(ui)
+            },
             |ui| action_row(ui, "Export", "One file per track; asks before replacing files", why),
         );
         // Not when what it holds has opened another dialog.
         if self.dialog != Some(Dialog::Export) {
             return;
         }
-        match answer.or(left.then_some(Answer::Cancel)) {
+        match answer.or((left && !self.focus.ended_typing).then_some(Answer::Cancel)) {
             Some(Answer::Yes) => self.start_export(ctx, &[]),
             Some(_) => self.dialog = None,
             None => {}
@@ -194,7 +231,7 @@ impl SlicerApp {
 
     // ------------------------------------------------------------------ settings
 
-    fn settings_dialog(&mut self, ctx: &egui::Context) {
+    fn settings_dialog(&mut self, ctx: &egui::Context, take: bool) {
         let daily = self.updates.prefs.auto;
         let mut draft = self.settings_draft.take().unwrap_or_else(|| {
             w::forget_row(ctx, TOKEN_LABEL);
@@ -204,6 +241,7 @@ impl SlicerApp {
             ctx,
             "Settings",
             |ui| {
+                focus_first(ui.ctx(), take);
                 self.token_row(ui, &mut draft);
                 self.ffmpeg_row(ui, &mut draft);
                 w::section(ui, false, Some("Updates"), |ui| self.updates_section(ui, &mut draft.daily));
@@ -213,9 +251,15 @@ impl SlicerApp {
             },
             |ui| action_row(ui, "Save settings", "", None),
         );
-        match answer.or(left.then_some(Answer::Cancel)) {
+        // Esc that ended typing in the token field closes nothing.
+        match answer.or((left && !self.focus.ended_typing).then_some(Answer::Cancel)) {
             Some(Answer::Yes) => {
+                let typed = draft.token.is_some();
                 if !self.save_settings(&mut draft) {
+                    // The token was saved: the field that stays keeps nothing of it.
+                    if typed && draft.token.is_none() {
+                        w::forget_row(ctx, TOKEN_LABEL);
+                    }
                     self.settings_draft = Some(draft);
                 }
             }
@@ -328,14 +372,18 @@ impl SlicerApp {
 
     // ------------------------------------------------------------------ questions
 
-    fn replace_dialog(&mut self, ctx: &egui::Context, files: &[String], then: &Then) {
+    fn replace_dialog(&mut self, ctx: &egui::Context, files: &[String], then: &Then, take: bool) {
         let s = if files.len() == 1 { "" } else { "s" };
         let title = format!("Replace {} file{s}?", files.len());
         let (answer, left) = w::modal(
             ctx,
             &title,
             |ui| files.iter().for_each(|f| w::line(ui, f, false)),
-            |ui| action_row(ui, "Replace", "", None),
+            |ui| {
+                let r = w::button_row(ui, &[(Kind::Secondary, "Cancel", "", None), (Kind::Primary, "Replace", "", None)]);
+                focus_safe(&r[0], take);
+                if r[1].clicked() { Some(Answer::Yes) } else { r[0].clicked().then_some(Answer::Cancel) }
+            },
         );
         match answer.or(left.then_some(Answer::Cancel)) {
             Some(Answer::Yes) => self.replace(ctx, files, then.clone()),
@@ -361,17 +409,20 @@ impl SlicerApp {
         }
     }
 
-    fn unsaved_dialog(&mut self, ctx: &egui::Context, to: &Leave) {
+    fn unsaved_dialog(&mut self, ctx: &egui::Context, to: &Leave, take: bool) {
         let why = self.no_kind();
         let (answer, left) = w::modal(
             ctx,
             "Save changes to this side?",
             |_| {},
             |ui| {
-                let save = w::button(ui, Kind::Primary, "Save", "", why).clicked();
-                let drop = w::button(ui, Kind::Secondary, "Don't save", "", None).clicked();
-                let cancel = w::button(ui, Kind::Secondary, "Cancel", "", None).clicked();
-                [(save, Answer::Yes), (drop, Answer::DontSave), (cancel, Answer::Cancel)].into_iter().find_map(|(on, a)| on.then_some(a))
+                let r = w::button_row(ui, &[
+                    (Kind::Secondary, "Cancel", "", None),
+                    (Kind::Secondary, "Don't save", "", None),
+                    (Kind::Primary, "Save", "", why),
+                ]);
+                focus_safe(&r[0], take);
+                r.iter().zip([Answer::Cancel, Answer::DontSave, Answer::Yes]).find_map(|(r, a)| r.clicked().then_some(a))
             },
         );
         match answer.or(left.then_some(Answer::Cancel)) {
@@ -382,15 +433,15 @@ impl SlicerApp {
         }
     }
 
-    fn cancel_export_dialog(&mut self, ctx: &egui::Context) {
+    fn cancel_export_dialog(&mut self, ctx: &egui::Context, take: bool) {
         let (answer, left) = w::modal(
             ctx,
             "Cancel the export?",
             |_| {},
             |ui| {
-                let yes = w::button(ui, Kind::Primary, "Cancel export", "", None).clicked();
-                let keep = w::button(ui, Kind::Secondary, "Keep exporting", "", None).clicked();
-                if yes { Some(Answer::Yes) } else { keep.then_some(Answer::Cancel) }
+                let r = w::button_row(ui, &[(Kind::Secondary, "Keep exporting", "", None), (Kind::Primary, "Cancel export", "", None)]);
+                focus_safe(&r[0], take);
+                if r[1].clicked() { Some(Answer::Yes) } else { r[0].clicked().then_some(Answer::Cancel) }
             },
         );
         match answer.or(left.then_some(Answer::Cancel)) {

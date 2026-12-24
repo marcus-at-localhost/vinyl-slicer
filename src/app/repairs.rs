@@ -329,13 +329,15 @@ impl SlicerApp {
 
     // ------------------------------------------------------------------ panel
 
-    /// The icons of the panel's header, from the right.
+    /// The icons of the panel's header.
     pub(super) fn repair_icons(&mut self, ui: &mut Ui) {
         let why = self.audio.is_none().then_some("Open a side first");
-        if w::icon_button(ui, icons::OPEN, "Load fault list…", "Load fault list… or a marker list", why).clicked() {
-            self.load_faults_dialog();
-        }
-        w::icon_toggle(ui, &mut self.bypass, icons::POWER, "Bypass", "Bypass: for listening only, export is not affected", why);
+        w::icons_in_order(ui, 2, |ui| {
+            w::icon_toggle(ui, &mut self.bypass, icons::POWER, "Bypass", "Bypass: for listening only, export is not affected", why);
+            if w::icon_button(ui, icons::OPEN, "Load fault list…", "Load fault list… or a marker list", why).clicked() {
+                self.load_faults_dialog();
+            }
+        });
     }
 
     pub(super) fn repair_panel(&mut self, ui: &mut Ui) {
