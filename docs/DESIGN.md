@@ -1,14 +1,14 @@
 # Vinyl Slicer: interface design
 
-Read this before you change anything the user can see: a control, a text, a color, a layout. "Must" and "never" are rules. An exception needs a stated reason in [Exceptions](#8-exceptions).
+Read this before you change anything that the user can see: a control, a text, a color, a layout. "Must" and "never" are rules. For each exception, give the reason in [Exceptions](#8-exceptions).
 
-[ui-code.md](ui-code.md) describes the code, the mouse and edit rules, and the check screenshots. Where the two differ, this file wins.
+[ui-code.md](ui-code.md) describes the code, the mouse and edit rules, and the check screenshots. If the two files differ, obey this file.
 
 Sizes are in egui points.
 
 ## The idea
 
-The sound is the interface. The waveform or spectrum gets the space, controls stay gray and quiet, and one tool shows at a time. A control that needs a paragraph gets a better label instead.
+The sound is the interface. The waveform or spectrum gets the space. Controls are gray and do not attract attention. Only one tool shows at a time. If a control needs a paragraph of explanation, give it a better label.
 
 The main task is always the same: open a side, check the cuts, repair skips, add titles, save cut lists or export tracks. The panels follow that order.
 
@@ -25,9 +25,15 @@ An explanation goes in the first place that works, and only there.
 
 A problem the user must solve also shows in the panel, and does not count as the note.
 
-- At most one note per panel: one sentence, at most 60 characters. It disappears when its reason is gone. A problem may add one line on how to fix it.
+- At most one note per panel: one sentence, at most 60 characters. It goes away when its reason is gone. A problem can have one more line that tells the user how to solve it.
 - A new feature starts with no note.
-- Never on screen: the same information twice, instructions for a visible control, internals the user does not set, shortcuts in panels or footer, features that do not exist yet, reassurance nobody asked for.
+- Never show these on the screen:
+  - the same information twice
+  - instructions for a visible control
+  - internal values that the user does not set
+  - shortcuts in panels or in the footer
+  - features that do not exist yet
+  - assurances that nobody asked for
 - All text is US English, error messages included.
 
 | Kind | Rule | Example |
@@ -49,7 +55,7 @@ A problem the user must solve also shows in the panel, and does not count as the
 | 1 skip marked for leaving out, 1 thump only marked … Listen to each before exporting. | `Found 1 skip, 1 thump` | Toast |
 | after pause (95 %) | Nothing. Unclear starts only: `Check start` | Track table, percentage in the tooltip |
 | Changes not saved yet. | `Unsaved: faults` | Footer |
-| No re-encoding: no quality loss and no fades. Cuts snap to the format's frame grid … | `Same format, not re-encoded` | Tooltip of Original; frame grid in the README |
+| No re-encoding: no quality loss and no fades. Cuts snap to the format's frame grid … | `Same format, not re-encoded` | Tooltip of Original. The frame grid is in the README |
 | Splits the side into tracks at the pauses. The pauses are found with a click-proof level curve … | Nothing | README |
 
 ### Words
@@ -83,7 +89,7 @@ One word for one thing, everywhere.
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- The strip picks the tool. One panel is open at a time; clicking the active icon closes it. The open tool has a `HOVER` fill and a `TEXT` icon, never a `FOCUS` edge; a hovered one has a `BUTTON` fill.
+- The strip picks the tool. One panel is open at a time. A click on the active icon closes it. The open tool has a `HOVER` fill and a `TEXT` icon, never a `FOCUS` edge. A hovered tool has a `BUTTON` fill.
 - Transport, position, undo, redo, Save and Export are in the top bar only.
 - Transport and output meter stay visible and usable with every panel. Playback continues while controls change.
 - The footer shows state, never instructions.
@@ -93,7 +99,7 @@ One word for one thing, everywhere.
 - The first start shows waveform and spectrum blended, with the slider in the middle. The spectrum keeps fade-outs visible even on a very noisy side. After that the app remembers the last `Wave` to `Spectrum` setting.
 - The demo side is offered on the empty start only.
 - File info has a `Side` row with the side's name, because the top bar may have no room for it.
-- A panel header never has an `X` for another action: it reads as closing the panel.
+- A panel header never has an `X` for another action, because users think that it closes the panel.
 
 ### Panels
 
@@ -106,10 +112,10 @@ One word for one thing, everywhere.
 
 A release and the sides of a record:
 
-- A release follows by itself to the next side only if that file is in the same folder and its name differs only in the side. It is one step that Undo takes back.
-- Otherwise it stays loaded but unused: Titles shows the problem `Release not used yet` and a `BAD` dot, and nothing of it is written or exported until a side is chosen.
+- A release automatically follows to the next side only if that file is in the same folder. The name of the file can differ only in the side. This is one step that Undo takes back.
+- If not, it stays loaded but unused. Titles shows the problem `Release not used yet` and a `BAD` dot. The app does not write or export any part of it until the user selects a side.
 
-In Repair, `Repaired` leaves its fault out even while Bypass is on: it asks for just that spot.
+In Repair, `Repaired` leaves out its fault also while Bypass is on, because the user asks for that one place.
 
 Where a new feature goes:
 
@@ -121,10 +127,10 @@ Where a new feature goes:
 ### Inside a panel
 
 1. Header: title left. Icon buttons for the whole panel right, such as Bypass and Reset.
-2. Sections in the order of the work, divided by a thin line. No boxes, no cards. The first has no heading; others only if the content needs a name.
+2. Sections in the order of the work, divided by a thin line. No boxes, no cards. The first has no heading. Others have one only if the content needs a name.
 3. Main action last.
 
-Rarely used sections fold, start closed and remember their state. Hide controls that can never apply to this side. Disable those that would work after another step.
+Sections that users do not need often can fold. They start closed and remember their state. Hide controls that can never apply to this side. Disable controls that work only after another step.
 
 The level curve and threshold show only while Split is open, because only that task uses them. A checkbox in Split turns them off.
 
@@ -134,15 +140,15 @@ The smallest window is 960 × 600. A panel fits a 900-high window without scroll
 
 | Condition | Change |
 | --- | --- |
-| Window under 900 high | The panel scrolls; its last section, with the main action, stays pinned at the bottom |
+| Window under 900 high | The panel scrolls. Its last section, with the main action, stays at the bottom |
 | Window under 760 high | The table is 180 high and scrolls |
-| Window under 500 high (a large zoom) | The table shows its head and two rows, and the waveform gives up margins, so that the wave stays 120 high (at least 60 while a problem bar is shown) |
+| Window under 500 high (a large zoom) | The table shows its head and two rows. The waveform has smaller margins, so that the wave stays 120 high (at least 60 while a problem bar shows) |
 | Window under 1200 wide | The footer drops the format (it is in File info) and export progress drops its bar |
 | Window under 800 wide (a large zoom) | `Save cut list` shows `Save`, with the whole as accessible name |
 | No room for the words above the table | `Split at playhead` and `Join with previous` are icons |
 | Waveform area under 800 wide | Table columns narrow, and `Check start` shows only its icon with the text as tooltip and accessible name |
 
-Long names end in `…`, but never shrink to only `…`: then they are left out, and the tooltip keeps them. Nothing else is hidden, and the waveform takes all remaining space.
+Long names end in `…`, but never become only `…`. If there is no room, leave out the name and keep it in the tooltip. Do not hide anything else. The waveform gets all the space that remains.
 
 ## 3. Controls
 
@@ -155,17 +161,23 @@ One shared widget per job. Never style a control inside a panel. A test must fai
 | 2 to 4 modes with short names | Segmented control |
 | 2 to 4 tools an icon explains | Tiles: icon over label |
 | 5 or more choices, or long names | Drop-down |
-| On or off | Checkbox; icon toggle in a toolbar |
+| On or off | Checkbox, or icon toggle in a toolbar |
 | A fact | Value row: label left, value right |
 
-- **Sliders** all look the same: no icon, no unit in the label, no reset button. Double-click resets, a click on the value lets the user type, one drag is one undo step. The unit follows the value: `0.80 s`, `10 ms`, `−44 dB`. Show `+` or `−` when the range goes both ways. Time ranges are logarithmic where that matches hearing.
-- **Buttons:** Primary (accent fill, at most one per panel or dialog; Save is separate), Secondary (gray fill), Quiet (no fill until hovered). Text buttons have no icon and icon buttons no text. What corrects a cut above the table has words, because a newcomer cannot guess the icons. Tiles are the only mix.
-- **Save** is labeled `Save cut list`, because a bare `Save` would promise the tracks. It is blue while something is not saved (`Not saved yet`, `Unsaved: titles`), and gray with `Saved`. It is gray too with `Saved files differ`: the files may hold better cuts, which are not read back. Without a type that holds cuts the footer says `No cut list chosen`. It writes the chosen cut lists, titles and fault list. The arrow beside it picks the file types. What the chosen types cannot hold stays unsaved, with a problem that names the type to add: a CUE sheet has no end for the last track, so a hand-set one gives `Last track's end not saved`.
-- **Confirmation:** only before replacing files and before closing or leaving a side with unsaved changes. Never for what Undo can take back. Closing during an export asks `Cancel the export?` (`Cancel export`, `Keep exporting`) first; an export that fails keeps the window open, so that the problem is seen.
+- **Sliders** all look the same: no icon, no unit in the label, no reset button. A double-click resets the slider. A click on the value lets the user type. One drag is one undo step. The unit follows the value: `0.80 s`, `10 ms`, `−44 dB`. Show `+` or `−` when the range goes both ways.
+- **Time ranges** are logarithmic where that agrees with human hearing.
+- **Buttons:** Primary (accent fill, at most one per panel or dialog, not counting Save), Secondary (gray fill), Quiet (no fill until hovered). Text buttons have no icon, and icon buttons have no text. Only tiles have both. The buttons above the table that correct a cut have words, because a new user cannot guess the icons.
+- **Save** has the label `Save cut list`, because `Save` alone seems to promise the tracks. It writes the chosen cut lists, the titles and the fault list. The arrow beside it selects the file types.
+  - It is blue while something is not saved (`Not saved yet`, `Unsaved: titles`).
+  - It is gray with `Saved`.
+  - It is also gray with `Saved files differ`. The files can hold better cuts, which the app does not read back.
+  - If no chosen type holds cuts, the footer says `No cut list chosen`.
+  - Data that the chosen types cannot hold stays unsaved, and a problem names the type to add. For example, a CUE sheet has no end for the last track. A last end that the user set by hand thus gives `Last track's end not saved`.
+- **Confirmation:** only before replacing files and before closing or leaving a side with unsaved changes. Never ask about a change that Undo can take back. If the user closes the window during an export, first ask `Cancel the export?` (`Cancel export`, `Keep exporting`). If an export fails, the window stays open, so that the user sees the problem.
 - **Status:** a dot on a strip icon is `BAD` when something is missing and `FOCUS` when the tool changed something. The accessible name says it in words: `Split, cuts missing`. No badges.
 - **A problem** the app can help with has the buttons for it beside the text, such as `Get ffmpeg` and `Choose ffmpeg…`.
-- **Progress** shows where the action started, with Cancel if it takes over two seconds. The rest of the app stays usable.
-- **Dialogs** are for decisions or setup, never information: a title, the choices, and Cancel beside one primary button named after the action, `Export` and not `OK`.
+- **Progress** shows at the place where the action started. It has Cancel if the action takes more than two seconds. The user can continue to use the rest of the app.
+- **Dialogs** are for decisions or setup, never for information. A dialog has a title, the choices, and Cancel beside one primary button. The button has the name of the action, for example `Export` and not `OK`.
 - **No imitation hardware:** no knobs, metal, wood, LEDs or glow, and no turning record.
 
 ### Waveform and meter
@@ -175,10 +187,10 @@ One shared widget per job. Never style a control inside a panel. A test must fai
 | Waveform | `LABEL`, one color |
 | Outside all tracks | Dimmed with `CANVAS` at 60 % |
 | Selected track or fault | `ACCENT` at 20 to 28 %, with a 2-point `FOCUS` frame on all four sides |
-| Track flags | `LABEL` with the track number; `FOCUS` when selected |
-| Fault | Brackets in `TEXT`; `FOCUS` when selected |
+| Track flags | `LABEL` with the track number, `FOCUS` when selected |
+| Fault | Brackets in `TEXT`, `FOCUS` when selected |
 | Fault that is left out | The same, plus hatching |
-| Level curve | `TEXT` line; threshold dashed, groove noise dotted |
+| Level curve | `TEXT` line. The threshold is dashed, the groove noise is dotted |
 | Playhead | Thin `TEXT` line |
 | Spectrum | Its own level colors, dark to blue, green, yellow, red |
 
@@ -186,8 +198,8 @@ One shared widget per job. Never style a control inside a panel. A test must fai
 - Tracks never get different colors. The number tells them apart.
 - Hand-set cuts get no color of their own. The tooltip says `Set by hand`.
 - The meter shows the peak in `OK`, `WARN` and `BAD`, with a scale and a value. The clip indicator stays until clicked.
-- Digits do not jump: tabular figures and fixed-width value fields.
-- Animation shows sound or state only. Drawing never disturbs playback.
+- Digits do not move when a value changes. Use tabular figures and value fields with a fixed width.
+- Animation shows sound or state only. Drawing never interrupts playback.
 
 ## 4. Look
 
@@ -205,7 +217,7 @@ All values are named constants in `src/ui/theme.rs`. Shared controls are in `src
 | `TRACK` | `#707074` | Slider track |
 | `TEXT` | `#E4E4E5` | Titles, values, button text |
 | `LABEL` | `#BDBDC0` | Control labels, icons, waveform |
-| `DIM` | `#A0A0A4` | Notes, footer; not on `HOVER` |
+| `DIM` | `#A0A0A4` | Notes and footer, but not on `HOVER` |
 | `OFF` | `#636367` | Disabled |
 | `ACCENT` | `#2AABEE` | Primary button with `CANVAS` text, selection tint |
 | `ACCENT_HOVER` | `#4DB9F1` | Primary button, hovered |
@@ -215,11 +227,11 @@ All values are named constants in `src/ui/theme.rs`. Shared controls are in `src
 | `BAD` | `#F0706A` | Status and meter only |
 
 - The accent means "do this", "selected" or "changed". It never decorates.
-- Color is never the only signal. Text contrast is at least 4.5:1. Icons, slider tracks, focus and selection marks reach 3:1. Button fills and outlines may be fainter, because the text identifies the control. Disabled controls are exempt.
+- Color is never the only signal. Text contrast is at least 4.5:1. Icons, slider tracks, focus and selection marks reach 3:1. Button fills and outlines can have less contrast, because the text identifies the control. These limits do not apply to disabled controls.
 
 ### Why sky blue
 
-It is bright and friendly on the gray window, and no status color is blue. The spectrum does use blue for quiet sound, so a tint alone nearly disappears there. The selection therefore always has its outlined frame. Do not dim the other tracks instead: that would hide their fade-outs.
+It is bright and friendly on the gray window, and no status color is blue. The spectrum does use blue for quiet sound, so a tint alone is almost not visible there. Thus the selection always has its outlined frame. Do not dim the other tracks, because that hides their fade-outs.
 
 White text on this blue is only 2.6:1, so text and icons on it are `CANVAS`.
 
@@ -233,7 +245,7 @@ White text on this blue is only 2.6:1, so text and icons on it are `CANVAS`.
 
 ### One theme
 
-The app has one dark theme and no theme or color setting. A light theme would need its own waveform, spectrum, selection and status colors, and every later change would have to be checked twice. All colors still go through the theme file, so the accent can be changed in one place: three values, which must pass the checks above and stay distinct from the status colors.
+The app has one dark theme and no theme or color setting. A light theme needs its own waveform, spectrum, selection and status colors. It also makes two checks necessary for each later change. All colors are in the theme file, so you can change the accent in one place. The accent has three values. They must pass the checks above and must be different from the status colors.
 
 ### Type, sizes and icons
 
@@ -246,7 +258,7 @@ The app has one dark theme and no theme or color setting. A light theme would ne
 | Small: notes, footer, tile labels, tooltips, table head | 12 Regular |
 | Spacing steps | 2, 4, 6, 8, 12, 16, 20 |
 | Panel margins | 20 at the sides, 14 above and below section lines |
-| Heights | Buttons 28; primary, full-width and icon buttons 32; strip icons 36; tiles 54; table rows 28 |
+| Heights | Buttons 28. Primary, full-width and icon buttons 32. Strip icons 36. Tiles 54. Table rows 28 |
 | Corner radius | 6 for controls, 8 for popups and dialogs |
 | Icons | Phosphor Regular, bundled: 19 in bars, 21 in the strip, 16 in panels, dialogs and the table |
 
@@ -254,16 +266,16 @@ The app has one dark theme and no theme or color setting. A light theme would ne
 
 | Key | Action |
 | --- | --- |
-| Space | Play, pause; except while typing |
+| Space | Play or pause, but not while the user types |
 | Home | Go to music start |
-| Left, Right | On the focused waveform: move the playhead 1 s, with Shift 0.1 s |
+| Left, Right | When the waveform has the focus: move the playhead 1 s, with Shift 0.1 s |
 | M | Split at playhead |
 | Delete | Remove the selected fault's mark, otherwise join the track with the previous one |
 | Up, Down | Previous, next track |
 | Ctrl+Z | Undo |
 | Ctrl+Y, Ctrl+Shift+Z | Redo |
 | Enter | Press the focused button |
-| Esc | Cancel a running drag. Otherwise close the topmost thing: menu, dialog, fault selection, then the panel |
+| Esc | Cancel a drag. If there is no drag, close the top item: menu, dialog, fault selection, then the panel |
 
 - Every action works from the keyboard. The focus ring is always visible and sits 2 points outside the control, because `FOCUS` on `ACCENT` is only 1.4:1.
 - Arrow keys change a focused slider and do nothing else at the same time.
@@ -292,10 +304,10 @@ Name no other software products or brands in the interface, docs, comments or co
 | The track table takes 244 below the waveform | Checking the cuts means comparing all tracks with the waveform at once |
 | The footer shows no selection length | The table shows it |
 | The accent is close to the blue of the spectrum | The owner chose it. The outlined selection frame keeps the selection visible |
-| The spectrum is in color | Color carries the level; gray would hide quiet hum beside music |
+| The spectrum is in color | Color shows the level. Gray hides quiet hum beside music |
 | The Wave to Spectrum slider has no label row | The words at its ends name it |
 | The save state does not tell lossless from destructive | The app never changes the source audio |
 | The note in Titles says `your record's page` | The person has a record in hand and does not know the word release yet |
-| The Save menu always says `Text files next to the audio` | Without it Save is taken for the way to get the tracks |
+| The Save menu always says `Text files next to the audio` | Without it, users think that Save gives them the tracks |
 | The meter shows no loudness | The app does not measure it |
-| The fill of the open tool is below 3:1 | The open panel beside it carries the tool's name. A `FOCUS` edge would read as selection or keyboard focus |
+| The fill of the open tool is below 3:1 | The open panel beside it shows the name of the tool. A `FOCUS` edge looks like selection or keyboard focus |

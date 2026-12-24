@@ -4,7 +4,7 @@
 [![Release Build](https://github.com/marcus-at-localhost/vinyl-slicer/actions/workflows/release.yml/badge.svg)](https://github.com/marcus-at-localhost/vinyl-slicer/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Vinyl Slicer splits the recording of a record side into its tracks. It is for people who digitize their vinyl: you record one side as one file, the program finds the pauses between the songs, you check them, and you save or export the tracks.
+Vinyl Slicer splits the recording of a record side into its tracks. It is for people who digitize their vinyl. You record one side as one file, and the program finds the pauses between the songs. Then you check the pauses, and you save or export the tracks.
 
 It is one small program for Windows. It has a window for working by hand and a command line for whole folders. It never changes your recording.
 
@@ -16,7 +16,7 @@ One side, open and split into five tracks. Flags mark where each track starts an
 
 - **Finds the pauses**, also when they crackle and hiss.
 - **Waveform and spectrum.** See the music both ways, move the cuts by hand, listen to the transitions, undo up to 200 steps.
-- **Repairs skips.** Finds places where the needle jumped back, and leaves them out of playback and of the FLAC or WAV files you export in the window.
+- **Repairs skips.** Finds places where the needle jumped back. Playback leaves them out, and so do the FLAC or WAV files that you export in the window.
 - **Titles and tags** from Discogs or from a text file.
 - **Cut lists** that leave the audio alone: CUE sheet, iZotope RX marker list, LosslessCut project.
 - **Track files** as FLAC or WAV, or in the original format without re-encoding (with `ffmpeg`).
@@ -29,16 +29,16 @@ One side, open and split into five tracks. Flags mark where each track starts an
 1. Download `vinyl-slicer-windows.zip` from the [latest release](https://github.com/marcus-at-localhost/vinyl-slicer/releases/latest).
 2. Extract the archive to any folder and run `vinyl-slicer.exe`.
 
-No installer or external runtime is required. On first launch, Windows SmartScreen may warn about an unrecognized publisher because the binary is not code-signed; click **More info** and **Run anyway**.
+You do not need an installer or an external runtime. The binary is not code-signed. Thus Windows SmartScreen can show a warning about an unknown publisher at the first start. Click **More info** and then **Run anyway**.
 
 ### Updating
 
 1. Close Vinyl Slicer.
 2. Download `vinyl-slicer-windows.zip` from the [latest release](https://github.com/marcus-at-localhost/vinyl-slicer/releases/latest).
 3. Extract `vinyl-slicer.exe` over the old file.
-4. Start it again. SmartScreen may ask once more.
+4. Start it again. SmartScreen can show the warning again.
 
-Your settings stay where they are: they are not in the program's folder (see [Configuration](#configuration-caches-and-updates)). Your cut lists and track files are not touched. What changed is in [CHANGELOG.md](CHANGELOG.md).
+An update does not change your settings, because they are not in the folder of the program (see [Configuration](#configuration-caches-and-updates)). It also does not change your cut lists and track files. [CHANGELOG.md](CHANGELOG.md) lists the changes.
 
 ### Optional: ffmpeg
 
@@ -51,9 +51,15 @@ Vinyl Slicer decodes WAV, FLAC, AIFF, MP3, M4A/AAC, and Ogg Vorbis natively. Ins
 
 1. Open [GyanD/codexffmpeg Releases](https://github.com/GyanD/codexffmpeg/releases/latest) (or [FFmpeg-Builds Releases](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/latest)).
 2. Under **Assets**, download the static 64-bit `.zip` archive:
-   - On `GyanD/codexffmpeg`, pick **`ffmpeg-...-essentials_build.zip`** (skip `.7z` archives unless you use 7-Zip, and skip `-shared` builds because they require extra `.dll` files).
-   - On `FFmpeg-Builds`, pick **`ffmpeg-master-latest-win64-gpl.zip`**.
-3. Open the `.zip`, open its `bin` folder, and copy **`ffmpeg.exe`** into the same folder as `vinyl-slicer.exe` (`ffplay.exe` and `ffprobe.exe` are not needed). Alternatively, keep `ffmpeg.exe` anywhere and select it once: with **Choose ffmpeg…** in the message about a side that needs it, or in **Settings** (the gear): next to **ffmpeg** click **Choose…**, then **Save settings**. If a side could not be opened before, open it again.
+   - On `GyanD/codexffmpeg`, select **`ffmpeg-...-essentials_build.zip`**. Use a `.7z` archive only if you have 7-Zip. Do not use a `-shared` build, because it needs more `.dll` files.
+   - On `FFmpeg-Builds`, select **`ffmpeg-master-latest-win64-gpl.zip`**.
+3. Open the `.zip`, open its `bin` folder, and copy **`ffmpeg.exe`** into the same folder as `vinyl-slicer.exe`. You do not need `ffplay.exe` and `ffprobe.exe`.
+4. If a side did not open before, open it again.
+
+You can also keep `ffmpeg.exe` in a different folder and select it one time. There are two ways:
+
+- Click **Choose ffmpeg…** in the message about a side that needs it.
+- Open **Settings** (the gear). Click **Choose…** next to **ffmpeg**, then click **Save settings**.
 
 #### Option B: Install via Winget (Windows 10/11)
 
@@ -61,7 +67,7 @@ Vinyl Slicer decodes WAV, FLAC, AIFF, MP3, M4A/AAC, and Ogg Vorbis natively. Ins
 winget install "FFmpeg (Essentials Build)"
 ```
 
-Restart Vinyl Slicer (or open a new terminal) afterward so it picks up the updated `PATH`, then open the side again.
+Then start Vinyl Slicer again (or open a new terminal), because it must read the new `PATH`. Open the side again.
 
 ### Build from source
 
@@ -71,7 +77,7 @@ Requires [Rust](https://www.rust-lang.org/) 1.95 or newer.
 cargo build --release
 ```
 
-The compiled binary is written to `target/release/vinyl-slicer.exe`. On Windows, `build-release.cmd` also copies the finished program to `dist/vinyl-slicer.exe`.
+Cargo writes the binary to `target/release/vinyl-slicer.exe`. On Windows, `build-release.cmd` also copies the finished program to `dist/vinyl-slicer.exe`.
 
 ## Quick start
 
@@ -79,9 +85,9 @@ The compiled binary is written to `target/release/vinyl-slicer.exe`. On Windows,
 
 Start `vinyl-slicer.exe`.
 
-1. Drag your recording into the window, or click **Open side…**. To look around first, click **Try demo side**: an artificial record side with crackle.
-2. The side is already split. Look at the flags and the track list. Click the second track or a later one, then the headphones above the list to hear how it begins.
-3. Fix what is wrong: drag a flag, double-click in the waveform to add a cut, or right-click a start flag to remove it.
+1. Drag your recording into the window, or click **Open side…**. To try the program first, click **Try demo side**. The demo side is an artificial record side with crackle.
+2. The program splits the side. Look at the flags and the track list. Click the second track or a later one. Then click the headphones above the list to hear how the track begins.
+3. Correct the cuts that are wrong. Drag a flag to move a cut. Double-click in the waveform to add a cut. Right-click a start flag to remove a cut.
 4. For titles, open **Titles** on the right, enter the Discogs release and click **Load release**.
 5. Click **Save cut list** for text files with the cuts beside your recording, or **Export…** for one file per track.
 
@@ -120,110 +126,123 @@ vinyl-slicer "Artist - Album - Side B.flac" --discogs 25004809 --split tracks
 
 ### The window
 
-- **Top bar:** **Open…** and the name of the side, the buttons to go to the start of the music and to play or pause, the time, then Undo, Redo, **Export…**, Settings (the gear) and **Save cut list** (only **Save** in a very narrow window). Save is blue while something is not saved. `Saved files differ` in the bottom line means that the files beside your recording hold something else than you see: cuts you set by hand are not read back when you open a side again, so do not save over them by mistake.
-- **Waveform:** at the top a small picture of the whole side; drag in it to move. Below it the time and the flags. A flag pointing right is the start of a track, a flag pointing left is its end. The number is the track number.
-- **Track list:** title, start, end and length. Type into a title or a time to change it. The buttons above the list act on the selected track: **Play track**, **Play transition** (4 seconds before the start to 4 seconds after it), **Show track**, **Split at playhead** and **Join with previous** (the last two are icons where there is no room for the words).
-- **Right edge:** four icons open one panel at a time: **Split**, **Repair**, **Titles** and **File info**. Click the icon again to close the panel. A blue dot means the tool changed something; a red dot means something is missing.
-- **Bottom line:** format (in wide windows only), output level with a clip light (click it to reset), what is not saved yet, the **Wave** to **Spectrum** slider and zoom.
+- **Top bar:** from left to right, it has these items:
+  - **Open…** and the name of the side
+  - the button that goes to the start of the music, the play and pause button, and the time
+  - Undo and Redo
+  - **Export…** and Settings (the gear)
+  - **Save cut list** (only **Save** in a very narrow window)
 
-Short messages appear over the waveform and go away. A problem stays in a bar at the top until it is solved or you close it.
+  Save is blue while something is not saved. `Saved files differ` in the bottom line means that the files beside your recording do not hold the cuts that you see. The program does not read back the cuts that you set by hand when you open a side again. Be careful not to replace them when you save.
+- **Waveform:** at the top is a small picture of the whole side. Drag in it to move the view. Below it are the time and the flags. A flag that points right is the start of a track. A flag that points left is its end. The number is the track number.
+- **Track list:** title, start, end and length. Type into a title or a time to change it. The buttons above the list act on the selected track:
+  - **Play track**
+  - **Play transition** plays from 4 seconds before the start to 4 seconds after it.
+  - **Show track**
+  - **Split at playhead** and **Join with previous** are icons if there is no room for the words.
+- **Right edge:** four icons open one panel at a time: **Split**, **Repair**, **Titles** and **File info**. Click the icon again to close the panel. A blue dot means that the tool changed something. A red dot means that something is missing.
+- **Bottom line:** it shows the format (in wide windows only), the output level and what is not saved yet. It also has the **Wave** to **Spectrum** slider and zoom. The output level has a clip light. Click the light to reset it.
+
+Short messages show over the waveform and then go away. A problem stays in a bar at the top until you solve it or close it.
 
 ### Waveform and spectrum
 
-The slider at the bottom goes from **Wave** (loudness over time) to **Spectrum** (pitch and level as colors: dark is quiet, then blue, green, yellow and red). In the middle you see both; that is how the program starts, and it remembers your setting. Click a word to jump to that end, double-click the slider for the middle.
+The slider at the bottom goes from **Wave** (loudness over time) to **Spectrum** (pitch and level as colors: dark is quiet, then blue, green, yellow and red). In the middle you see both. The first start uses the middle, and then the program remembers your setting. Click a word to go to that end. Double-click the slider to go to the middle.
 
 ![The end of a track with a fade-out three times: as waveform, both, and spectrum. In the waveform the last seconds are a thin line, in the spectrum the colors run on to the end flag](docs/wave-spectrum.png)
 
-The same fade-out three times. In the waveform its last seconds are a thin line that looks much like the pause. In the spectrum the notes stay visible much longer. The waveform is better for clicks and knocks.
+The same fade-out three times. In the waveform its last seconds are a thin line that looks almost the same as the pause. In the spectrum the notes stay visible much longer. The waveform is better for clicks and knocks.
 
 ### How the pauses are found
 
-A record is never silent between songs: it crackles. So the program does not look for silence. It follows a smoothed level of the music range that ignores single clicks. Then it measures, for this side, how loud the empty groove is and how loud the music usually is, and puts a threshold between the two. A stretch below the threshold that lasts long enough is a pause.
+A record is never silent between songs, because it crackles. Thus the program does not look for silence. It uses a smooth level of the music range that ignores single clicks. For each side, it measures the level of the empty groove and the usual level of the music. Then it puts a threshold between the two. A part below the threshold that is long enough is a pause.
 
 ![A pause between two tracks: the level line drops below the dashed threshold, down to the dotted groove noise, between the end flag of track 03 and the start flag of track 04](docs/editor-gap.png)
 
-A pause, close up, with the **Split** panel open. The white line is the level. The dashed line is the threshold, the dotted line the noise of the empty groove. The dimmed part between the two flags belongs to no track; the upright white line in it is the playhead.
+A pause, close up, with the **Split** panel open. The white line is the level. The dashed line is the threshold. The dotted line is the noise of the empty groove. The dimmed part between the two flags is not in a track. The vertical white line in it is the playhead.
 
 The **Split** panel changes how this works:
 
 | Slider | What it does | Turn it when |
 | --- | --- | --- |
-| **Track count** | **Auto** finds the number itself. A number takes the clearest pauses for that many tracks; if there are too few, it raises the sensitivity and accepts shorter pauses. Another side starts with **Auto** again. | You know how many songs the side has |
-| **Sensitivity** | Where the threshold sits, from 5 % to 75 % of the way from groove noise to music | Higher if noisy pauses are missed, lower if quiet music is cut |
-| **Shortest pause** | A quieter stretch shorter than this is not a pause | Lower for very short pauses, higher if breaks inside songs are cut |
+| **Track count** | **Auto** finds the number itself. A number uses the clearest pauses for that many tracks. If there are too few, the program increases the sensitivity and accepts shorter pauses. Another side starts with **Auto** again. | You know how many songs the side has |
+| **Sensitivity** | The position of the threshold, from 5 % to 75 % of the distance from groove noise to music | Higher if noisy pauses are missed, lower if quiet music is cut |
+| **Shortest pause** | A quiet part that is shorter than this is not a pause | Lower for very short pauses, higher if breaks inside songs are cut |
 | **Shortest track** | No track is made shorter than this | Lower for interludes and very short songs |
-| **Pauses** | **Leave out**: pauses belong to no track. **Keep**: each pause stays on the track before it. | |
+| **Pauses** | **Leave out**: pauses are not in a track. **Keep**: each pause stays with the track before it. | |
 | **Pre-roll** | How much of the pause stays before the first sound of a track | Higher if beginnings sound clipped |
 | **Post-roll** | How much stays after a track has faded out (with **Leave out**) | Higher if endings are cut off |
 
-Double-click a slider to reset it, click its value to type one, or use the reset icon at the top of the panel for all. **Level and threshold** shows or hides the two lines.
+Double-click a slider to reset it. Click its value to type a new one. Click the reset icon at the top of the panel to reset all sliders. **Level and threshold** shows or hides the two lines.
 
-The side is split again as soon as you move a slider. Once you have changed a cut by hand (added or joined tracks, moved or typed a start or end), this stops, so that your work is not lost: click **Split again** to replace your cuts. **Undo** brings them back. Only **Pauses** and **Post-roll** still act at once.
+The program splits the side again when you move a slider. This stops after you change a cut by hand, so that you do not lose your work. A change by hand is a track that you add or join, or a start or end that you move or type. Click **Split again** to replace your cuts. **Undo** brings them back. Only **Pauses** and **Post-roll** continue to act immediately.
 
-If you ask for more tracks than there are pauses, the panel says so (for example `3 of 5 pauses found`): double-click the waveform to add the missing cuts.
+If you ask for more tracks than there are pauses, the panel shows a message, for example `3 of 5 pauses found`. Double-click the waveform to add the missing cuts.
 
 ### Check start
 
-`Check start` in the track list marks a start after an unclear pause: the program is less than 60 % sure. Click it. The waveform shows the spot; listen with **Play transition** (the headphones).
+`Check start` in the track list marks a start after an unclear pause. The program is less than 60 % sure about it. Click the mark. The waveform shows the place. Listen with **Play transition** (the headphones).
 
-- The cut is right: nothing to do.
-- The cut is in the wrong place: drag the flag, or type the time. The mark goes away.
-- There is no new song there: **Join with previous**.
+- If the cut is right, do nothing.
+- If the cut is in the wrong place, drag the flag or type the time. The mark goes away.
+- If no new song starts there, click **Join with previous**.
 
 ### Move, add and remove cuts
 
 - Drag a start or end flag. **Esc** while dragging puts it back.
 - Double-click inside a track to split it there, or press `M` to split at the playhead.
 - Right-click a start flag, or press `Delete`, to join the track with the one before.
-- Times in the list are typed as `m:ss.cc`, `h:mm:ss` or seconds.
+- Type times in the list as `m:ss.cc`, `h:mm:ss` or seconds.
 
-Every change to cuts, titles, faults and split settings can be undone.
+You can undo each change to cuts, titles, faults and split settings.
 
 ### Repair skips and thumps
 
 Open **Repair** and click **Find skips**. It looks for two kinds of fault:
 
-- **Skip:** the needle jumped back, and a piece of the groove plays again. The repeated piece is one or two turns of the record long; one turn is 1.8 s at 33⅓ rpm, 1.33 s at 45, 0.77 s at 78. A skip is left out right away.
-- **Thump:** the needle knocked, often because it jumped forward, sometimes on a deep scratch. A thump is only marked; you decide.
+- **Skip:** the needle jumped back, and a piece of the groove plays again. The length of the repeated piece is one or two turns of the record. One turn is 1.8 s at 33⅓ rpm, 1.33 s at 45, and 0.77 s at 78. The program leaves out a skip immediately.
+- **Thump:** the needle knocked. Often it jumped forward, and sometimes it hit a deep scratch. The program only marks a thump, and you decide what to do.
 
 ![The Repair panel with a list of two faults, and in the waveform a hatched part that is left out and a part with brackets only](docs/repair.png)
 
-The demo side with two marked parts. The hatched one is left out. The one with brackets only is just marked and stays in the audio.
+The demo side with two marked parts. The program leaves out the hatched part. The part with brackets only has a mark and stays in the audio.
 
 - Click a fault in the list or in the waveform. The playhead waits 5 s before it.
-- **Recorded** plays it as it is. **Repaired** plays the spot again and again with the fault left out. **Close-up** shows it large and moves the slider to **Wave**.
-- **Leave out** switches the repair on or off. **Remove mark** forgets the mark. The audio itself is never touched.
-- Drag the `[` and `]` brackets to move the edges, or type the times. **Crossfade** blends the two sides of the join (10 ms to begin with, 0 ms is a hard cut). You can drag the brackets while **Repaired** plays.
-- To mark something yourself, hold `Shift` and drag across the waveform, or click **Mark at playhead**. Your mark is left out at once, in playback and in FLAC or WAV export; switch off **Leave out** to keep that part.
-- The power icon at the top of the panel (**Bypass**) plays everything as recorded. It is only for listening; export is not affected.
-- **Save cut list** writes the marks to `<name>-faults.txt`, and they are read again when you open the side. The folder icon (**Load fault list…**) reads such a list, or any iZotope RX marker list. It replaces the marks you have (**Undo** brings them back), and every region of an RX marker list becomes a fault that is left out. So do not load the `<name>.txt` that **Save cut list** wrote for your tracks: every track would be left out.
+- **Recorded** plays it as it is. **Repaired** plays the place again and again without the fault. **Close-up** shows it large and moves the slider to **Wave**.
+- **Leave out** switches the repair on or off. **Remove mark** deletes the mark. The program never changes the audio itself.
+- Drag the `[` and `]` brackets to move the edges, or type the times. **Crossfade** blends the two sides of the join. The default is 10 ms, and 0 ms is a hard cut. You can drag the brackets while **Repaired** plays.
+- To mark something yourself, hold `Shift` and drag across the waveform, or click **Mark at playhead**. Playback and FLAC or WAV export then leave out that part. To keep the part, switch off **Leave out**.
+- The power icon at the top of the panel (**Bypass**) plays everything as recorded. It is only for listening and does not change the export.
+- **Save cut list** writes the marks to `<name>-faults.txt`. The program reads them again when you open the side.
+- The folder icon (**Load fault list…**) reads such a list, or any iZotope RX marker list. The new list replaces your marks. **Undo** brings them back. Each region of an RX marker list becomes a fault that the program leaves out.
+- Do not load the `<name>.txt` that **Save cut list** wrote for your tracks. If you do, the program leaves out every track.
 
-Playback and FLAC or WAV export in the window leave out what you chose to leave out (`--split` on the command line does not). Cut lists stay as they are, and `Original` export keeps the faults.
+Playback and FLAC or WAV export in the window leave out the faults that you chose. `--split` on the command line does not leave them out. Cut lists do not change, and `Original` export keeps the faults.
 
 #### Checking a skip
 
 ![Close-up of a skip: the same shape three times, labelled 1st play, 2nd and 3rd, the last two hatched; dashed lines and the edge of the hatching mark the turns](docs/skip-check.png)
 
-A skip put into the demo side on purpose: the needle jumped back twice. Click **Close-up**. Dashed lines mark the turns of the record. The **1st play** is the good one; the hatched repeats are left out.
+This demo side has an artificial skip, where the needle jumped back twice. Click **Close-up**. Dashed lines mark the turns of the record. The **1st play** is the good one. The program leaves out the hatched repeats.
 
-- **Look:** the plays have the same shape, with the same peaks at the same distance from the start of each turn. If they look different, it is no skip.
-- **Listen:** **Recorded**: the same bit of music comes again. **Repaired**: the music must run on without a hiccup or a jump in the rhythm.
-- **If the join is not clean**, drag the `[` bracket. The panel then offers **Fit to 2 turns** (or however many it is), which moves the end to where the groove comes round again.
+- **Look:** the plays have the same shape, with the same peaks at the same distance from the start of each turn. If they look different, it is not a skip.
+- **Listen:** with **Recorded**, the same piece of music plays again. With **Repaired**, the music must continue without a gap or a jump in the rhythm.
+- **If the join is not clean**, drag the `[` bracket. The panel then shows **Fit to 2 turns** (or the applicable number). This button moves the end to the point where the same groove starts again.
 
 #### Checking a thump
 
 ![Close-up of a thump: one stroke a few times taller than the music, over within a few hundredths of a second](docs/thump-check.png)
 
-A needle knock put into the demo side on purpose, in the close-up. The whole picture is less than half a second.
+This demo side has an artificial needle knock, shown in the close-up. The full picture is less than half a second long.
 
-- **Look** in the waveform: one or two tall strokes, far taller than the music around them, and right after it the music is as before. A drum hit or a sung "b" or "p" is smaller and rings much longer.
-- **Listen:** **Recorded**: a dull knock. If the tune or the words jump ahead at the knock, music is missing: switch on **Leave out**. A longer **Crossfade** (up to 30 ms) hides the jump. If nothing is missing, keep it; a restoration program can remove the knock.
+- **Look** in the waveform: a thump is one or two strokes that are much taller than the music around them. Immediately after it, the music is the same as before. A drum hit or a sung "b" or "p" is smaller and rings much longer.
+- **Listen:** with **Recorded**, you hear a dull knock. If the tune or the words jump forward at the knock, music is missing. Then switch on **Leave out**. A longer **Crossfade** (up to 30 ms) hides the jump. If nothing is missing, keep that part. A restoration program can remove the knock.
 
 #### How faults are found
 
-After a jump back the same groove plays again, so the recording repeats almost sample for sample, with the same crackle. Music that only repeats itself never matches that closely. The program looks for repeats that are whole turns long at 33⅓, 45 or 78 rpm, and follows them from the first jump to where the needle went on.
+After a jump back the same groove plays again. Thus almost every sample of the recording repeats, with the same crackle. Music that only repeats itself never matches so closely. The program looks for repeats with a length of full turns at 33⅓, 45 or 78 rpm. It follows them from the first jump to the point where the needle continued.
 
-A jump forward repeats nothing. It is found only if the needle knocks when it lands: one hard low stroke, far louder than the music around it and over within 40 ms. A jump without a knock leaves no trace; mark it yourself.
+A jump forward repeats nothing. The program finds it only if the needle knocks when it lands. Such a knock is one hard, low stroke that is much louder than the music around it. It ends in less than 40 ms. The program cannot find a jump without a knock. Mark such a jump yourself.
 
 ### Titles
 
@@ -231,28 +250,28 @@ A jump forward repeats nothing. It is found only if the needle knocks when it la
 
 A loaded release fills in the titles.
 
-- **Artist - Album** is written into cut lists. It starts as the file name.
-- **Read from file** takes the titles from `<name>-tracks.txt` beside your recording (see [Track names](#track-names-and-discogs-tagging)). Such a file is also read by itself when you open the side.
-- **Release link:** find your record on Discogs, copy the link of its page and paste it here (the release number works too). Take the page of one version: a link with `/master/` stands for all versions together. Then press `Enter` or click **Load release**.
+- The program writes **Artist - Album** into cut lists. The file name is the initial value.
+- **Read from file** takes the titles from `<name>-tracks.txt` beside your recording (see [Track names](#track-names-and-discogs-tagging)). The program also reads such a file automatically when you open the side.
+- **Release link:** find your record on Discogs, copy the link of its page and paste it here. You can also type the release number. Use the page of one version. A link with `/master/` is for all versions together. Then press `Enter` or click **Load release**.
 - **Side in file:** which side of the record your file holds, or **All**.
-- If the release has another number of tracks than were found, **Split into N** splits for that number.
-- **Your own tags** (**Encoded by**, **Rating**) are written into the track files and remembered. They need a loaded release.
-- The trash can removes the release; the titles stay.
-- You can always type over a title.
+- If the release has a different number of tracks than the program found, **Split into N** splits for that number.
+- **Your own tags** (**Encoded by**, **Rating**) go into the track files, and the program remembers them. They need a loaded release.
+- The trash can removes the release. The titles stay.
+- You can always type a new title over an old one.
 
-**Without a Discogs account or token** everything here works; Discogs only answers more slowly if you ask often.
+All of this works **without a Discogs account or token**. Discogs only answers more slowly if you send many requests.
 
-A loaded release goes on to the next file only if that file is in the same folder and its name differs only in the side (`Side A`, `Side B`). Otherwise the panel says `Release not used yet` until you choose the side.
+The program uses a loaded release for the next file only in one case. That file must be in the same folder, and only the side in its name can differ (`Side A`, `Side B`). Otherwise the panel says `Release not used yet` until you choose the side.
 
 ### Save and export
 
-**Save cut list** writes text files beside your recording, not tracks you can play; those come from **Export…**. The audio is not copied or changed:
+**Save cut list** writes text files beside your recording. It does not write tracks that you can play. **Export…** writes the tracks. Save does not copy or change the audio. It writes these files:
 
 - the cut lists you chose with the arrow beside **Save cut list**: **CUE sheet**, **RX marker list** (both on at the start), **LosslessCut project**
 - the titles, as `<name>-tracks.txt`
 - your faults, as `<name>-faults.txt` (**Fault list**)
 
-Before a file is replaced that holds something else, you are asked. The demo side cannot be saved. When you open another side or close the window with unsaved changes, you are asked too.
+The program asks before it replaces a file with different content. It also asks when you have unsaved changes and open another side or close the window. You cannot save the demo side.
 
 **Export…** writes one audio file per track:
 
@@ -264,19 +283,27 @@ Before a file is replaced that holds something else, you are asked. The demo sid
 - **Leave out faults** removes what you marked to be left out.
 - **Discogs tags and names** and **Album folder** need a loaded release.
 
-Export asks before it replaces files. The top bar shows the progress, with a button to cancel; files that are already written stay. If you close the window during an export, it asks `Cancel the export?` first.
+Export asks before it replaces files. The top bar shows the progress and a button to cancel. Files that are complete stay. If you close the window during an export, it asks `Cancel the export?` first.
 
-**Original cuts in steps.** It copies the sound in the blocks the file is made of, so a cut can only fall between two blocks. MP3, M4A/AAC, Ogg and Opus are off by a few hundredths of a second at most. FLAC can be off by up to about a tenth, and WAV and AIFF can end that much late. There are no fades, and faults stay in. If the cuts must be exact, choose **FLAC** or **WAV**: the files are bigger, but they are cut where you set them.
+**Original cuts in steps.** The file contains blocks of sound, and Original copies full blocks. Thus a cut can only be between two blocks. For MP3, M4A/AAC, Ogg and Opus, the error is a few hundredths of a second at most. For FLAC, the error can be about a tenth of a second. WAV and AIFF can end late by the same time.
 
-**Lossy recordings** (MP3, AAC, Ogg, Opus): turning them into FLAC or WAV makes bigger files, not better sound, but the cuts are exact. If `ffmpeg` is there, **Original** is chosen for you, for that side only: the next lossless side has your own choice again.
+Original has no fades and keeps the faults. If the cuts must be exact, select **FLAC** or **WAV**. The files are larger, but the cuts are where you set them.
+
+**Lossy recordings** (MP3, AAC, Ogg, Opus): FLAC or WAV makes the files larger and the cuts exact. It does not make the sound better. If `ffmpeg` is available, the program selects **Original** for that side only. The next lossless side uses your own choice again.
 
 ### Settings
 
-The gear in the top bar. It holds the [Discogs token](#getting-a-discogs-personal-access-token) and the place of [ffmpeg](#optional-ffmpeg). Under **Updates** you see your version and can click **Check now** (once a newer version is found, **Download** takes its place); with **Check daily** the program asks once a day. A newer version shows as a dot on the gear, with **Download** and **Skip** in Settings. Nothing changes until you click **Save settings** (**Check now**, **Download**, **Skip** and **Remind me** act at once).
+Click the gear in the top bar. Settings has the [Discogs token](#getting-a-discogs-personal-access-token) and the location of [ffmpeg](#optional-ffmpeg).
+
+**Updates** shows your version and **Check now**. With **Check daily**, the program looks for a new version one time each day. If there is a newer version, the gear shows a dot. Settings then shows **Download** in the place of **Check now**, and **Skip**.
+
+No setting changes until you click **Save settings**. Only **Check now**, **Download**, **Skip** and **Remind me** act immediately.
 
 ### Keyboard and mouse
 
-Everything works from the keyboard. `Tab` and `Shift+Tab` go through the window, `Enter` presses the button or box that has the focus, the arrow keys move a focused slider. While you type in a field the keys belong to the field; with a menu or dialog open, `Space` and `Esc` are the only shortcuts; `Tab` and `Enter` work as usual.
+You can do everything with the keyboard. `Tab` and `Shift+Tab` go through the window. `Enter` presses the button or box that has the focus. The arrow keys move a slider that has the focus.
+
+While you type in a field, the field gets all keys. While a menu or dialog is open, `Space` and `Esc` are the only shortcuts. `Tab` and `Enter` work as usual.
 
 | Action | Keys and mouse |
 | --- | --- |
@@ -292,7 +319,7 @@ Everything works from the keyboard. `Tab` and `Shift+Tab` go through the window,
 | Move a fault's edge | Drag its `[` or `]` bracket |
 | Remove a fault mark | Select the fault, then `Delete` |
 | Undo, redo | `Ctrl+Z`, `Ctrl+Y` or `Ctrl+Shift+Z` |
-| Cancel a drag; else close the menu or dialog, clear the fault selection, close the panel | `Esc`, one thing per press |
+| Cancel a drag. If there is no drag, close the menu or dialog, clear the fault selection, or close the panel | `Esc`, one thing for each press |
 | Zoom | Mouse wheel over the waveform, or the buttons at the bottom |
 | Move along the side | Drag the waveform, `Shift` + wheel, or drag the small picture at the top |
 
@@ -305,9 +332,11 @@ vinyl-slicer SIDE.flac [...] [opts]  analyze files in CLI mode
 vinyl-slicer FOLDER [...] [opts]     analyze all audio files in FOLDER (non-recursive)
 ```
 
-Dropping an audio file or folder onto `vinyl-slicer.exe` runs CLI mode with default outputs (`--cue` and `--markers`). Existing cut lists and audio files are not overwritten unless `--force` is passed. The text file with the titles, `<name>-tracks.txt`, is different: every run except `--print` writes it, and rewrites it when the titles differ (for example with `--discogs` or `--names`), also without `--force`.
+If you drop an audio file or folder on `vinyl-slicer.exe`, it runs in CLI mode with the default outputs (`--cue` and `--markers`). The program replaces existing cut lists and audio files only with `--force`.
 
-Folder arguments scan `.wav`, `.flac`, `.aif`, `.aiff`, `.mp3`, `.ogg`, `.m4a`, `.caf`, and `.mka` files. Other formats supported by `ffmpeg` (such as `.opus` or `.wma`) can be passed directly by filename.
+The text file with the titles, `<name>-tracks.txt`, is different. Each run writes it, except with `--print`. If the titles differ, for example with `--discogs` or `--names`, the run replaces the file also without `--force`.
+
+Folder arguments scan `.wav`, `.flac`, `.aif`, `.aiff`, `.mp3`, `.ogg`, `.m4a`, `.caf`, and `.mka` files. For other formats that `ffmpeg` supports (such as `.opus` or `.wma`), give the file name directly.
 
 ### Output and metadata options
 
@@ -318,12 +347,12 @@ Folder arguments scan `.wav`, `.flac`, `.aif`, `.aiff`, `.mp3`, `.ogg`, `.m4a`, 
 | `--llc` | Write LosslessCut project `<name>-proj.llc` |
 | `--split DIR` | Export one audio file per track into `DIR` (relative paths resolve next to the source file) |
 | `--format flac\|wav\|copy` | Export format for `--split`: `flac` (default), `wav`, or `copy` (stream copy via `ffmpeg`) |
-| `--names FILE` | Read track titles (one per line) from `FILE`; defaults to `<name>-tracks.txt` if present |
+| `--names FILE` | Read track titles (one per line) from `FILE`. The default is `<name>-tracks.txt`, if it exists |
 | `--discogs REF` | Fetch titles and tags from a Discogs release ID (`25004809`, `[r25004809]`) or URL |
-| `--side X` | Select vinyl side (`A`, `B`, ...) for `--discogs`; inferred from filename if omitted |
+| `--side X` | Select vinyl side (`A`, `B`, ...) for `--discogs`. Without this option, the program reads the side from the file name |
 | `--print`, `--dry-run` | Print analysis and detected tracks without writing files |
 | `--force` | Overwrite existing cut lists and audio files (not needed for `<name>-tracks.txt`) |
-| `--skips` | Also look for skips and thumps and list them as warnings with their times; nothing is written or changed for them |
+| `--skips` | Also look for skips and thumps and list them as warnings with their times. This option does not write or change anything |
 | `--gui` | Open the input file in the desktop editor instead of running headless |
 | `--screenshot FILE.png` | Render the demo side to `FILE.png` and exit (used for automated UI checks) |
 
@@ -331,7 +360,7 @@ Folder arguments scan `.wav`, `.flac`, `.aif`, `.aiff`, `.mp3`, `.ogg`, `.m4a`, 
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `--tracks N` | `0` | Expected track count (`0` = automatic; `N > 0` picks the `N - 1` clearest pauses) |
+| `--tracks N` | `0` | Expected track count (`0` = automatic, `N > 0` uses the `N - 1` clearest pauses) |
 | `--sensitivity P` | `30` | Threshold placement between groove noise (`0`) and music level (`100`), clamped to `5..75` |
 | `--min-gap S` | `0.8` | Minimum pause duration in seconds |
 | `--min-track S` | `20` | Minimum track duration in seconds |
@@ -352,7 +381,7 @@ Folder arguments scan `.wav`, `.flac`, `.aif`, `.aiff`, `.mp3`, `.ogg`, `.m4a`, 
 
 ### Sidecar track lists (`<name>-tracks.txt`)
 
-If a UTF-8 text file named `<name>-tracks.txt` sits next to `<name>.flac`, Vinyl Slicer loads its lines as track titles automatically:
+If there is a UTF-8 text file `<name>-tracks.txt` next to `<name>.flac`, Vinyl Slicer automatically loads its lines as track titles:
 
 ```text
 01. Walking In Jerusalem
@@ -360,65 +389,74 @@ If a UTF-8 text file named `<name>-tracks.txt` sits next to `<name>.flac`, Vinyl
 03. I'll Live On
 ```
 
-Leading track numbers (`01.`, `1)`, `01 `) and `-` prefixes are stripped, empty lines are skipped, and anything after a tab character (such as a track duration) is ignored. **Save cut list** writes the titles back to `<name>-tracks.txt`. Titles that would be read differently (a leading number or dash, for example) are written as numbered lines; empty titles or spaces at an end need the first line `# Vinyl Slicer: exact titles`, after which each line is taken as it is behind its number.
+The program reads the lines as follows:
+
+- It removes track numbers (`01.`, `1)`, `01 `) and `-` at the start of a line.
+- It ignores empty lines.
+- It ignores all text after a tab character, such as a track duration.
+
+**Save cut list** writes the titles back to `<name>-tracks.txt`. Some titles need numbered lines, for example a title that starts with a number or a dash. Empty titles, or titles with a space at an end, need the first line `# Vinyl Slicer: exact titles`. After that line, the program reads the text behind each number without changes.
 
 ### Discogs integration
 
 In the **Titles** panel (or with `--discogs`), enter a release ID or paste a `discogs.com/release/...` URL:
 
-- **Side matching.** Filenames containing patterns such as `Side B`, `Seite B`, `- B`, `_B`, or `(B)` automatically select that side's tracklist; you can switch with **Side in file** or choose **All**.
+- **Side matching.** A file name with a pattern such as `Side B`, `Seite B`, `- B`, `_B`, or `(B)` automatically selects the track list of that side. You can change the side with **Side in file** or select **All**.
 - **Track count check.** If the detected track count differs from the Discogs side, **Split into N** splits the side again for that number.
-- **Metadata and filenames.** Exported FLAC and stream-copied (`Original`) tracks receive `ALBUM`, `ALBUMARTIST`, `ARTIST`, `TITLE`, `DATE`, `TRACKNUMBER` (continuous across sides), `DISCNUMBER`, `ORGANIZATION`, `GENRE`, `STYLE`, and `DISCOGS_*` tags, named `[disc.]NN - Artist - Title.<ext>`. **Album folder** in the Export dialog adds an `Artist\Artist - Year - Album` subfolder. WAV exports receive Discogs filenames without embedded tags.
-- **Own fields.** Titles you type in the track list replace the Discogs titles. **Encoded by** and **Rating** are set under **Your own tags** and are remembered.
+- **Metadata and filenames.** The file name of an exported track is `[disc.]NN - Artist - Title.<ext>`. **Album folder** in the Export dialog adds an `Artist\Artist - Year - Album` subfolder. WAV files get the Discogs file names, but no tags. FLAC and `Original` (stream copy) files get these tags:
+  - `ALBUM`, `ALBUMARTIST`, `ARTIST`, `TITLE`, `DATE`
+  - `TRACKNUMBER` (continuous across sides), `DISCNUMBER`
+  - `ORGANIZATION`, `GENRE`, `STYLE`, `DISCOGS_*`
+- **Own fields.** Titles that you type in the track list replace the Discogs titles. Set **Encoded by** and **Rating** under **Your own tags**. The program remembers them.
 
 #### Getting a Discogs personal access token
 
-Discogs lookups work without a token at a lower anonymous rate limit (25 requests/minute). Adding a free personal access token raises the limit to 60 requests/minute and avoids rate-limit pauses on multi-artist albums or batch CLI runs:
+Discogs works without a token, but with a lower limit of 25 requests/minute. A free personal access token increases the limit to 60 requests/minute. It prevents pauses for albums with many artists and for CLI runs with many files. To get a token:
 
 1. Sign in to (or create) a free account at [discogs.com](https://www.discogs.com/).
 2. Open [Discogs Developer Settings](https://www.discogs.com/settings/developers) (also **Get a token** in **Settings**, while no token is there).
-3. Click **Generate new token**. You do **not** need to click "Create an App" or fill out OAuth details; a personal access token is sufficient.
+3. Click **Generate new token**. Do **not** click "Create an App" and do not enter OAuth details. A personal access token is sufficient.
 4. Copy the generated token string.
-5. **In the window:** open **Settings** (the gear), paste the token into **Discogs token**, and click **Save settings**. It is stored as `DISCOGS_TOKEN` in your Windows user environment (`HKCU\Environment`), so the window and the command line both use it. The field never shows the stored token. **Remove token**, then **Save settings**, deletes it. A token set outside the program cannot be changed here.
+5. **In the window:** open **Settings** (the gear), paste the token into **Discogs token**, and click **Save settings**. The program stores it as `DISCOGS_TOKEN` in your Windows user environment (`HKCU\Environment`). The window and the command line both use it. The field never shows the stored token. To delete the token, click **Remove token**, then **Save settings**. You cannot change a token here if you set it outside the program.
 6. **From PowerShell (without opening the window):**
    ```powershell
    [Environment]::SetEnvironmentVariable("DISCOGS_TOKEN", "paste_your_token_here", "User")
    ```
-   Open a new terminal window afterward (or set `$env:DISCOGS_TOKEN = "paste_your_token_here"` for the current session only).
+   Then open a new terminal window. For the current session only, set `$env:DISCOGS_TOKEN = "paste_your_token_here"`.
 
 ## Output formats and CUE behavior
 
 ### Non-destructive cut lists
 
-Saved next to the source audio file without modifying or re-encoding it:
+The program saves these files next to the source audio file. It does not change or re-encode the audio:
 
-- **CUE sheet (`.cue`).** Opens a single side file as individual tracks in players like foobar2000 and imports into LosslessCut. Performer and album fields are split from `Artist - Album`.
-- **LosslessCut project (`<name>-proj.llc`).** Loaded automatically by LosslessCut when opening the audio file, preserving exact start and end times per segment.
-- **RX marker list (`.txt`).** Tab-separated region file matching iZotope RX's `Time` marker export format.
+- **CUE sheet (`.cue`).** Players such as foobar2000 use it to show one side file as separate tracks. LosslessCut can import it. The performer and album fields come from `Artist - Album`.
+- **LosslessCut project (`<name>-proj.llc`).** LosslessCut loads it automatically when you open the audio file. It keeps the exact start and end time of each segment.
+- **RX marker list (`.txt`).** A tab-separated region file in the `Time` marker export format of iZotope RX.
 
 ### Why CUE sheets include pauses
 
-The CUE format defines track start points (`INDEX 01`) and optional pre-gap markers (`INDEX 00`), not standalone track end times. Each track plays until the next track begins, and the final track runs to the end of the file. When playing a `.cue` file directly, inter-track pauses remain audible between tracks.
+The CUE format defines track start points (`INDEX 01`) and optional pre-gap markers (`INDEX 00`), not standalone track end times. Each track plays until the next track begins, and the final track runs to the end of the file. If you play a `.cue` file directly, you hear the pauses between the tracks.
 
-If you want files with pauses removed, export individual tracks (`FLAC`, `WAV`, or `Original`) or export segments from the `-proj.llc` project in LosslessCut. For lossy inputs (MP3, M4A, Opus), the window chooses `Original` when `ffmpeg` is there, to avoid bigger files without better sound.
+To get files without the pauses, export separate tracks (`FLAC`, `WAV`, or `Original`). You can also export the segments of the `-proj.llc` project in LosslessCut. For lossy inputs (MP3, M4A, Opus), the window selects `Original` if `ffmpeg` is available. This prevents larger files without better sound.
 
 ## How pause detection works
 
-A fixed dB silence gate fails on vinyl because clicks and surface crackle routinely spike above any threshold. Vinyl Slicer computes a click-resistant level envelope in three steps:
+A silence gate with a fixed dB value does not work on vinyl, because clicks and crackle often go above the threshold. Vinyl Slicer calculates a level curve that clicks do not change much. It uses three steps:
 
-1. **Band-pass filtering (120 Hz to 5 kHz)** removes subsonic warp/rumble and high-frequency hiss while keeping musical energy.
-2. **10 ms sub-window medians** take the median energy of ten 1 ms slices, rejecting isolated clicks that span only 1 to 2 ms.
-3. **250 ms running median** suppresses pops and brief surface bursts.
+1. **Band-pass filtering (120 Hz to 5 kHz)** removes low rumble (also from a warped record) and high-frequency hiss. It keeps the energy of the music.
+2. **10 ms sub-window medians** take the median energy of ten 1 ms slices. This ignores single clicks with a length of only 1 to 2 ms.
+3. **250 ms running median** ignores pops and short bursts of surface noise.
 
-The detection threshold is then placed adaptively between the side's measured groove-noise floor and typical music level, while locked run-out grooves with repeating revolution clicks are excluded from the end of the side. When an expected track count `N` is provided, the `N - 1` highest-scoring pauses win.
+The program then puts the threshold between the measured groove noise and the usual music level of the side. It ignores a locked run-out groove, with a click on each turn, at the end of the side. If you give a track count `N`, the program uses the `N - 1` pauses with the highest scores.
 
-On the 29-side reference set, automatic detection matched the exact track count on 28 sides, placing 292 of 300 track starts and 291 of 300 track ends within ±1.5 s of hand-placed RX markers.
+The reference set has 29 sides. Automatic detection found the exact track count on 28 sides. It put 292 of 300 track starts and 291 of 300 track ends within ±1.5 s of the RX markers set by hand.
 
 ### Known limitations
 
-- **Songs that run into each other** without a drop to groove noise cannot be found by level; split them by hand, with a double-click in the waveform or `M`.
-- **Forward skips.** A needle that jumps forward leaves out a piece of music. **Find skips** marks it only if the needle knocked (a thump), and the missing music cannot be brought back; a crossfade can only hide the jump. Record the side again to get it.
-- **Very short tracks.** Pieces shorter than `--min-track` (default 20 s) or separated by pauses shorter than `--min-gap` (default 0.8 s) require lowering those thresholds or placing a manual cut.
+- **Songs without a pause between them.** If the level does not go down to the groove noise, the program cannot find the cut. Split such songs by hand, with a double-click in the waveform or `M`.
+- **Forward skips.** If the needle jumps forward, a piece of music is missing. **Find skips** marks the place only if the needle knocked (a thump). A crossfade can only hide the jump. To get the missing music, record the side again.
+- **Very short tracks.** The program does not find a track that is shorter than `--min-track` (default 20 s). It also does not find a pause that is shorter than `--min-gap` (default 0.8 s). Decrease these values or set the cut by hand.
 
 ## Configuration, caches, and updates
 
@@ -426,21 +464,21 @@ On the 29-side reference set, automatic detection matched the exact track count 
 
 | Path or variable | Purpose |
 | --- | --- |
-| `DISCOGS_TOKEN` | Discogs personal access token (read from process or Windows user/system environment; saved to `HKCU\Environment` from the window) |
+| `DISCOGS_TOKEN` | Discogs personal access token. The program reads it from the process or the Windows user/system environment. The window saves it to `HKCU\Environment` |
 | `VINYLPIPE_CACHE` | Optional directory override for cached Discogs JSON responses |
 | `%LOCALAPPDATA%\vinyl-slicer\discogs-cache\` | Default cache for Discogs release and artist JSON responses |
 | `%LOCALAPPDATA%\vinyl-slicer\github-releases.json` | Cached GitHub Releases API response for update checks |
 | `%APPDATA%\vinyl-slicer\discogs-tags.txt` | Remembered **Encoded by** and **Rating** |
 | `%APPDATA%\vinyl-slicer\window.txt` | The Wave to Spectrum slider and which folding sections are open |
 | `%APPDATA%\vinyl-slicer\ffmpeg-path.txt` | Path to a manually selected `ffmpeg.exe` |
-| `<name>-faults.txt` beside the side | Marked faults in iZotope RX marker format; the name column keeps `[remove]` / `[keep]`, the repeat length and the crossfade |
+| `<name>-faults.txt` beside the side | Marked faults in iZotope RX marker format. The name column keeps `[remove]` / `[keep]`, the repeat length and the crossfade |
 | `%APPDATA%\vinyl-slicer\updates.txt` | Update check preferences (auto-check toggle, last check timestamp, ETag, skipped version) |
 
 ### Update checks
 
-When **Check daily** is on in **Settings** (default), the program queries `api.github.com/repos/marcus-at-localhost/vinyl-slicer/releases` in the background at most once per 24 hours. Repeated checks send `If-None-Match` (ETag) so unchanged responses return `304 Not Modified` without consuming GitHub's anonymous rate limit.
+When **Check daily** is on in **Settings** (default), the program queries `api.github.com/repos/marcus-at-localhost/vinyl-slicer/releases` in the background. It does this a maximum of one time in 24 hours. Later checks send `If-None-Match` (ETag). If nothing changed, GitHub answers `304 Not Modified`, and the check does not count against the anonymous rate limit.
 
-Only the app version in `User-Agent` is transmitted. Vinyl Slicer never downloads or installs updates automatically; **Download** opens the GitHub release page in your browser.
+The program sends only its version, in `User-Agent`. Vinyl Slicer never downloads or installs updates automatically. **Download** opens the GitHub release page in your browser.
 
 ## Development
 
@@ -450,25 +488,45 @@ Run the test suite:
 cargo test
 ```
 
-The design rules of the window are in [docs/DESIGN.md](docs/DESIGN.md), its code in [docs/ui-code.md](docs/ui-code.md). Key dependencies: `eframe`/`egui` (UI), `cpal` (playback), `symphonia` (native audio decoding), `hound` (WAV), `flacenc` (FLAC), `rfd` (file dialogs), `ureq` (Discogs and GitHub API with native OS TLS), and `png` (headless screenshots).
+The design rules of the window are in [docs/DESIGN.md](docs/DESIGN.md), its code in [docs/ui-code.md](docs/ui-code.md). The main dependencies are:
+
+- `eframe`/`egui`: UI
+- `cpal`: playback
+- `symphonia`: native audio decoding
+- `hound`: WAV
+- `flacenc`: FLAC
+- `rfd`: file dialogs
+- `ureq`: Discogs and GitHub API with native OS TLS
+- `png`: headless screenshots
 
 ### Detection regression check
 
-When changing `src/detect.rs`, compare detection accuracy before and after your change against a folder of vinyl sides accompanied by reference iZotope RX marker files (`<name>.txt`):
+If you change `src/detect.rs`, compare the detection accuracy before and after your change. Use a folder of vinyl sides with reference iZotope RX marker files (`<name>.txt`):
 
 ```powershell
 vinyl-slicer FOLDER --print
 ```
 
-When `<name>.txt` exists beside an audio file, the CLI prints per-track start/end deviations (`Start vs RX`, `End vs RX`) and a summary across all sides (sides with exact track count, starts and ends within ±1.5 s, and mean deviation). Verify totals against the baseline before committing detection changes.
+If `<name>.txt` exists beside an audio file, the CLI prints the start and end deviations of each track (`Start vs RX`, `End vs RX`). It also prints a summary for all sides:
+
+- the sides with the exact track count
+- the starts and ends within ±1.5 s
+- the mean deviation
+
+Compare the totals with the baseline before you commit a detection change.
 
 ### Cutting a release
 
 1. Update `version` in `Cargo.toml` (used by the window title and update checker).
-2. Move entries from `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) into `## [X.Y.Z] - YYYY-MM-DD` and update the comparison links (`cargo test` verifies that `CHANGELOG.md` has a non-empty section matching `Cargo.toml`).
+2. Move the entries from `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) into `## [X.Y.Z] - YYYY-MM-DD`. Update the comparison links. `cargo test` makes sure that `CHANGELOG.md` has a section with text for the version in `Cargo.toml`.
 3. Commit, create an annotated tag `vX.Y.Z`, and push `main` and the tag.
 
-Pushing a `v*` tag triggers [`.github/workflows/release.yml`](https://github.com/marcus-at-localhost/vinyl-slicer/blob/main/.github/workflows/release.yml), which runs tests, builds `vinyl-slicer.exe`, extracts the matching `CHANGELOG.md` section as release notes, and publishes `vinyl-slicer-windows.zip` to GitHub Releases.
+Pushing a `v*` tag triggers [`.github/workflows/release.yml`](https://github.com/marcus-at-localhost/vinyl-slicer/blob/main/.github/workflows/release.yml), which does these steps:
+
+1. It runs the tests.
+2. It builds `vinyl-slicer.exe`.
+3. It uses the applicable `CHANGELOG.md` section as release notes.
+4. It publishes `vinyl-slicer-windows.zip` to GitHub Releases.
 
 ## License
 
