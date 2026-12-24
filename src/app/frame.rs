@@ -99,7 +99,11 @@ pub(super) enum About {
     Output,
     Playback,
     Browser,
+    /// An export that was refused before it ran.
     Export,
+    /// An export that ran and stopped: it stays until dismissed or until the next export
+    /// succeeds.
+    ExportRun,
     /// Files of the side that were not saved.
     Save,
     Faults,
@@ -134,12 +138,19 @@ impl SlicerApp {
 
     /// Shows a problem in place of the one before.
     pub(super) fn report(&mut self, about: About, what: impl Into<String>, fix: impl Into<String>) -> &mut Problem {
+        // A stopped export steps back behind what comes after it.
+        if about == About::ExportRun {
+            self.export_held = None;
+        } else if self.problem.as_ref().is_some_and(|p| p.about == About::ExportRun) {
+            self.export_held = self.problem.take();
+        }
         self.problem.insert(Problem { about, what: what.into(), fix: fix.into(), cause: String::new() })
     }
 
     /// Removes the problem about `about`, now that it is solved.
     pub(super) fn solved(&mut self, about: About) {
         self.problem.take_if(|p| p.about == about);
+        self.export_held.take_if(|p| p.about == about);
     }
 
     pub(super) fn problem_bar(&mut self, ui: &mut Ui) {
@@ -159,6 +170,9 @@ impl SlicerApp {
         self.problem.take_if(|p| {
             matches!(p.about, About::Repeat { start, end } if !faults.iter().any(|f| f.start == start && f.end == end))
         });
+        if self.problem.is_none() {
+            self.problem = self.export_held.take();
+        }
         let Some(p) = &self.problem else { return };
         let mut dismissed = false;
         egui::Panel::top("problem")
@@ -168,6 +182,7 @@ impl SlicerApp {
             .show(ui, |ui| dismissed = w::problem_bar(ui, &p.what, &p.fix, &p.cause));
         if dismissed {
             self.problem = None;
+            ui.ctx().request_repaint();
         }
     }
 

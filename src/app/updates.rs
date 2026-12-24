@@ -83,7 +83,7 @@ impl SlicerApp {
                     if let Some(etag) = c.etag {
                         self.updates.prefs.etag = etag;
                     }
-                    self.updates.prefs.save();
+                    let _ = self.updates.prefs.save();
                     self.updates.manual_done = c.manual;
                     // A background check that found something new says so once in a
                     // toast too; the dot on Settings stays.
@@ -129,11 +129,11 @@ impl SlicerApp {
                 if self.updates.prefs.announces(&newest) {
                     if w::button(ui, Kind::Secondary, "Skip", "Stay quiet until a newer one is out", None).clicked() {
                         self.updates.prefs.skip = newest.version.to_string();
-                        self.updates.prefs.save();
+                        let _ = self.updates.prefs.save();
                     }
                 } else if w::button(ui, Kind::Secondary, "Remind me", "Announce this version again", None).clicked() {
                     self.updates.prefs.skip.clear();
-                    self.updates.prefs.save();
+                    let _ = self.updates.prefs.save();
                 }
             });
         } else {

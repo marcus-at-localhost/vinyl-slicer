@@ -104,7 +104,9 @@ Preserve the CLI as an independent, supported way to use the same engine.
 - **Settings** dialog: Discogs token (masked; the stored one is never shown) with
   "Remove token" or "Get a token", ffmpeg with "Choose…", and Updates. The token,
   ffmpeg and "Check daily" are a draft (`SettingsDraft`) that only "Save settings"
-  applies. "Check now", "Download", "Skip" and "Remind me" act at once. What the
+  applies; a token that cannot be saved applies nothing, and a setting that cannot be
+  written keeps the dialog open with a problem. Nothing typed stays in the token field
+  (`widgets::forget_row`). "Check now", "Download", "Skip" and "Remind me" act at once. What the
   dialogs ask of the system goes through `dialogs::System`, so that tests touch nothing.
 
 ## Export
@@ -118,7 +120,14 @@ until then; cancel is checked between and within tracks and stops ffmpeg. A chos
 that has gone, one that cannot be written and a track that would replace the side are
 problems before the first track. Closing the window asks `Cancel the export?` first, then
 about unsaved changes, and the window closes once the thread has stopped; an export that
-ends while the question is open lets the close go on.
+ends while the question is open lets the close go on. An export that fails calls the close
+off, also after `Cancel export`, so that the problem is seen. Its problem
+(`About::ExportRun`) survives another side, naming its own, and steps back only for as long
+as a later problem is shown; dismissing it or a successful export ends it.
+
+Each track's temporary file is removed however the writing ends. An export from the window
+also removes temporary files of killed runs from the target folder: exact names only
+(`vinyl-slicer-PID-N.tmp[.ext]`), not of this process, and not written for a day.
 
 ## Saving and leaving a side
 

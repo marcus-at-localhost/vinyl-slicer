@@ -15,6 +15,7 @@ use crate::export::Format;
 use crate::ui::icons;
 use crate::ui::widgets::{self as w, Kind};
 
+const TOKEN_LABEL: &str = "Discogs token";
 const DEVELOPER_PAGE: &str = "https://www.discogs.com/settings/developers";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -101,6 +102,8 @@ impl SlicerApp {
         if self.dialog != Some(Dialog::Settings) {
             self.settings_draft = None;
             self.settings_error = None;
+            // A typed token does not stay in the undo history of its field.
+            w::forget_row(ctx, TOKEN_LABEL);
         }
         let Some(dialog) = self.dialog.clone() else { return };
         match &dialog {
@@ -178,6 +181,7 @@ impl SlicerApp {
         w::checkbox(ui, &mut self.export_without_faults, "Leave out faults", "Cut marked faults from the tracks; the side is kept", why);
         let why = (!self.discogs.as_ref().is_some_and(|d| d.side.is_some())).then_some("Load a release first");
         w::checkbox(ui, &mut self.discogs_tag, "Discogs tags and names", "Tag the track files and name them from Discogs", why);
+        let why = why.or((!self.discogs_tag).then_some("Turn on Discogs tags and names"));
         w::checkbox(ui, &mut self.album_folder, "Album folder", "Artist \\ Artist - Year - Album", why);
 
         if original && out > 0 {
@@ -192,7 +196,10 @@ impl SlicerApp {
 
     fn settings_dialog(&mut self, ctx: &egui::Context) {
         let daily = self.updates.prefs.auto;
-        let mut draft = self.settings_draft.take().unwrap_or(SettingsDraft { daily, ..Default::default() });
+        let mut draft = self.settings_draft.take().unwrap_or_else(|| {
+            w::forget_row(ctx, TOKEN_LABEL);
+            SettingsDraft { daily, ..Default::default() }
+        });
         let (answer, left) = w::modal(
             ctx,
             "Settings",
@@ -230,7 +237,7 @@ impl SlicerApp {
         };
         let mut text = draft.token.clone().unwrap_or_default();
         let why = outside.then_some("Set outside this program");
-        w::secret_row(ui, "Discogs token", "Without a token Discogs answers more slowly", hint, &mut text, why);
+        w::secret_row(ui, TOKEN_LABEL, "Without a token Discogs answers more slowly", hint, &mut text, why);
         draft.token = (!text.is_empty()).then_some(text);
         draft.remove_token &= draft.token.is_none();
         if !present {
@@ -246,6 +253,7 @@ impl SlicerApp {
             if w::button(ui, Kind::Secondary, label, tip, None).clicked() {
                 draft.remove_token = !draft.remove_token;
                 draft.token = None;
+                w::forget_row(ui.ctx(), TOKEN_LABEL);
             }
         }
     }
@@ -268,10 +276,11 @@ impl SlicerApp {
     }
 
     /// Applies the draft. False when a part could not be saved: the dialog stays with what
-    /// went wrong.
+    /// went wrong. Without the token nothing else is applied either.
     fn save_settings(&mut self, draft: &mut SettingsDraft) -> bool {
         let typed = draft.token.as_deref().map(str::trim).filter(|t| !t.is_empty());
         let mut changed = false;
+        self.settings_error = None;
         let token = if let Some(t) = typed {
             changed = true;
             (self.system.save_token)(t).map_err(|e| ("Token not saved", e))
@@ -281,23 +290,33 @@ impl SlicerApp {
         } else {
             Ok(())
         };
-        if token.is_ok() {
-            draft.token = None;
-            draft.remove_token = false;
-        }
         (self.token, self.token_in_user_env) = (self.system.read_token)();
-        if let Some(p) = draft.ffmpeg.take() {
-            changed = true;
-            crate::ffmpeg::remember(&p);
-            self.ffmpeg = Some(p);
-        }
-        if draft.daily != self.updates.prefs.auto {
-            changed = true;
-            self.updates.prefs.auto = draft.daily;
-            self.updates.prefs.save();
-        }
         if let Err((what, cause)) = token {
             self.settings_error = Some((what.into(), cause));
+            return false;
+        }
+        draft.token = None;
+        draft.remove_token = false;
+        if let Some(p) = &draft.ffmpeg {
+            match crate::ffmpeg::remember(p) {
+                Ok(()) => {
+                    changed = true;
+                    self.ffmpeg = draft.ffmpeg.take();
+                }
+                Err(e) => self.settings_error = Some(("ffmpeg choice not saved".into(), e.to_string())),
+            }
+        }
+        if draft.daily != self.updates.prefs.auto {
+            self.updates.prefs.auto = draft.daily;
+            match self.updates.prefs.save() {
+                Ok(()) => changed = true,
+                Err(e) => {
+                    self.updates.prefs.auto = !draft.daily;
+                    self.settings_error.get_or_insert(("Daily check not saved".into(), e.to_string()));
+                }
+            }
+        }
+        if self.settings_error.is_some() {
             return false;
         }
         self.dialog = None;

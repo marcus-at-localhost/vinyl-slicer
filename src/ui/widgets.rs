@@ -956,7 +956,7 @@ fn labeled_field(ui: &mut Ui, label: &str, tip: &str, hint: &str, text: &mut Str
         let ink = if ui.is_enabled() { color::LABEL } else { color::OFF };
         tooltip(ui.add(Label::new(RichText::new(label).color(ink))), tip, why);
         let (cell, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), metric::BUTTON_H), Sense::hover());
-        let mut add = |ui: &mut Ui| boxed_field(ui, cell, Id::unique(("text_row", label)), label, hint, text, true, secret);
+        let mut add = |ui: &mut Ui| boxed_field(ui, cell, row_id(label), label, hint, text, true, secret);
         // A secret is switched off with its field; a text stays readable.
         let field = if secret { ui.add_enabled_ui(why.is_none(), add).inner } else { add(ui) };
         match why {
@@ -965,6 +965,16 @@ fn labeled_field(ui: &mut Ui, label: &str, tip: &str, hint: &str, text: &mut Str
         }
     })
     .inner
+}
+
+/// Drops what the field of a `text_row` or `secret_row` keeps between frames, the undo
+/// history among it.
+pub fn forget_row(ctx: &egui::Context, label: &str) {
+    ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(row_id(label)));
+}
+
+fn row_id(label: &str) -> Id {
+    Id::unique(("text_row", label))
 }
 
 /// One choice out of five or more, or of long names: a drop-down under `label`. Returns

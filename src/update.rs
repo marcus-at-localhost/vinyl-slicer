@@ -137,7 +137,7 @@ pub enum NoteLine {
 
 /// Turns the Markdown of a release into plain lines: headings, bullets and text. Links
 /// keep their text, emphasis and code marks go, GitHub's automatic "Full Changelog"
-/// line and HTML comments are left out (the buttons below the notes lead there).
+/// line and HTML comments are left out.
 #[cfg(test)]
 pub fn note_lines(md: &str) -> Vec<NoteLine> {
     let mut out = Vec::new();
@@ -241,12 +241,12 @@ impl Prefs {
         prefs_path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| Self::parse(&t)).unwrap_or_default()
     }
 
-    pub fn save(&self) {
-        let Some(p) = prefs_path() else { return };
+    pub fn save(&self) -> std::io::Result<()> {
+        let Some(p) = prefs_path() else { return Ok(()) };
         if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
+            std::fs::create_dir_all(d)?;
         }
-        let _ = std::fs::write(p, self.to_text());
+        std::fs::write(p, self.to_text())
     }
 
     /// Whether the automatic check is due at `now` (Unix seconds).

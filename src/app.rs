@@ -391,6 +391,9 @@ pub struct SlicerApp {
     /// The latest result, shown for a few seconds.
     toast: Option<frame::Toast>,
     /// What went wrong, until it is solved, dismissed or replaced.
+    /// A stopped export behind a later problem, and the side it was of.
+    export_held: Option<frame::Problem>,
+    export_side: String,
     problem: Option<frame::Problem>,
     /// Whether the view is saved (never in a fresh window or for `--screenshot`).
     remember: bool,
@@ -548,7 +551,8 @@ impl SlicerApp {
         let isolated = cfg!(test);
         // The review picture never goes on the network, ignores saved update state and
         // shows no token of this machine.
-        let offline = screenshot.is_some() || isolated;
+        let review = screenshot.is_some();
+        let offline = review || isolated;
         let system = if isolated { System::none() } else { System::real() };
         let (token, token_in_user_env) = if offline { (None, false) } else { (system.read_token)() };
         Self {
@@ -588,6 +592,8 @@ impl SlicerApp {
             #[cfg(test)]
             after_track: None,
             toast: None,
+            export_held: None,
+            export_side: String::new(),
             problem: None,
             remember: false,
             open_folds: BTreeSet::new(),
@@ -610,10 +616,11 @@ impl SlicerApp {
             system,
             #[cfg(test)]
             opened: Vec::new(),
-            tag_opts: if isolated { Default::default() } else { discogs::load_options() },
+            tag_opts: if offline { Default::default() } else { discogs::load_options() },
             discogs_tag: true,
             album_folder: false,
-            ffmpeg: if isolated { None } else { crate::ffmpeg::find() },
+            // The review picture shows one that need not be there.
+            ffmpeg: if review { Some("ffmpeg.exe".into()) } else if isolated { None } else { crate::ffmpeg::find() },
             shot: screenshot.map(|path| Shot {
                 path,
                 frame: 0,
@@ -896,6 +903,11 @@ impl SlicerApp {
         self.problem.take_if(|p| {
             matches!(p.about, About::Open | About::Time | About::Repeat { .. } | About::Export | About::Save | About::Faults | About::Names | About::Release)
         });
+        // A stopped export stays, and says which side it was of.
+        let side = &self.export_side;
+        for p in self.problem.iter_mut().chain(self.export_held.iter_mut()).filter(|p| p.about == About::ExportRun) {
+            p.what = of_side(side, "export stopped");
+        }
         // A search or a release still loading for the side before is dropped with it.
         self.discogs_job = None;
         self.names_read.clear();
@@ -1037,22 +1049,36 @@ impl SlicerApp {
                 c.next().map(|first| first.to_uppercase().chain(c).collect()).unwrap_or_default()
             }
         };
+        let mut failed = false;
         if job.canceled {
             self.toast(said("export canceled"));
         } else if let Some(cause) = job.error.take() {
+            failed = true;
             let (what, fix) = job.what.unwrap_or(("Export stopped", frame::EXPORT_FIX));
             let what = match &side {
-                Some(side) => format!("{side}: export stopped"),
+                Some(side) => of_side(side, "export stopped"),
                 None => what.to_string(),
             };
-            self.report(About::Export, what, fix).cause = cause;
+            self.export_side = side.clone().unwrap_or_else(|| job.side.clone());
+            self.report(About::ExportRun, what, fix).cause = cause;
         } else {
             self.solved(About::Export);
+            self.solved(About::ExportRun);
             let files = if job.total == 1 { "file" } else { "files" };
             self.toast(said(&format!("exported, {} {} {files}", job.total, job.ext.to_ascii_uppercase())));
         }
         drop(job);
-        if self.dialog == Some(Dialog::CancelExport) {
+        if failed {
+            // It is seen before the window goes: whatever was on the way to close is off.
+            self.close_after_export = false;
+            if matches!(
+                self.dialog,
+                Some(Dialog::CancelExport | Dialog::Unsaved(Leave::Close) | Dialog::Replace { then: Then::Save(Some(Leave::Close)), .. })
+            ) {
+                self.dialog = None;
+            }
+            self.pending.take_if(|p| matches!(p, Pending::Leave(Leave::Close) | Pending::Save(Some(Leave::Close))));
+        } else if self.dialog == Some(Dialog::CancelExport) {
             // There is nothing left to cancel.
             self.dialog = None;
             self.leave(ctx, Leave::Close);
@@ -1615,6 +1641,7 @@ impl SlicerApp {
                 s.error = Some(format!("{}: {e}", folder.display()));
                 return;
             }
+            export::remove_stale_temps(&folder, std::time::SystemTime::now());
             let total = slices.len();
             for (i, s) in slices.iter().enumerate() {
                 let path = folder.join(&names[i]);
@@ -1781,7 +1808,7 @@ impl SlicerApp {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         // The first of several. An open question is answered first.
         if let Some(p) = dropped.into_iter().next() {
-            if matches!(self.dialog, Some(Dialog::Unsaved(_) | Dialog::Replace { .. })) {
+            if matches!(self.dialog, Some(Dialog::Unsaved(_) | Dialog::Replace { .. } | Dialog::CancelExport)) {
                 self.toast("Answer the question first");
             } else {
                 self.leave(ctx, Leave::Open(p));

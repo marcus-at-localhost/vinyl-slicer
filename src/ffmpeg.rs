@@ -27,17 +27,18 @@ fn config_path() -> Option<PathBuf> {
 }
 
 /// A chosen ffmpeg.exe is remembered between starts.
-pub fn remember(path: &Path) {
-    let Some(p) = config_path() else { return };
+pub fn remember(path: &Path) -> std::io::Result<()> {
+    let Some(p) = config_path() else { return Ok(()) };
     if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
+        std::fs::create_dir_all(d)?;
     }
-    let _ = std::fs::write(p, path.display().to_string());
+    std::fs::write(p, path.display().to_string())
 }
 
-/// Whether `exe` runs and says its version.
+/// Whether `exe` runs and says that it is ffmpeg.
 pub fn works(exe: &Path) -> bool {
-    command(exe).arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    let said = command(exe).arg("-version").stderr(Stdio::null()).output();
+    said.is_ok_and(|o| o.status.success() && o.stdout.starts_with(b"ffmpeg version"))
 }
 
 /// ffmpeg: the remembered one, next to this program, or on the PATH.
@@ -197,6 +198,24 @@ mod tests {
             c.arg("60");
             c
         }
+    }
+
+    #[test]
+    fn only_a_program_that_says_it_is_ffmpeg_works() {
+        // Ends well whatever it is asked, and is something else.
+        assert!(!super::works(std::path::Path::new(if cfg!(windows) { "cmd" } else { "echo" })));
+        let dir = std::env::temp_dir().join(format!("vinyl-slicer-ffmpeg-version-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stand_in = dir.join(if cfg!(windows) { "stand-in.cmd" } else { "stand-in.sh" });
+        let script = if cfg!(windows) { "@echo ffmpeg version 7.1\r\n" } else { "#!/bin/sh\necho ffmpeg version 7.1\n" };
+        std::fs::write(&stand_in, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert!(super::works(&stand_in));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

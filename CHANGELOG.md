@@ -92,6 +92,10 @@ person using the program, not for developers.
 - A file that cannot be written completely leaves the old one as it was, the
   track files of an export too.
 - An export can no longer replace the file of the side it is cut from.
+- Temporary files left behind by an export that was killed are removed by a later
+  export into the same folder, once they are a day old.
+- A program chosen as ffmpeg is taken only if it is ffmpeg, and a choice that
+  cannot be remembered says so.
 - An export into a folder you chose that has since gone says so, instead of
   making the folder again.
 - In a very narrow or zoomed window the times no longer run into Undo.

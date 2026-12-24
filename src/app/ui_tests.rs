@@ -5072,3 +5072,279 @@ fn a_track_never_replaces_the_side() {
     assert_eq!(read(&dir, "01 - Track 01.flac"), "the side");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// ------------------------------------------------------------------ what nobody must miss
+
+fn stopped() -> ExportStatus {
+    let error = Some("01.flac: the disk is full".to_string());
+    ExportStatus { total: 6, finished: true, error, ext: "flac".into(), side: "Side A".into(), ..Default::default() }
+}
+
+fn what(app: &SlicerApp) -> Option<&str> {
+    app.problem.as_ref().map(|p| p.what.as_str())
+}
+
+#[test]
+fn a_stopped_export_stays_reported_when_another_side_arrives() {
+    let dir = settings_folder("problem-stays");
+    let mut app = saving_app(&dir);
+    take_export(&mut app, stopped());
+    assert_eq!(what(&app), Some("Export stopped"));
+    open_side(&mut app, &dir.join("Side B.wav"));
+    assert_eq!(what(&app), Some("Side A: export stopped"));
+    open_side(&mut app, &dir.join("Side C.wav"));
+    assert_eq!(what(&app), Some("Side A: export stopped"));
+
+    // Another problem takes its place for as long as it lasts.
+    let mut w = drawn(app, [1440.0, 900.0]);
+    w.state_mut().open_failed("Side D.wav", "it is no audio file");
+    w.run_steps(3);
+    assert_eq!(what(w.state()), Some("Can't open Side D.wav"));
+    button(&w, "Dismiss").click();
+    w.run_steps(3);
+    assert_eq!(what(w.state()), Some("Side A: export stopped"));
+    button(&w, "Dismiss").click();
+    w.run_steps(3);
+    assert_eq!(what(w.state()), None);
+
+    // The next export that succeeds ends it, also behind another problem.
+    let app = w.state_mut();
+    take_export(app, stopped());
+    app.open_failed("Side D.wav", "it is no audio file");
+    take_export(app, ExportStatus { error: None, ..stopped() });
+    w.run_steps(3);
+    button(&w, "Dismiss").click();
+    w.run_steps(3);
+    assert_eq!(what(w.state()), None);
+
+    // A refusal before an export is about the side it was for.
+    w.state_mut().export_refused("The folder is gone", "Choose another.");
+    open_side(w.state_mut(), &dir.join("Side E.wav"));
+    assert_eq!(what(w.state()), None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Makes the second track of a held export fail.
+fn block_second_track(dir: &std::path::Path) {
+    std::fs::create_dir(dir.join("out").join("02 - Track 02.flac")).unwrap();
+}
+
+#[test]
+fn a_failure_while_asked_about_closing_keeps_the_window() {
+    let dir = settings_folder("close-failed");
+    let (mut w, hold) = held_export(exporting_app(&dir));
+    request_close(&mut w);
+    assert_eq!(w.state().dialog, Some(Dialog::CancelExport));
+    block_second_track(&dir);
+    hold.go();
+    assert!(!closes(&wait_export_commands(&mut w)));
+    assert_eq!(w.state().dialog, None);
+    assert_eq!(what(w.state()), Some("Export stopped"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_failure_not_yet_seen_when_closing_keeps_the_window() {
+    let dir = settings_folder("close-unseen");
+    let (mut w, hold) = held_export(exporting_app(&dir));
+    block_second_track(&dir);
+    hold.go();
+    let job = w.state().export_job.clone().unwrap();
+    let since = std::time::Instant::now();
+    while !job.lock().unwrap().finished {
+        assert!(since.elapsed().as_secs() < 120);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let said = request_close(&mut w);
+    assert!(canceled(&said) && !closes(&said));
+    assert_eq!(w.state().dialog, None);
+    assert_eq!(what(w.state()), Some("Export stopped"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_failure_after_cancel_export_was_confirmed_keeps_the_window() {
+    let dir = settings_folder("close-confirmed-failed");
+    // Waiting for the thread, and already asking about the side.
+    for asked_about_side in [false, true] {
+        let mut app = saving_app(&dir);
+        cut_and_mark(&mut app);
+        app.export_job = Some(Arc::new(Mutex::new(ExportStatus { side_no: app.side_no, ..stopped() })));
+        app.close_after_export = !asked_about_side;
+        app.dialog = asked_about_side.then_some(Dialog::Unsaved(Leave::Close));
+        let ctx = egui::Context::default();
+        app.poll_export(&ctx);
+        assert!(!app.closing && !app.close_after_export, "{asked_about_side}");
+        assert_eq!(app.dialog, None);
+        assert_eq!(what(&app), Some("Export stopped"));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_file_dropped_on_the_close_question_waits() {
+    let dir = settings_folder("close-drop");
+    let (mut w, hold) = held_export(exporting_app(&dir));
+    request_close(&mut w);
+    drop_files(&mut w, &[dir.join("Side B.wav")]);
+    assert_eq!(w.state().dialog, Some(Dialog::CancelExport));
+    assert_eq!(toast_text(w.state()), "Answer the question first");
+    assert!(loading(w.state()).is_none());
+    hold.go();
+    wait_export(&mut w);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// ------------------------------------------------------------------ a dropped draft
+
+fn type_fake_token(w: &mut Side) {
+    token_field(w).click();
+    w.run_steps(3);
+    token_field(w).type_text(FAKE_TOKEN);
+    // Long enough for the field to keep an undo step.
+    w.run_steps(12);
+}
+
+/// Opens Settings again and presses undo and redo in the token field.
+fn undo_in_new_settings(w: &mut Side) -> Option<String> {
+    w.state_mut().dialog = Some(Dialog::Settings);
+    w.run_steps(3);
+    token_field(w).click();
+    w.run_steps(3);
+    for key in [egui::Key::Z, egui::Key::Y] {
+        w.key_press_modifiers(egui::Modifiers::COMMAND, key);
+        w.run_steps(3);
+        if let Some(t) = w.state().settings_draft.as_ref().and_then(|d| d.token.clone()) {
+            return Some(t);
+        }
+    }
+    None
+}
+
+#[test]
+fn a_typed_token_cannot_be_undone_back_after_the_dialog() {
+    let dir = settings_folder("token-undo");
+    for end in ["Save settings", "Cancel", "escape", "outside", "other"] {
+        let mut w = drawn(settings_app(&dir), [1440.0, 900.0]);
+        type_fake_token(&mut w);
+        match end {
+            "escape" => {
+                for _ in 0..2 {
+                    w.key_press(egui::Key::Escape);
+                    w.run_steps(3);
+                }
+            }
+            "outside" => click(&mut w, egui::pos2(100.0, 300.0), egui::PointerButton::Primary),
+            "other" => w.state_mut().dialog = None,
+            button => answer(&mut w, button),
+        }
+        w.run_steps(3);
+        assert_eq!(w.state().dialog, None, "{end}");
+        assert!(undo_in_new_settings(&mut w).is_none(), "the token is back after {end}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_typed_token_cannot_be_undone_back_after_remove_token() {
+    let dir = settings_folder("token-undo-remove");
+    let mut app = settings_app(&dir);
+    app.token = Some("another-made-up-one".into());
+    app.token_in_user_env = true;
+    let mut w = drawn(app, [1440.0, 900.0]);
+    type_fake_token(&mut w);
+    button(&w, "Remove token").click();
+    w.run_steps(3);
+    token_field(&w).click();
+    w.run_steps(3);
+    w.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    w.run_steps(3);
+    let draft = w.state().settings_draft.as_ref().unwrap();
+    assert!(draft.token.is_none() && draft.remove_token, "the typed token is back");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// ------------------------------------------------------------------ settings that are not written
+
+#[test]
+fn a_token_that_cannot_be_saved_applies_nothing_else() {
+    let dir = settings_folder("settings-all-or-nothing");
+    let mut app = settings_app(&dir);
+    app.system.save_token = |_| Err("User environment not writable".into());
+    let daily = app.updates.prefs.auto;
+    let mut w = drawn(app, [1440.0, 900.0]);
+    type_fake_token(&mut w);
+    button(&w, "Choose…").click();
+    w.run_steps(3);
+    w.get_by_label("Check daily").click();
+    w.run_steps(3);
+    answer(&mut w, "Save settings");
+    assert_eq!(w.state().dialog, Some(Dialog::Settings));
+    assert!(w.state().ffmpeg.is_none() && w.state().updates.prefs.auto == daily);
+    assert!(files_in(&dir).is_empty(), "{:?}", files_in(&dir));
+    let draft = w.state().settings_draft.as_ref().unwrap();
+    assert!(draft.ffmpeg.is_some() && draft.daily != daily, "the draft is whole");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_setting_that_cannot_be_written_is_a_problem() {
+    for (file, problem) in [("ffmpeg-path.txt", "ffmpeg choice not saved"), ("updates.txt", "Daily check not saved")] {
+        let dir = settings_folder("settings-unwritable");
+        // A folder where the file should be.
+        std::fs::create_dir(dir.join(file)).unwrap();
+        let app = settings_app(&dir);
+        let daily = app.updates.prefs.auto;
+        let mut w = drawn(app, [1440.0, 900.0]);
+        w.state_mut().toast = None;
+        if file == "updates.txt" {
+            w.get_by_label("Check daily").click();
+        } else {
+            button(&w, "Choose…").click();
+        }
+        w.run_steps(3);
+        answer(&mut w, "Save settings");
+        assert_eq!(w.state().dialog, Some(Dialog::Settings), "{file}");
+        assert!(w.query_by_label(problem).is_some(), "{file}");
+        assert!(w.state().toast.is_none(), "{file}");
+        assert!(w.state().ffmpeg.is_none() && w.state().updates.prefs.auto == daily, "{file}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn a_review_picture_uses_no_setting_of_this_machine() {
+    let app = SlicerApp::fresh(Some(std::env::temp_dir().join("never-written.png")));
+    assert_eq!(app.ffmpeg.as_deref(), Some(std::path::Path::new("ffmpeg.exe")));
+}
+
+#[test]
+fn album_folder_needs_discogs_tags() {
+    let mut app = released_app();
+    app.discogs_tag = false;
+    app.dialog = Some(Dialog::Export);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    assert!(w.get_by_label("Album folder").accesskit_node().is_disabled());
+    w.get_by_label("Discogs tags and names").click();
+    w.run_steps(3);
+    assert!(!w.get_by_label("Album folder").accesskit_node().is_disabled());
+}
+
+#[test]
+fn an_export_removes_the_old_temporary_files_of_a_killed_run() {
+    let dir = settings_folder("export-stale");
+    let out = dir.join("out");
+    std::fs::create_dir(&out).unwrap();
+    let stale = out.join(format!("vinyl-slicer-{}-0.tmp.flac", std::process::id().wrapping_add(1)));
+    std::fs::write(&stale, "half").unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+    std::fs::File::options().write(true).open(&stale).unwrap().set_modified(old).unwrap();
+    let mut app = exporting_app(&dir);
+    app.dialog = Some(Dialog::Export);
+    let mut w = drawn(app, [1440.0, 900.0]);
+    answer(&mut w, "Export");
+    wait_export(&mut w);
+    assert!(!stale.exists());
+    assert_eq!(files_in(&out).len(), 5);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

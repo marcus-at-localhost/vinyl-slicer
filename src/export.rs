@@ -273,10 +273,42 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// An error that can say one thing more.
+pub trait Also {
+    fn also(self, note: String) -> Self;
+}
+
+impl Also for std::io::Error {
+    fn also(self, note: String) -> Self {
+        Self::new(self.kind(), format!("{self}; {note}"))
+    }
+}
+
+impl Also for Stop {
+    fn also(self, note: String) -> Self {
+        Self::Failed(match self {
+            Self::Failed(e) => format!("{e}; {note}"),
+            // Nothing else went wrong, but this has to be seen.
+            Self::Canceled => note,
+        })
+    }
+}
+
+/// Removes its file unless the file has taken its place, also when the writer panics.
+struct Temp(Option<PathBuf>);
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
 /// Lets `write` fill a file of its own beside `path`, ending in `suffix`, and renames that
 /// over `path`. A failure removes it again, so that there is neither half a file nor the
 /// old one destroyed. `io` turns what the system says about the file into the error.
-pub fn whole_file<E>(
+pub fn whole_file<E: Also>(
     path: &Path,
     suffix: &str,
     io: impl Fn(std::io::Error) -> E,
@@ -295,15 +327,20 @@ pub fn whole_file<E>(
             Err(e) => return Err(io(e)),
         }
     };
+    let mut guard = Temp(Some(temp.clone()));
     let done = write(&temp).and_then(|()| {
         // On the disk before it takes the place of anything.
         std::fs::File::options().write(true).open(&temp).and_then(|f| f.sync_all()).map_err(&io)?;
         std::fs::rename(&temp, &target).map_err(&io)
     });
-    if done.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    done
+    guard.0 = None;
+    done.map_err(|e| match std::fs::remove_file(&temp) {
+        Err(left) if left.kind() != std::io::ErrorKind::NotFound => {
+            let name = temp.file_name().unwrap_or(temp.as_os_str()).to_string_lossy().into_owned();
+            e.also(format!("{name} was not removed: {left}"))
+        }
+        _ => e,
+    })
 }
 
 // ------------------------------------------------------------------ RX marker list
@@ -499,6 +536,36 @@ pub fn probe_folder(dir: &Path) -> std::io::Result<()> {
     std::fs::remove_file(&probe)
 }
 
+/// Whether `name` is one that `whole_file` gives its temporary files, exactly; if so, the
+/// process that made it.
+fn temp_owner(name: &str) -> Option<u32> {
+    let number = |t: &str| t.parse::<u32>().ok().filter(|n| n.to_string() == t);
+    let (pid, rest) = name.strip_prefix("vinyl-slicer-")?.split_once('-')?;
+    let (n, suffix) = rest.split_once('.')?;
+    number(n).filter(|&n| n <= 100)?;
+    let ext = |e: &str| !e.is_empty() && e.bytes().all(|b| b.is_ascii_alphanumeric());
+    (suffix == "tmp" || suffix.strip_prefix("tmp.").is_some_and(ext)).then(|| number(pid)).flatten()
+}
+
+/// Removes what a killed run left in `dir`: its temporary files look like audio files.
+/// Whether another process still runs is not asked, so only files that have not been
+/// written for a day go, and never one of this process.
+pub fn remove_stale_temps(dir: &Path, now: std::time::SystemTime) {
+    const OLD: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let owner = entry.file_name().to_str().and_then(temp_owner);
+        if owner.is_none_or(|pid| pid == std::process::id()) {
+            continue;
+        }
+        // Not through a link, and no folder.
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_file() && meta.modified().is_ok_and(|m| now.duration_since(m).is_ok_and(|age| age > OLD)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Writes `data` to `path`, whole or not at all (see `whole_file`).
 pub fn replace_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
     whole_file(path, "tmp", |e| e, |temp| std::fs::write(temp, data))
@@ -592,6 +659,80 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_panic_while_writing_leaves_no_temporary_file() {
+        let dir = folder("panic");
+        let done = std::panic::catch_unwind(|| whole_file(&dir.join("a.flac"), "tmp.flac", |e: std::io::Error| e, |_| panic!("the encoder")));
+        assert!(done.is_err());
+        assert_eq!(names(&dir), Vec::<String>::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Windows does not remove a file that someone holds without sharing its removal.
+    #[cfg(windows)]
+    #[test]
+    fn a_temporary_file_that_cannot_be_removed_is_part_of_the_cause() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = folder("held");
+        let mut held = None;
+        let done = whole_file(&dir.join("a.flac"), "tmp.flac", |e: std::io::Error| e, |temp| {
+            held = Some(std::fs::File::options().read(true).share_mode(0).open(temp)?);
+            Err(std::io::Error::other("the disk is full"))
+        });
+        let cause = done.unwrap_err().to_string();
+        assert!(cause.contains("the disk is full") && cause.contains("vinyl-slicer-") && cause.contains("not removed"), "{cause}");
+        drop(held);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn old_temporary_files_are_removed_and_nothing_else() {
+        use std::time::{Duration, SystemTime};
+        let dir = folder("stale");
+        let now = SystemTime::now();
+        let put = |name: &str, age_h: u64| {
+            let p = dir.join(name);
+            std::fs::write(&p, "x").unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(now - Duration::from_secs(age_h * 3600)).unwrap();
+        };
+        let other = std::process::id().wrapping_add(1);
+        let stale = [format!("vinyl-slicer-{other}-0.tmp.flac"), format!("vinyl-slicer-{other}-7.tmp.MP3"), format!("vinyl-slicer-{other}-100.tmp")];
+        stale.iter().for_each(|n| put(n, 25));
+        let mut kept: Vec<String> = [
+            "vinyl-slicer-12-0.tmp.flac.bak",
+            "vinyl-slicer-12-0.flac",
+            "vinyl-slicer-12-0.tmp.fl ac",
+            "vinyl-slicer-012-0.tmp.flac",
+            "vinyl-slicer-12-007.tmp.flac",
+            "vinyl-slicer-12-101.tmp.flac",
+            "vinyl-slicer-+12-0.tmp.flac",
+            "vinyl-slicer-12.tmp.flac",
+            "vinyl-slicer-a-0.tmp.flac",
+            "Vinyl-Slicer-13-0.tmp.flac",
+            "my vinyl-slicer-12-0.tmp.flac",
+            "01 - Track.tmp.flac",
+        ]
+        .map(String::from)
+        .to_vec();
+        kept.iter().for_each(|n| put(n, 25));
+        // Of this run, and too young to be sure about.
+        let own = format!("vinyl-slicer-{}-0.tmp.flac", std::process::id());
+        let young = format!("vinyl-slicer-{other}-1.tmp.flac");
+        put(&own, 25);
+        put(&young, 23);
+        let folder_like = "vinyl-slicer-14-0.tmp.flac".to_string();
+        std::fs::create_dir(dir.join(&folder_like)).unwrap();
+        kept.extend([own, young, folder_like]);
+
+        remove_stale_temps(&dir, now);
+        let mut left = names(&dir);
+        left.sort();
+        kept.sort();
+        assert_eq!(left, kept);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn names(dir: &Path) -> Vec<String> {
