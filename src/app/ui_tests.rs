@@ -9374,6 +9374,27 @@ fn a_release_carried_on_leaves_the_album_of_the_cue_sheet() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn a_release_carried_on_replaces_an_album_that_is_only_the_file_name() {
+    for stem in ["Album Side B", "Artist - Album - Side B"] {
+        let dir = settings_folder("saved-cuts-release-stem");
+        let mut app = side_a_of_a_release(&dir);
+        open_side(&mut app, &dir.join(format!("{}.wav", stem.replace("Side B", "Side A"))));
+        app.choose_release_side("A".into());
+        let release = app.album.clone();
+        // What a command line run writes: the album is the file name.
+        let side = dir.join(format!("{stem}.wav"));
+        crate::export::write_sidecars(&side, stem, &slices_of(&saved_regions(), &[]), CUE_AND_MARKERS).unwrap();
+        open_side(&mut app, &side);
+        assert_eq!(chosen(&app).as_deref(), Some("B"));
+        assert!(app.from_saved);
+        assert_eq!(app.album, release);
+        app.undo();
+        assert_eq!(app.album, stem);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 // ------------------------------------------------------------------ quiet until a setting changes
 
 #[test]

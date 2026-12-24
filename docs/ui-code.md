@@ -306,7 +306,8 @@ a choice, it opens that side.
   - A side that arrives stops a load. A side that fails, or that the user cancels, does not.
   - A loaded release stays. It follows to a file in the same folder if only the side in the
     name differs and the release has that side. This is one step, "Titles from side B". A
-    names file still has priority. The "Artist - Album" of a CUE sheet stays.
+    names file still has priority. The "Artist - Album" of a CUE sheet stays,
+    unless it is only the file name.
   - In all other cases the release is unused: no side is selected, and the panel shows "Release
     not used yet" and a `BAD` dot. Titles, cut lists, tags and export use nothing of it until
     the user selects a side.

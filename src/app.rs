@@ -1176,9 +1176,12 @@ impl SlicerApp {
         }
         d.side = Some(side.clone());
         self.apply_discogs_titles();
-        // The CUE sheet was saved for this side, so its "Artist - Album" stays.
+        // The CUE sheet was saved for this side, so its "Artist - Album" stays. An album
+        // that is only the file name is no name, so the release replaces it.
         if let Some(CutBar::Swap(SavedCuts { album: Some(album), .. })) = &self.cut_bar {
-            self.album.clone_from(album);
+            if *album != self.file_stem() {
+                self.album.clone_from(album);
+            }
         }
         // The names file beside the side still wins.
         let n = self.names_read.len().min(self.titles.len());

@@ -32,7 +32,7 @@ person using the program, not for developers.
 - **Split again** is blue only after you change a split setting. Until then it is
   gray, but it still replaces your cuts.
 - A release that is carried on to the next side does not replace the "Artist - Album"
-  of its CUE sheet.
+  of its CUE sheet, unless that is only the file name.
 - A normal command-line run tells you if the saved cuts differ from the found ones.
 - A normal run writes no new marker list beside a CUE sheet with other cuts, so
   that your saved cuts still count. `--force` writes it.
