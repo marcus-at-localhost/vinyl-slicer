@@ -2,7 +2,7 @@
 
 Read this before you change anything the user can see: a control, a text, a color, a layout. "Must" and "never" are rules. An exception needs a stated reason in [Exceptions](#8-exceptions).
 
-This is the target design. The window up to 0.7.0 still has the earlier one. [ui-design.md](ui-design.md) describes its code, mouse and edit rules, and check screenshots. Where the two differ, this file wins.
+[ui-code.md](ui-code.md) describes the code, the mouse and edit rules, and the check screenshots. Where the two differ, this file wins.
 
 Sizes are in egui points.
 
@@ -92,6 +92,8 @@ One word for one thing, everywhere.
 - The table edits title, start and end in place. There is no separate track panel.
 - The first start shows waveform and spectrum blended, with the slider in the middle. The spectrum keeps fade-outs visible even on a very noisy side. After that the app remembers the last `Wave` to `Spectrum` setting.
 - The demo side is offered on the empty start only.
+- File info has a `Side` row with the side's name, because the top bar may have no room for it.
+- A panel header never has an `X` for another action: it reads as closing the panel.
 
 ### Panels
 
@@ -101,6 +103,13 @@ One word for one thing, everywhere.
 | Repair | Find, check and leave out faults, load a fault list | `Find skips` |
 | Titles | Artist, titles and tags, from Discogs or a file | `Load release` |
 | File info | Facts about the side | None |
+
+A release and the sides of a record:
+
+- A release follows by itself to the next side only if that file is in the same folder and its name differs only in the side. It is one step that Undo takes back.
+- Otherwise it stays loaded but unused: Titles shows the problem `Release not used yet` and a `BAD` dot, and nothing of it is written or exported until a side is chosen.
+
+In Repair, `Repaired` leaves its fault out even while Bypass is on: it asks for just that spot.
 
 Where a new feature goes:
 
@@ -131,7 +140,7 @@ The smallest window is 960 × 600. A panel fits a 900-high window without scroll
 | Window under 1200 wide | The footer drops the format (it is in File info) and export progress drops its bar |
 | Waveform area under 800 wide | Table columns narrow, and `Check start` shows only its icon with the text as tooltip and accessible name |
 
-Long names end in `…`. Nothing else is hidden, and the waveform takes all remaining space.
+Long names end in `…`, but never shrink to only `…`: then they are left out, and the tooltip keeps them. Nothing else is hidden, and the waveform takes all remaining space.
 
 ## 3. Controls
 
@@ -149,8 +158,8 @@ One shared widget per job. Never style a control inside a panel. A test must fai
 
 - **Sliders** all look the same: no icon, no unit in the label, no reset button. Double-click resets, a click on the value lets the user type, one drag is one undo step. The unit follows the value: `0.80 s`, `10 ms`, `−44 dB`. Show `+` or `−` when the range goes both ways. Time ranges are logarithmic where that matches hearing.
 - **Buttons:** Primary (accent fill, at most one per panel or dialog; Save is separate), Secondary (gray fill), Quiet (no fill until hovered). Text buttons have no icon and icon buttons no text. Tiles are the only mix.
-- **Save** writes the chosen cut lists, titles and fault list. The arrow beside it picks the file types.
-- **Confirmation:** only before replacing files and before closing or leaving a side with unsaved changes. Never for what Undo can take back.
+- **Save** writes the chosen cut lists, titles and fault list. The arrow beside it picks the file types. What the chosen types cannot hold stays unsaved, with a problem that names the type to add: a CUE sheet has no end for the last track, so a hand-set one gives `Last track's end not saved`.
+- **Confirmation:** only before replacing files and before closing or leaving a side with unsaved changes. Never for what Undo can take back. Closing during an export asks `Cancel the export?` (`Cancel export`, `Keep exporting`) first; an export that fails keeps the window open, so that the problem is seen.
 - **Status:** a dot on a strip icon is `BAD` when something is missing and `FOCUS` when the tool changed something. The accessible name says it in words: `Split, cuts missing`. No badges.
 - **Progress** shows where the action started, with Cancel if it takes over two seconds. The rest of the app stays usable.
 - **Dialogs** are for decisions or setup, never information: a title, the choices, and Cancel beside one primary button named after the action, `Export` and not `OK`.
@@ -197,7 +206,7 @@ All values are named constants in `src/ui/theme.rs`. Shared controls are in `src
 | `OFF` | `#636367` | Disabled |
 | `ACCENT` | `#2AABEE` | Primary button with `CANVAS` text, selection tint |
 | `ACCENT_HOVER` | `#4DB9F1` | Primary button, hovered |
-| `FOCUS` | `#7CCBF5` | Focus ring, selection frame, selected tiles, "changed" dot |
+| `FOCUS` | `#7CCBF5` | Focus ring, selection frame, selected tiles, edge of the open tool and of an icon toggle that is on, "changed" dot |
 | `OK` | `#5FBF8A` | Status and meter only |
 | `WARN` | `#E3A83C` | Status and meter only |
 | `BAD` | `#F0706A` | Status and meter only |

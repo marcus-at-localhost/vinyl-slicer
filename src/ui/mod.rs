@@ -1,4 +1,4 @@
-//! Shared presentation layer of the window. See docs/ui-design.md.
+//! Shared presentation layer of the window. See docs/DESIGN.md and docs/ui-code.md.
 
 pub mod icons;
 pub mod theme;

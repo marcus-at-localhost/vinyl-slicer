@@ -6,7 +6,7 @@ User-facing text is US English: the window, command line, README, and changelog.
 
 Required before any UI change: read [docs/DESIGN.md](docs/DESIGN.md) and follow
 it. It covers text, layout, controls, colors and keyboard use.
-[docs/ui-design.md](docs/ui-design.md) describes the code behind the window,
+[docs/ui-code.md](docs/ui-code.md) describes the code behind the window,
 the mouse and edit rules, and the check screenshots. Where the two differ,
 DESIGN.md wins. Keep audio and command-line behavior unchanged during presentation work. Inspect
 meaningful UI changes visually and report checks that were not run.

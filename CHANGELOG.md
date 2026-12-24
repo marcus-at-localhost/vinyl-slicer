@@ -12,129 +12,78 @@ person using the program, not for developers.
 
 ### Added
 
-- Every action works from the keyboard: Tab goes through the window in reading
-  order, a dialog takes the focus and gives it back, and screen readers get a name
-  for each control. Space plays or pauses also while a button or checkbox has the
-  focus (Enter presses those), held keys act once, and Esc closes one thing per
-  press.
-- The waveform is a Tab stop: there Left and Right move the playhead by 1 s, with
-  Shift by 0.1 s, and the view follows. Esc also puts back a drag of the overview
-  bar.
-- One **Save** for cut lists, track names and the fault list; the arrow beside it
+- Every action works from the keyboard. Tab goes through the window in reading
+  order, Enter presses what has the focus, Space plays or pauses, Esc closes one
+  thing per press, and screen readers get a name for each control. On the
+  waveform, Left and Right move the playhead by 1 s, with Shift by 0.1 s.
+- One **Save** for cut lists, track names and the fault list. The arrow beside it
   picks the file types.
-- A question before unsaved changes are lost: when you open another side or the
-  demo side, drop a file or close the window. The footer says what is unsaved.
+- A question before unsaved changes are lost, when you open another side, drop a
+  file or close the window. The bottom line says what is unsaved.
 - The Wave to Spectrum setting is remembered for the next start.
 - An output level meter with a clip light that stays until you click it.
-- Opening a side can be canceled.
-- Looking for skips can be canceled.
-- Loading a release from Discogs can be canceled.
-- An export can be canceled; the files of the tracks already written stay. Its
-  progress is in the top bar, and closing the window asks first.
-- Reset in the Split panel brings all split settings back to their defaults,
-  the track count too.
+- Opening a side, looking for skips, loading a release and exporting can be
+  canceled. Track files already written stay, and closing the window during an
+  export asks first.
+- **Reset** in the Split panel brings all split settings back to their defaults.
 
 ### Changed
 
-- A new window layout: open, play, undo, export and save are in one bar on top.
-  A strip on the right opens one panel at a time (Split, Repair, Titles, File
-  info); a dot on it shows missing cuts or a change. Format, level, the Wave to
-  Spectrum slider and zoom are in a footer. Export and Settings (Discogs token
-  and updates) open as dialogs; "Artist - Album" is in the Titles panel only.
-- Results show as short messages over the waveform that go away by themselves.
-  Problems say what to do and stay in a bar above it until solved or dismissed.
-- New Split and Repair panels: sliders with the value beside the name
-  (double-click resets, click the value to type), "Pauses: Leave out / Keep",
-  and Split again only when it would change something. In Repair, a compact
-  fault list and, for the selected fault, the tiles Recorded, Repaired and
-  Close-up; Bypass plays the side as recorded. In a low window the main button
-  stays at the bottom of the panel. How to check a skip or thump by ear and eye
-  is in the README.
-- A calmer waveform: the selected track or fault has a frame and a tint while the
-  other tracks keep their full picture. Lines and labels stay readable on the
-  spectrum. Flags carry the track number; the titles below the waveform and the
-  frequency labels are gone. The level curve, threshold and groove noise show only
-  while Split is open. The colored shading of pauses is gone; unclear starts
-  are marked in the track table.
-- The track table has one set of buttons for the selected track (play, play the
-  transition, show, split at the playhead, join with previous) instead of buttons
-  in every row and a second track section in the Split panel. Only an unclear
-  start is marked, with "Check start". The list of shortcuts is in the README.
-- New Titles panel: "Artist - Album", "Read from file" (before "Names from file"),
-  the Discogs release with "Side in file", and "Your own tags", which stays open
-  or closed as you left it. Enter or "Load release" loads; "Remove release" is in
-  the header. A release with another track count offers "Split into N", and says
-  so first if that replaces hand-set cuts. What can go wrong says what to do.
-  "Discogs tags and names" and "Album folder" are in the Export dialog. "Your
-  own tags" can be typed only when they are written: with a release and with
-  Discogs tags on.
-- New Export and Settings dialogs. Export shows the format, the folder by its
-  name and what goes into the files; without ffmpeg, "Original" says where to
-  choose it. In Settings nothing changes before "Save settings", and the Discogs
-  token is never shown. The new version is named with "Download" and "Skip";
-  what changed is on its release page, no longer in the program. The buttons
-  "All changes" and "Releases" are gone.
-- In a small or zoomed window the waveform keeps its height: at a large zoom the
-  track table shows two rows and scrolls. The side name shows enough to be read or
-  is left out, and it is also in File info. Dialogs keep their buttons in view.
-- Selecting a track, by click or key, brings its whole row into view.
-- File info shows the side's name, the format, the folder (the path is in its
-  tooltip), where the titles are from, and the levels of groove noise, music and
-  threshold.
-- What is switched on, such as Bypass or the open tool, has a blue frame, so it
-  no longer looks like what the mouse is merely over.
-- A time typed wrongly changes nothing and says what to type.
-- A start that you move or type now counts as set by hand.
-- Dragging a flag, line or fault bracket moves it as far as the mouse moves,
-  without jumping to the pointer first.
+- A new window layout: open, play, undo, export and save are in one bar on top. A
+  strip on the right opens one panel at a time: Split, Repair, Titles and File
+  info. A dot on it shows missing cuts or a change. The bottom line holds format,
+  level, the Wave to Spectrum slider and zoom. Export and Settings open as dialogs.
 - A new look: neutral dark grays with a sky blue accent, the Inter font with
-  digits of equal width, and new icons.
-- Buttons, checkboxes and choices look and work alike. Buttons show text or an
-  icon, keyboard focus has a ring around the control, and a disabled button says
-  what is missing. Many tooltips and panel texts are shorter.
-- Messages that were still German are now English: a file that cannot be opened,
-  read or decoded, an unsupported or empty file, a failed FLAC export, an
-  unreadable time in a marker list, missing sound output, the name of the demo
-  side and the closing line of the command line.
+  digits of equal width, and new icons. Buttons, checkboxes and choices look and
+  work alike, and a disabled one says what is missing. Texts are much shorter.
+- Short messages appear over the waveform and go away by themselves. Problems say
+  what to do and stay at the top until solved or dismissed.
+- A calmer waveform: the selected track or fault has a frame and a tint, the
+  others keep their full picture. Flags carry the track number. The level curve,
+  threshold and groove noise show only while Split is open. Pauses are no longer
+  shaded in color.
+- The track list has one set of buttons for the selected track instead of buttons
+  in every row. Only an unclear start is marked, with "Check start". The list of
+  shortcuts is now in the README.
+- New Split and Repair panels: sliders that show their value (double-click resets,
+  click the value to type), "Pauses: Leave out / Keep", and for the selected fault
+  the buttons **Recorded**, **Repaired** and **Close-up**.
+- New Titles panel with "Artist - Album", "Read from file", the Discogs release,
+  "Side in file" and "Your own tags". A release with another track count offers
+  "Split into N".
+- New Export and Settings dialogs. In Settings nothing changes before "Save
+  settings", and the Discogs token is never shown. What a new version changes is
+  on its release page, no longer in the program.
+- The guide (README) is rewritten for the new window, with new pictures, and
+  explains how to check a skip or thump.
+- A start that you move or type counts as set by hand.
+- Dragging a flag or fault bracket moves it as far as the mouse moves, without
+  jumping to the pointer first.
+- Messages that were still German are now English.
 
 ### Fixed
 
+- A cut can be moved earlier into the track before, by dragging or typing. Before,
+  a hand-added cut, or any cut with pauses kept, could only be moved later.
+- A joined track no longer takes in the pause behind it, also in exported files.
+- Splitting a track keeps an end you set by hand.
 - Splitting again no longer loses titles you typed: they stay with the track that
-  starts at the same place, and names from the names file keep winning over a
-  release.
-- A file that cannot be written completely leaves the old one as it was, the
-  track files of an export too.
-- An export can no longer replace the file of the side it is cut from.
-- Temporary files left behind by an export that was killed are removed by a later
-  export into the same folder, once they are a day old.
-- A program chosen as ffmpeg is taken only if it is ffmpeg, and a choice that
-  cannot be remembered says so.
-- An export into a folder you chose that has since gone says so, instead of
-  making the folder again.
-- In a very narrow or zoomed window the times no longer run into Undo, and the
-  unsaved list in the footer no longer runs into the view controls.
-- A panel, list or dialog that does not fit shows its scrollbar, so that you see
-  there is more below.
-- A double-click on a half-hidden track row stays on that track, and a window made
-  lower keeps the selected track in view.
-- A drag still held while another side opens no longer changes the new side.
+  starts at the same place, and names from the names file win over a release.
+- A loaded release no longer titles and tags the next side by itself. It follows
+  only to a file in the same folder whose name differs in the side ("Side A",
+  "Side B"), as one step you can undo. For any other file you choose the side first.
 - Track names that start with a number or a dash, end with a comma or are empty
   come back from the names file as typed, also from the command line.
-- A cut can be moved earlier into the track before, by dragging or typing, also a
-  hand-added one and with Gapless pauses. Before, it could only be moved later
-  there.
-- A joined track no longer takes in the pause behind it: it ends where the later
-  of the two tracks ended. Times set by hand on the tracks after it stay.
-- Splitting a track keeps an end you set by hand: the later part has it.
-- A typed time that changes nothing is no step to undo.
-- A start flag dragged far to the left and back leaves the pause as it was and
+- A file that cannot be written completely leaves the old one as it was, track
+  files of an export too.
+- An export can no longer replace the recording it is cut from.
+- An export into a chosen folder that has since gone says so, instead of making
+  the folder again.
+- A program chosen as ffmpeg is taken only if it is ffmpeg, and a choice that
+  cannot be remembered says so.
+- A drag still held while another side opens no longer changes the new side.
+- A time typed wrongly says what to type, and a typed time that changes nothing is
   no step to undo.
-- A title you are typing when a release arrives comes back with Undo.
-- "Artist - Album" or a fault time typed just before you switch panels is kept.
-- A loaded release no longer titles and tags the next side by itself. It follows
-  to a file in the same folder whose name differs only in the side ("Side A",
-  "Side B"), as one step you can undo. For any other file it stays unused, and
-  Titles says "Release not used yet", until you choose the side.
 
 ## [0.7.0] - 2026-12-20
 
