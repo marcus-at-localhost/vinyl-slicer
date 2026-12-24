@@ -10,6 +10,8 @@ person using the program, not for developers.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-24
+
 ### Changed
 
 - Blue buttons are a deeper blue with white text, which is easier on the eye.
@@ -290,7 +292,8 @@ person using the program, not for developers.
   (with ffmpeg), tagged with titles from Discogs.
 - Command line for the same steps without the window.
 
-[Unreleased]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/marcus-at-localhost/vinyl-slicer/compare/v0.6.0...v0.7.0
