@@ -7,6 +7,7 @@ if errorlevel 1 (
     echo.
     echo Build failed. Read the messages above.
 ) else (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0clean-builds.ps1"
     echo.
     echo Done. The program is at: %cd%\target\debug\vinyl-slicer.exe
 )

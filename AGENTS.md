@@ -67,6 +67,10 @@ Cargo writes workshop builds to `target/debug` (fast to compile) and
 exe there. `build-release.cmd` does this. If that file is locked, tell the
 user and do not stop the running app.
 
+`build-release.cmd` and `build-debug.cmd` also start `clean-builds.ps1`. If you
+use `cargo` directly, start that script when the work is finished. It removes
+old builds and old temporary folders of the tests.
+
 ## Versions and pushes
 
 Commit finished work, push `main` to `origin`, and publish a new version

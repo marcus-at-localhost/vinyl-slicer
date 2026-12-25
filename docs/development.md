@@ -10,6 +10,22 @@ cargo build --release
 
 Cargo writes the binary to `target/release/vinyl-slicer.exe`. On Windows, `build-release.cmd` also copies the finished program to `dist/vinyl-slicer.exe`.
 
+### Old build output
+
+Cargo keeps the program and the test program of each version. This output becomes many gigabytes. Remove it with this script:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File clean-builds.ps1
+```
+
+`build-debug.cmd` and `build-release.cmd` start the script after a successful build. The script does these steps:
+
+- It keeps the newest program and the newest test program, so the next build is fast.
+- It removes all of `target` if that folder is larger than 8 GB. The next build then compiles all libraries again.
+- It removes temporary folders of the tests that are older than one day.
+
+The script does not touch `dist`. Add `-WhatIf` to see the folders before you remove them.
+
 ## Tests
 
 Run the test suite:
@@ -50,6 +66,8 @@ Compare the totals with the baseline before you commit a detection change.
 1. Update `version` in `Cargo.toml` (used by the window title and update checker).
 2. Move the entries from `## [Unreleased]` in [CHANGELOG.md](../CHANGELOG.md) into `## [X.Y.Z] - YYYY-MM-DD`. Update the comparison links. `cargo test` makes sure that `CHANGELOG.md` has a section with text for the version in `Cargo.toml`.
 3. Commit, create an annotated tag `vX.Y.Z`, and push `main` and the tag.
+
+A push to `main` that changes `Cargo.toml`, `Cargo.lock` or the workflow also starts the workflow. That run fills the build cache for the next tag and publishes nothing.
 
 Pushing a `v*` tag triggers [`.github/workflows/release.yml`](https://github.com/marcus-at-localhost/vinyl-slicer/blob/main/.github/workflows/release.yml), which does these steps:
 

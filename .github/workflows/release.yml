@@ -1,9 +1,13 @@
 # Builds the Windows program for every version tag (v*) and attaches it to a release.
+# A run for a tag can use the build cache of main, but not the cache of a different tag.
+# Thus a change of the libraries on main also starts a run. That run publishes nothing.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+    branches: [main]
+    paths: [Cargo.toml, Cargo.lock, .github/workflows/release.yml]
   workflow_dispatch:
 
 permissions:

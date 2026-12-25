@@ -20,11 +20,15 @@ unicode-normalization = "0.1.26"
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
 
 # Debug builds still have to decode and analyse a 25 minute side quickly.
+# Full debug information makes each build slow and each program about 350 MB.
+# Line tables are sufficient for the file and the line in a backtrace.
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
 
 [target."cfg(windows)".dependencies]
 winreg = "0.56.0"

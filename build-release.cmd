@@ -18,6 +18,7 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0clean-builds.ps1"
 echo.
 echo Done. The program is at: %cd%\dist\vinyl-slicer.exe
 pause
