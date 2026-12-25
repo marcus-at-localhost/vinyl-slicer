@@ -10,6 +10,8 @@ cargo build --release
 
 Cargo writes the binary to `target/release/vinyl-slicer.exe`. On Windows, `build-release.cmd` also copies the finished program to `dist/vinyl-slicer.exe`.
 
+If you only need the published program, a local release build is not necessary. `get-release.cmd` downloads the newest release to `dist/vinyl-slicer.exe` and compares its SHA-256 checksum with the value from GitHub.
+
 ### Old build output
 
 Cargo keeps the program and the test program of each version. This output becomes many gigabytes. Remove it with this script:

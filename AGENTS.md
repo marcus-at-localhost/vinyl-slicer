@@ -63,9 +63,11 @@ personal audio files. Keep `.gitignore` covering them. The repository is public.
 
 Cargo writes workshop builds to `target/debug` (fast to compile) and
 `target/release` (optimized). The finished local program is
-`dist/vinyl-slicer.exe`. After a successful release build, copy the optimized
-exe there. `build-release.cmd` does this. If that file is locked, tell the
-user and do not stop the running app.
+`dist/vinyl-slicer.exe`. After you publish a version, run `get-release.ps1`. It
+downloads the exe of the newest release to `dist`. Do not make a local release
+build for this. Use `build-release.cmd` only if the user wants an optimized
+program with changes that are not published. If the file in `dist` is locked,
+tell the user and do not stop the running app.
 
 `build-release.cmd` and `build-debug.cmd` also start `clean-builds.ps1`. If you
 use `cargo` directly, start that script when the work is finished. It removes
@@ -104,7 +106,7 @@ without asking each time.
   carries `vinyl-slicer.exe` before calling the version published:
   `https://api.github.com/repos/marcus-at-localhost/vinyl-slicer/releases` and
   `.../actions/runs`. If the API cannot be reached, ask the user to look at the
-  Releases page.
+  Releases page. Then run `get-release.ps1` to update `dist`.
 
 ## Commit messages
 
