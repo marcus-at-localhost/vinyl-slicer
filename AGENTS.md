@@ -63,9 +63,9 @@ personal audio files. Keep `.gitignore` covering them. The repository is public.
 
 Cargo writes workshop builds to `target/debug` (fast to compile) and
 `target/release` (optimized). The finished local program is
-`dist/vinyl-slicer.exe`. After you publish a version, run `get-release.ps1`. It
-downloads the exe of the newest release to `dist`. Do not make a local release
-build for this. Use `build-release.cmd` only if the user wants an optimized
+`dist/vinyl-slicer.exe`. `publish.ps1` updates it from the new release. To
+download the newest release again, run `get-release.ps1`. Do not make a local
+release build for this. Use `build-release.cmd` only if the user wants an optimized
 program with changes that are not published. If the file in `dist` is locked,
 tell the user and do not stop the running app.
 
@@ -92,21 +92,20 @@ without asking each time.
   4. Update the compare links at the bottom.
   5. Run `cargo build` to update `Cargo.lock`. If a library changed, also run
      `python -I assets/collect-licenses.py`.
-  6. Run `cargo test`. It fails if the version has no changelog section.
-  7. Commit the change.
-  8. Set an annotated tag `vX.Y.Z` with the message "Vinyl Slicer vX.Y.Z".
-  9. Push `main` and the tag.
+  6. Commit the change.
+  7. Run `publish.ps1`. It can take 10 minutes, so start it in the background.
+     Do not set the tag yourself.
+- `publish.ps1` runs the tests, sets the tag, and pushes `main` and the tag. It
+  then waits for the GitHub run, checks the release and updates `dist`. If it
+  stops too early, start it again. It continues with the same version.
 - `release.yml` then builds `vinyl-slicer.exe`. It uses the changelog
   section of the version as release text and attaches both to a GitHub release.
 - Never mark a release as pre-release or draft, unless users must not get it.
   The update check ignores such releases.
 - Never publish a version whose build or tests failed. Say in the summary which
   number was published and what it changes.
-- After publishing, check that the "Release" run succeeded and that the release
-  carries `vinyl-slicer.exe` before calling the version published:
-  `https://api.github.com/repos/marcus-at-localhost/vinyl-slicer/releases` and
-  `.../actions/runs`. If the API cannot be reached, ask the user to look at the
-  Releases page. Then run `get-release.ps1` to update `dist`.
+- Call a version published only after `publish.ps1` prints "is published". If
+  GitHub cannot be reached, ask the user to look at the Releases page.
 
 ## Commit messages
 

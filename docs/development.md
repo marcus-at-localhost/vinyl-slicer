@@ -67,7 +67,17 @@ Compare the totals with the baseline before you commit a detection change.
 
 1. Update `version` in `Cargo.toml` (used by the window title and update checker).
 2. Move the entries from `## [Unreleased]` in [CHANGELOG.md](../CHANGELOG.md) into `## [X.Y.Z] - YYYY-MM-DD`. Update the comparison links. `cargo test` makes sure that `CHANGELOG.md` has a section with text for the version in `Cargo.toml`.
-3. Commit, create an annotated tag `vX.Y.Z`, and push `main` and the tag.
+3. Run `cargo build` to update `Cargo.lock`, then commit.
+4. Start `publish.cmd`. It needs the [GitHub CLI](https://cli.github.com/) (`gh`) with a login.
+
+`publish.cmd` examines the version and asks before it publishes. Then it does these steps:
+
+1. It runs the tests.
+2. It sets the annotated tag `vX.Y.Z` and pushes `main` and the tag.
+3. It waits for the GitHub run and makes sure that the release has `vinyl-slicer.exe`.
+4. It downloads the program to `dist`.
+
+If the script stops too early, start it again. It continues with the same version. `publish.ps1` does the same without the question.
 
 A push to `main` that changes `Cargo.toml`, `Cargo.lock` or the workflow also starts the workflow. That run fills the build cache for the next tag and publishes nothing.
 
